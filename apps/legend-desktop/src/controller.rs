@@ -195,8 +195,8 @@ impl Controller {
         let permission_granted = self.capabilities.screen_capture_permission.is_granted();
         ui.set_permission_granted(permission_granted);
         ui.set_permission_detail(
-            "Screen Recording permission is required. Enable Legend in System Settings → \
-             Privacy & Security → Screen Recording, then relaunch."
+            "Enable Legend in System Settings → Privacy & Security → Screen Recording, \
+             then relaunch."
                 .into(),
         );
         ui.set_capture_enabled(!self.capabilities.displays.is_empty());
@@ -565,15 +565,9 @@ impl Controller {
 
     fn status_line(&self, permission_granted: bool) -> String {
         if !permission_granted {
-            return format!(
-                "Not ready · Screen Recording permission required · {}",
-                self.capabilities.capture_backend
-            );
+            return format!("Local only · {}", self.capabilities.capture_backend);
         }
-        format!(
-            "Ready · {} · capability-checked · Local only",
-            self.capabilities.capture_backend
-        )
+        format!("Ready · {} · Local only", self.capabilities.capture_backend)
     }
 
     fn completion_summary(&self, status: &BackendStatus) -> String {

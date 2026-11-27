@@ -43,16 +43,17 @@ render() {
     rm -rf "$profile"
 }
 
-# The app-icon master is the exact supplied raster. Keep it untouched and
-# derive the macOS icon sizes from it; icon.html is only a design reference.
-ICON_SOURCE="$ROOT/Resources/AppIcon-source.png"
-if [[ ! -f "$ICON_SOURCE" ]]; then
-    echo "error: missing supplied icon master: $ICON_SOURCE" >&2
+# AppIcon-rounded.png is the transparent, rounded export of the supplied
+# raster; its black outer frame has already been removed. Keep the original
+# AppIcon-source.png untouched for provenance.
+ICON_MASTER="$ROOT/Resources/AppIcon-rounded.png"
+if [[ ! -f "$ICON_MASTER" ]]; then
+    echo "error: missing rounded icon master: $ICON_MASTER" >&2
     exit 1
 fi
 
-echo "Rendering app icon from the supplied master..."
-sips -z 1024 1024 "$ICON_SOURCE" --out "$ROOT/Resources/AppIcon-1024.png" >/dev/null
+echo "Rendering app icon from the rounded master..."
+sips -z 1024 1024 "$ICON_MASTER" --out "$ROOT/Resources/AppIcon-1024.png" >/dev/null
 
 ICONSET="$ROOT/Resources/AppIcon.iconset"
 rm -rf "$ICONSET"
@@ -76,6 +77,6 @@ sips -z 480 800 "$ROOT/packaging/dmg/background@2x.png" \
 
 echo "Wrote:"
 echo "  Resources/AppIcon.icns"
-echo "  Resources/AppIcon-1024.png (from AppIcon-source.png)"
+echo "  Resources/AppIcon-1024.png (from AppIcon-rounded.png)"
 echo "  packaging/dmg/background.png"
 echo "  packaging/dmg/background@2x.png"

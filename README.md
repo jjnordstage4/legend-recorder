@@ -127,12 +127,13 @@ Outputs:
 - `dist/Legend-Recorder-0.1.0.dmg`
 - `dist/Legend-Recorder-0.1.0.dmg.sha256`
 
-The DMG artwork source lives in `packaging/dmg/background.html`, and the app-icon
-master is `Resources/AppIcon-source.png` (the supplied 1254×1254 raster).
-`scripts/make-brand-assets.sh` derives the checked-in 1024 px icon and `.icns`
-from that master, and renders the Finder background with headless Chrome.
-Rendered assets are checked in, so Chrome is only needed when changing the
-background. The Finder
+The DMG artwork source lives in `packaging/dmg/background.html`.
+`Resources/AppIcon-source.png` is the supplied 1254×1254 raster, and
+`Resources/AppIcon-rounded.png` is its transparent, rounded export with the
+black outer frame removed. `scripts/make-brand-assets.sh` derives the checked-in
+1024 px icon and `.icns` from the rounded export, and renders the Finder
+background with headless Chrome. Rendered assets are checked in, so Chrome is
+only needed when changing the background. The Finder
 layout step needs a logged-in macOS GUI session with Finder automation; it is
 not a headless-CI step.
 
@@ -154,7 +155,7 @@ crates/
   legend-platform-macos/ Safe Rust wrapper + Objective-C capture shim
 packaging/macos/         Info.plist and bundle metadata
 packaging/dmg/           Installer artwork sources and rendered Finder background
-Resources/               App icon source PNG and compiled .icns
+Resources/               App icon source, rounded master, PNG, and compiled .icns
 scripts/build-app.sh     Assembles Legend.app
 scripts/build-dmg.sh     Builds, lays out, signs, verifies, and checksums the DMG
 ```
@@ -191,7 +192,7 @@ display, ScreenCaptureKit, H.264 hardware encoder available.
 |---|---|
 | Screen only, 720p30, 2 s | 64 frames, 0 dropped, 509 KB; one 1152×720 video track at 29.3 FPS, no audio tracks |
 | Screen + system audio + built-in mic, 720p30, 2 s | 57 frames, 2 dropped, 187,520 audio samples, 608 KB; one video track + two AAC tracks (1.99 s and 2.03 s) |
-| Slint desktop process | Launched and stayed running; visual layout not manually reviewed |
+| Slint desktop app | Launched and visually reviewed in setup and recording states; compact recording HUD |
 | Core/settings/capability tests | 17 passed (5 core, 11 settings, 1 native inventory) |
 | Capability inventory | 1 display, 3 microphone inputs, H.264 hardware + HEVC software encoders |
 | Custom DMG installer | 800×508 window, green artwork, app + Applications target, custom volume + DMG icons, 13 MB; mount and `hdiutil verify` passed |
@@ -202,7 +203,7 @@ exercised on the full test matrix.
 
 ## Current limitations (honest list)
 
-- Display capture only; Window and Area cards are disabled.
+- Display capture only; Window and Area capture are not implemented.
 - MP4 only. No MKV/WebM/MOV selection yet.
 - macOS 12.0–12.2 fallback capture is not implemented; this backend requires
   ScreenCaptureKit (12.3).
@@ -219,8 +220,9 @@ exercised on the full test matrix.
   accessible; the standard combo boxes are the current accessibility baseline.
 - Pause/resume is wired through the engine and UI but was not exercised in the
   automated verification; the normal start/stop path was exercised via the CLI.
-- The Slint window was launch-tested, but its visual layout and Start/Stop
-  interactions were not clicked through by automation.
+- The Slint window was visually reviewed in setup and simulated recording
+  states, but Start/Stop were not clicked through end-to-end because Screen
+  Recording permission is not granted in this session.
 - Own-window exclusion is implemented and compiled but was not visually checked
   in captured frames.
 - Ad-hoc code signing only; Developer ID signing, notarization, updates, and a
