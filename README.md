@@ -127,10 +127,12 @@ Outputs:
 - `dist/Legend-Recorder-0.1.0.dmg`
 - `dist/Legend-Recorder-0.1.0.dmg.sha256`
 
-The artwork sources live in `packaging/dmg/background.html` and
-`packaging/dmg/icon.html`. `scripts/make-brand-assets.sh` renders them into the
-app icon, `.icns`, and Finder background using headless Chrome. Rendered assets
-are checked in, so Chrome is only needed when changing the artwork. The Finder
+The DMG artwork source lives in `packaging/dmg/background.html`, and the app-icon
+master is `Resources/AppIcon-source.png` (the supplied 1254×1254 raster).
+`scripts/make-brand-assets.sh` derives the checked-in 1024 px icon and `.icns`
+from that master, and renders the Finder background with headless Chrome.
+Rendered assets are checked in, so Chrome is only needed when changing the
+background. The Finder
 layout step needs a logged-in macOS GUI session with Finder automation; it is
 not a headless-CI step.
 
@@ -192,7 +194,7 @@ display, ScreenCaptureKit, H.264 hardware encoder available.
 | Slint desktop process | Launched and stayed running; visual layout not manually reviewed |
 | Core/settings/capability tests | 17 passed (5 core, 11 settings, 1 native inventory) |
 | Capability inventory | 1 display, 3 microphone inputs, H.264 hardware + HEVC software encoders |
-| Custom DMG installer | 800×508 window, green artwork, app + Applications target, custom volume + DMG icons, 12 MB; mount and `hdiutil verify` passed |
+| Custom DMG installer | 800×508 window, green artwork, app + Applications target, custom volume + DMG icons, 13 MB; mount and `hdiutil verify` passed |
 
 These are prototype measurements on one machine, not universal performance
 claims. The plan's benchmark gate and the 4K/120 hardware path still need to be
