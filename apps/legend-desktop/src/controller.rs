@@ -12,6 +12,8 @@ use legend_core::{
 use legend_platform_linux::LinuxRecorder as Recorder;
 #[cfg(target_os = "macos")]
 use legend_platform_macos::MacRecorder as Recorder;
+#[cfg(target_os = "windows")]
+use legend_platform_windows::WindowsRecorder as Recorder;
 use legend_settings::{
     default_profile_path, expand_path, validate, ProfileStore, RecordingSettings, ResolutionPreset,
 };
@@ -199,6 +201,8 @@ impl Controller {
         ui.set_permission_detail(
             if cfg!(target_os = "linux") {
                 "X11 screen capture does not require a separate permission."
+            } else if cfg!(target_os = "windows") {
+                "Windows desktop capture does not require a separate permission."
             } else {
                 "Enable Legend in System Settings → Privacy & Security → Screen Recording, \
                  then relaunch."
@@ -320,10 +324,10 @@ impl Controller {
 
         ui.set_recording(active);
         ui.set_paused(status.state == SessionState::Paused);
-        ui.set_can_pause(matches!(
-            status.state,
-            SessionState::Recording | SessionState::Paused
-        ));
+        ui.set_can_pause(
+            !cfg!(target_os = "windows")
+                && matches!(status.state, SessionState::Recording | SessionState::Paused),
+        );
         ui.set_can_stop(matches!(
             status.state,
             SessionState::Preparing | SessionState::Recording | SessionState::Paused
@@ -477,6 +481,8 @@ impl Controller {
             .map_err(|error| format!("Could not open the output folder: {error}"))?;
         let opener = if cfg!(target_os = "linux") {
             "xdg-open"
+        } else if cfg!(target_os = "windows") {
+            "explorer"
         } else {
             "open"
         };

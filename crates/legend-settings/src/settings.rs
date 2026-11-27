@@ -140,15 +140,18 @@ impl Default for OutputSettings {
 }
 
 pub fn home_dir() -> PathBuf {
-    std::env::var_os("HOME")
-        .map(PathBuf::from)
+    #[cfg(target_os = "windows")]
+    let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"));
+    #[cfg(not(target_os = "windows"))]
+    let home = std::env::var_os("HOME");
+    home.map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
 pub fn default_recordings_dir() -> String {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     let directory = home_dir().join("Videos").join("Legend");
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     let directory = home_dir().join("Movies").join("Legend");
     directory.display().to_string()
 }
@@ -175,7 +178,14 @@ pub fn default_profile_path() -> PathBuf {
             .unwrap_or_else(|| home_dir().join(".config"));
         return config_home.join("legend-recorder").join("profiles.toml");
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "windows")]
+    {
+        let config_home = std::env::var_os("APPDATA")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home_dir().join("AppData").join("Roaming"));
+        return config_home.join("Legend").join("profiles.toml");
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     {
         home_dir()
             .join("Library")

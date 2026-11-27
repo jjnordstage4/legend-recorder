@@ -1,0 +1,80 @@
+name: Windows EXE
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "apps/**"
+      - "crates/**"
+      - "packaging/windows/**"
+      - "scripts/build-windows.ps1"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "README.md"
+      - ".github/workflows/windows.yml"
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: Windows Server 2022 x86_64
+    runs-on: windows-2022
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Install Rust 1.98.1
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.98.1
+
+      - name: Show FFmpeg availability
+        shell: pwsh
+        run: |
+          $ffmpeg = Get-Command ffmpeg -ErrorAction SilentlyContinue
+          if ($ffmpeg) {
+            Write-Host "FFmpeg: $($ffmpeg.Source)"
+            ffmpeg -version | Select-Object -First 1
+          } else {
+            Write-Host "FFmpeg is not on PATH on this runner; the app will report it unavailable."
+          }
+
+      - name: Run engine and backend tests
+        shell: pwsh
+        run: |
+          cargo fmt --all -- --check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test -p legend-core -p legend-settings -p legend-capabilities -p legend-platform-windows
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build Windows EXE and ZIP
+        shell: pwsh
+        run: pwsh -NoProfile -ExecutionPolicy Bypass -File ./scripts/build-windows.ps1
+
+      - name: Verify packaged CLI starts
+        shell: pwsh
+        run: |
+          $Zip = Get-Item "dist\Legend-Recorder-*-windows-x86_64.zip"
+          $Extract = Join-Path $env:RUNNER_TEMP "legend-windows-test"
+          if (Test-Path $Extract) { Remove-Item -Recurse -Force $Extract }
+          Expand-Archive -Path $Zip.FullName -DestinationPath $Extract
+          $Cli = Join-Path $Extract "legend-cli.exe"
+          & $Cli capabilities
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload Windows EXE
+        uses: actions/upload-artifact@v4
+        with:
+          name: legend-recorder-windows-x86_64
+          path: |
+            dist/Legend-Recorder-*-windows-x86_64.exe
+            dist/Legend-Recorder-*-windows-x86_64.exe.sha256
+            dist/Legend-Recorder-*-windows-x86_64.zip
+            dist/Legend-Recorder-*-windows-x86_64.zip.sha256
+          if-no-files-found: error
+          retention-days: 30

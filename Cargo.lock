@@ -2424,6 +2424,7 @@ dependencies = [
  "legend-core",
  "legend-platform-linux",
  "legend-platform-macos",
+ "legend-platform-windows",
  "serde_json",
  "thiserror 2.0.21",
 ]
@@ -2438,6 +2439,7 @@ dependencies = [
  "legend-core",
  "legend-platform-linux",
  "legend-platform-macos",
+ "legend-platform-windows",
  "legend-settings",
  "serde_json",
 ]
@@ -2460,6 +2462,7 @@ dependencies = [
  "legend-core",
  "legend-platform-linux",
  "legend-platform-macos",
+ "legend-platform-windows",
  "legend-settings",
  "slint",
  "slint-build",
@@ -2481,6 +2484,14 @@ dependencies = [
  "legend-core",
  "serde",
  "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "legend-platform-windows"
+version = "0.1.0"
+dependencies = [
+ "legend-core",
  "thiserror 2.0.21",
 ]
 

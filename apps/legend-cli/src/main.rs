@@ -12,6 +12,8 @@ use legend_core::{Availability, HardwarePreference, SessionController, SessionSt
 use legend_platform_linux::LinuxRecorder as Recorder;
 #[cfg(target_os = "macos")]
 use legend_platform_macos::MacRecorder as Recorder;
+#[cfg(target_os = "windows")]
+use legend_platform_windows::WindowsRecorder as Recorder;
 use legend_settings::{validate, RecordingSettings, ResolutionPreset, Severity};
 
 fn main() -> ExitCode {
@@ -40,7 +42,7 @@ fn run() -> Result<()> {
 
 fn print_help() {
     println!(
-        "Legend Recorder CLI (macOS and Linux)\n\n\
+        "Legend Recorder CLI (macOS, Linux, and Windows)\n\n\
          USAGE:\n\
            legend-cli capabilities [--json]\n\
            legend-cli permission <screen|microphone>\n\
@@ -57,7 +59,7 @@ fn print_help() {
            --out PATH         Output file path (default {})\n\n\
          The recorder finalizes the MP4 on stop. Waits for the file to be\n\
          finalized before exiting.",
-        if cfg!(target_os = "linux") {
+        if cfg!(any(target_os = "linux", target_os = "windows")) {
             "~/Videos/Legend"
         } else {
             "~/Movies/Legend"
@@ -168,8 +170,8 @@ fn availability_label(availability: &Availability) -> String {
 }
 
 fn command_permission(args: &[String]) -> Result<()> {
-    if cfg!(target_os = "linux") {
-        println!("Linux/X11 does not use macOS-style screen or microphone permissions. Check `legend-cli capabilities` for device availability.");
+    if cfg!(target_os = "linux") || cfg!(target_os = "windows") {
+        println!("This platform does not use macOS-style screen or microphone permissions. Check `legend-cli capabilities` for device availability.");
         return Ok(());
     }
     let target = args.first().map(String::as_str).unwrap_or("");

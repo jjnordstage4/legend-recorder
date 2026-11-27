@@ -16,6 +16,9 @@ pub enum CapabilityError {
     #[cfg(target_os = "linux")]
     #[error(transparent)]
     Platform(#[from] legend_platform_linux::PlatformError),
+    #[cfg(target_os = "windows")]
+    #[error(transparent)]
+    Platform(#[from] legend_platform_windows::PlatformError),
 }
 
 #[cfg(target_os = "macos")]
@@ -29,7 +32,12 @@ pub fn detect() -> Result<CapabilitySnapshot, CapabilityError> {
     Ok(legend_platform_linux::capabilities()?)
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[cfg(target_os = "windows")]
+pub fn detect() -> Result<CapabilitySnapshot, CapabilityError> {
+    Ok(legend_platform_windows::capabilities()?)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
 pub fn detect() -> Result<CapabilitySnapshot, CapabilityError> {
     Err(CapabilityError::UnsupportedPlatform)
 }
@@ -46,7 +54,12 @@ pub fn request_screen_capture_permission() -> bool {
     legend_platform_linux::request_screen_capture_permission()
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[cfg(target_os = "windows")]
+pub fn request_screen_capture_permission() -> bool {
+    legend_platform_windows::request_screen_capture_permission()
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
 pub fn request_screen_capture_permission() -> bool {
     false
 }
@@ -61,7 +74,12 @@ pub fn request_microphone_permission() -> bool {
     legend_platform_linux::request_microphone_permission()
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[cfg(target_os = "windows")]
+pub fn request_microphone_permission() -> bool {
+    legend_platform_windows::request_microphone_permission()
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
 pub fn request_microphone_permission() -> bool {
     false
 }

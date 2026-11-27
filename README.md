@@ -3,9 +3,10 @@
 > **Record freely. Run lightly.**
 
 Legend is a local-first, capability-driven screen recorder. This repository is
-the **macOS + Linux 0.1 vertical slice** of the product plan: a shared Rust
-engine, a native ScreenCaptureKit pipeline on macOS, an X11 + FFmpeg pipeline on
-Linux, capability-aware settings, a headless CLI, and the compact setup window.
+the **macOS, Linux, and Windows 0.1 vertical slice** of the product plan: a
+shared Rust engine, a native ScreenCaptureKit pipeline on macOS, an X11 + FFmpeg
+pipeline on Linux, a GDI + FFmpeg pipeline on Windows, capability-aware settings,
+a headless CLI, and the compact setup window.
 
 The recorder is free for local use: no account, watermark, recording-time limit,
 upload, or paid feature gate is built into this code.
@@ -21,21 +22,24 @@ upload, or paid feature gate is built into this code.
 | System audio + microphone tracks | Working on macOS 13+; Linux via PulseAudio/PipeWire |
 | Pause / resume with timestamp correction | Implemented; not yet exercised end-to-end |
 | Compact Slint setup window | Working |
-| Headless CLI | Working on macOS and Linux |
-| Linux X11 capture and packaging | Implemented; built/tested on Ubuntu 22.04 CI |
+| Headless CLI | Working on macOS and Linux; Windows CLI ships in the EXE package |
+| Linux X11 capture and packaging | Working; Ubuntu 22.04 CI smoke test recorded a real H.264 clip |
+| Windows desktop capture and EXE | Implemented (GDI + FFmpeg); built in Windows CI |
+| Windows system audio | Not implemented (WASAPI loopback is future work) |
+| Windows pause/resume | Disabled in this build |
 | Custom DMG installer | Working: branded 800×508 Finder window, green icon/artwork, Applications drop target, custom volume + DMG icons, checksum |
 | Window and area capture | Not implemented |
 | Floating HUD | Not implemented |
 | Camera capture | Not implemented |
 | HUD capture exclusion | App's own windows are excluded; HUD not built |
-| Windows backend | Not started |
 | Wayland portal capture | Not implemented; Linux uses X11 |
 | Linux hardware video encoding | Not implemented; FFmpeg software encoding |
 
 The macOS code targets **macOS 12.3+ on Intel and Apple Silicon**. The checked-in
 macOS build is x86_64: it runs natively on Intel and under Rosetta 2 on Apple
 Silicon. Native arm64 packaging is still release work, as is the macOS 12.0–12.2
-CoreGraphics compatibility path and the Windows backend.
+CoreGraphics compatibility path. The Windows build targets Windows 10/11 x64
+and is an unsigned portable EXE, not an installer.
 
 ## What works
 
@@ -123,6 +127,27 @@ icon, README, desktop app, and CLI. It is built against Ubuntu 22.04's glibc
 Linux recordings default to `~/Videos/Legend` and profiles live under
 `~/.config/legend-recorder/profiles.toml`.
 
+### Windows
+
+Windows uses **FFmpeg gdigrab** for primary-desktop capture and DirectShow for
+microphone input. The portable EXE is unsigned and requires FFmpeg with
+`gdigrab`/`dshow` support on `PATH` or as `ffmpeg.exe` beside the app. It does
+not yet support system-audio loopback or pause/resume; both are reported as
+unavailable rather than faked.
+
+```powershell
+# Build on Windows 10/11 x64 with the MSVC Rust toolchain
+cargo test -p legend-core -p legend-settings -p legend-capabilities -p legend-platform-windows
+./scripts/build-windows.ps1
+# dist/Legend-Recorder-0.1.0-windows-x86_64.exe (+ .zip and SHA-256)
+```
+
+The Windows package is built by the `Windows EXE` workflow on Windows Server
+2022. Windows recordings default to `%USERPROFILE%\Videos\Legend`; profiles
+live under `%APPDATA%\Legend\profiles.toml`. See
+`packaging/windows/README.md` for the portable EXE requirements and known
+limitations.
+
 Run `cargo run -p legend-cli -- help` for all CLI options.
 
 ### Permissions
@@ -188,14 +213,18 @@ crates/
   legend-capabilities/   Native report -> shared CapabilitySnapshot (macOS/Linux)
   legend-platform-macos/ Safe Rust wrapper + Objective-C capture shim
   legend-platform-linux/ X11 + FFmpeg + PulseAudio capture backend
+  legend-platform-windows/ GDI + FFmpeg capture backend and DirectShow mics
 packaging/macos/         Info.plist and bundle metadata
 packaging/dmg/           Installer artwork sources and rendered Finder background
 packaging/linux/         Desktop entry, installer, and Linux README
+packaging/windows/       Windows portable EXE README
 Resources/               App icon source, rounded master, PNG, and compiled .icns
 scripts/build-app.sh     Assembles Legend.app
 scripts/build-dmg.sh     Builds, lays out, signs, verifies, and checksums the DMG
 scripts/build-linux.sh   Packages the Linux app, CLI, desktop entry, and icon
-.github/workflows/linux.yml  Ubuntu 22.04 tests, package, and artifact
+scripts/build-windows.ps1 Packages the Windows EXE, CLI, and ZIP
+.github/workflows/linux.yml    Ubuntu 22.04 tests, package, and smoke test
+.github/workflows/windows.yml  Windows EXE tests, package, and artifact
 ```
 
 The engine never imports Slint. The UI sends a validated `RecordingPlan` to the
@@ -233,7 +262,8 @@ display, ScreenCaptureKit, H.264 hardware encoder available.
 | Screen only, 720p30, 2 s | 64 frames, 0 dropped, 509 KB; one 1152×720 video track at 29.3 FPS, no audio tracks |
 | Screen + system audio + built-in mic, 720p30, 2 s | 57 frames, 2 dropped, 187,520 audio samples, 608 KB; one video track + two AAC tracks (1.99 s and 2.03 s) |
 | Slint desktop app | Launched and visually reviewed in setup and recording states; compact recording HUD |
-| Core/settings/capability tests | 20 passed (5 core, 11 settings, 1 native inventory, 3 Linux backend) |
+| Core/settings/capability tests | 23 passed (5 core, 11 settings, 1 native inventory, 3 Linux backend, 3 Windows backend) |
+| Linux package CI | Ubuntu 22.04: formatting, 20 tests, release package, archive extraction, and a 2 s Xvfb capture; `ffprobe` confirmed H.264 1280×720 |
 | Capability inventory | 1 display, 3 microphone inputs, H.264 hardware + HEVC software encoders |
 | Custom DMG installer | 800×508 window, green artwork, app + Applications target, custom volume + DMG icons, 13 MB; mount and `hdiutil verify` passed |
 
@@ -254,6 +284,20 @@ exercised on the full test matrix.
   binary. glibc 2.35 or newer is required.
 - No window picker, area selection, HUD, camera, editor, or hotkeys yet.
 - FFmpeg must be installed separately; it is not bundled in the tarball.
+
+## Known Windows limitations (honest list)
+
+- **FFmpeg is not bundled.** Install it separately or place `ffmpeg.exe` beside
+  `Legend-Recorder.exe`; without it the app opens but reports no encoder.
+- **No system-audio loopback.** WASAPI loopback is not implemented; the system
+  audio toggle is disabled and the CLI rejects `--system-audio`.
+- **Pause/resume is disabled.** The Windows UI disables the pause button.
+- Software encoding only; VA-API/NVENC/Quick Sync paths are not enabled.
+- Primary display only; multi-monitor selection, window capture, area capture,
+  and custom DPI handling are not implemented.
+- The EXE is unsigned and has no installer. SmartScreen may warn on first launch.
+- Windows CI verifies compilation, tests, packaging, and CLI startup, not a
+  GUI recording from an interactive desktop session.
 
 ## Current limitations (honest list)
 
@@ -288,7 +332,7 @@ exercised on the full test matrix.
 ## Engine tests
 
 ```bash
-cargo test -p legend-core -p legend-settings -p legend-capabilities -p legend-platform-linux
+cargo test -p legend-core -p legend-settings -p legend-capabilities -p legend-platform-linux -p legend-platform-windows
 ```
 
 `legend-capabilities` has a native integration test that reads the real machine
@@ -308,4 +352,5 @@ report shape.
 5. Implement the macOS 12.0–12.2 compatibility path.
 6. Add Wayland portal/PipeWire capture and VA-API hardware encoding to the
    Linux backend.
-7. Start the Windows (GDI/DXGI/WGC + WASAPI + Media Foundation) backend.
+7. Add WASAPI loopback, hardware encoding, an installer, and code signing to
+   the Windows backend.

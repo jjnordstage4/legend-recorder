@@ -159,7 +159,13 @@ fn parse_refresh(line: &str) -> Option<f32> {
         .trim_end_matches('-')
         .parse()
         .ok()?;
-    Some(value)
+    // Xvfb and a few virtual X servers report 0 Hz. Keep the 60 Hz fallback
+    // instead of presenting a physically impossible refresh rate to the UI.
+    if value >= 1.0 {
+        Some(value)
+    } else {
+        None
+    }
 }
 
 fn x11_info() -> Option<X11Info> {
