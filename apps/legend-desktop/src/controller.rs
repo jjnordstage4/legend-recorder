@@ -1,0 +1,663 @@
+use std::path::PathBuf;
+use std::process::Command;
+use std::time::Instant;
+
+use chrono::Local;
+use legend_capabilities as capabilities;
+use legend_core::{
+    Availability, BackendStatus, CapabilitySnapshot, DisplayInfo, HardwarePreference,
+    RecordingPlan, SessionController, SessionState, VideoCodec,
+};
+use legend_platform_macos::MacRecorder;
+use legend_settings::{
+    default_profile_path, expand_path, validate, ProfileStore, RecordingSettings, ResolutionPreset,
+};
+use slint::{ModelRc, SharedString, VecModel};
+
+use crate::MainWindow;
+
+pub struct Controller {
+    capabilities: CapabilitySnapshot,
+    settings: RecordingSettings,
+    profile_store: ProfileStore,
+    profile_path: PathBuf,
+    session: SessionController<MacRecorder>,
+    resolutions: Vec<ResolutionPreset>,
+    frame_rates: Vec<u32>,
+    codecs: Vec<VideoCodec>,
+    output_path: Option<PathBuf>,
+    current_plan: Option<RecordingPlan>,
+    last_frames: u64,
+    last_measure: Instant,
+    live_fps: f64,
+    seen_state: SessionState,
+    launch_notice: String,
+}
+
+impl Controller {
+    pub fn new() -> Result<Self, String> {
+        let capabilities = capabilities::detect()
+            .map_err(|error| format!("Could not detect capture capabilities: {error}"))?;
+        let profile_path = default_profile_path();
+        let (profile_store, load_notice) = match ProfileStore::load(&profile_path) {
+            Ok(store) => (store, String::new()),
+            Err(error) => (
+                ProfileStore::default(),
+                format!("Saved settings could not be loaded ({error}); defaults are in use."),
+            ),
+        };
+        let settings = profile_store.active().clone();
+        let resolutions = vec![
+            ResolutionPreset::Native,
+            ResolutionPreset::P1080,
+            ResolutionPreset::P720,
+        ];
+        let codecs = Self::codecs_for(&capabilities);
+        let frame_rates = Self::frame_rates_for(capabilities.default_display());
+        let session = SessionController::new(
+            MacRecorder::new()
+                .map_err(|error| format!("Could not create the recorder: {error}"))?,
+        );
+
+        Ok(Self {
+            capabilities,
+            settings,
+            profile_store,
+            profile_path,
+            session,
+            resolutions,
+            frame_rates,
+            codecs,
+            output_path: None,
+            current_plan: None,
+            last_frames: 0,
+            last_measure: Instant::now(),
+            live_fps: 0.0,
+            seen_state: SessionState::Idle,
+            launch_notice: load_notice,
+        })
+    }
+
+    pub fn populate_ui(&mut self, ui: &MainWindow) {
+        let display_labels: Vec<String> = self
+            .capabilities
+            .displays
+            .iter()
+            .map(|display| {
+                format!(
+                    "{}  ·  {}×{} @ {:.0} Hz{}",
+                    display.name,
+                    display.width,
+                    display.height,
+                    display.refresh_hz,
+                    if display.is_primary {
+                        "  ·  primary"
+                    } else {
+                        ""
+                    }
+                )
+            })
+            .collect();
+        ui.set_display_options(Self::string_model(display_labels));
+        ui.set_selected_display(self.display_index());
+
+        ui.set_resolution_options(Self::string_model(
+            self.resolutions
+                .iter()
+                .map(|resolution| match resolution {
+                    ResolutionPreset::Native => "Native display".to_string(),
+                    other => other.label().to_string(),
+                })
+                .collect(),
+        ));
+        ui.set_selected_resolution(self.resolution_index());
+
+        ui.set_fps_options(Self::string_model(
+            self.frame_rates
+                .iter()
+                .map(|fps| format!("{fps} FPS"))
+                .collect(),
+        ));
+        ui.set_selected_fps(self.fps_index());
+
+        let codec_labels = self
+            .codecs
+            .iter()
+            .map(|codec| {
+                let hardware = self.capabilities.hardware_encoder_for(*codec).is_some();
+                format!(
+                    "{}  ·  {}",
+                    codec.label(),
+                    if hardware { "hardware" } else { "software" }
+                )
+            })
+            .collect();
+        ui.set_codec_options(Self::string_model(codec_labels));
+        ui.set_selected_codec(self.codec_index());
+
+        let microphones: Vec<String> = self
+            .capabilities
+            .microphones
+            .iter()
+            .map(|microphone| {
+                format!(
+                    "{}{}",
+                    microphone.name,
+                    if microphone.is_default {
+                        " (default)"
+                    } else {
+                        ""
+                    }
+                )
+            })
+            .collect();
+        ui.set_mic_options(Self::string_model(microphones));
+        ui.set_selected_mic(self.mic_index());
+
+        let display = self
+            .capabilities
+            .displays
+            .get(self.display_index().max(0) as usize);
+        ui.set_display_summary(
+            display
+                .map(|display| format!("Entire screen · {}×{}", display.width, display.height))
+                .unwrap_or_else(|| "No display detected".to_string())
+                .into(),
+        );
+
+        ui.set_system_audio(self.settings.audio.system_audio);
+        ui.set_system_audio_enabled(!matches!(
+            self.capabilities.system_audio,
+            Availability::Unavailable { .. }
+        ));
+        ui.set_system_audio_detail(
+            self.availability_detail(&self.capabilities.system_audio)
+                .into(),
+        );
+
+        ui.set_microphone(self.settings.audio.microphone);
+        let microphones_present = !self.capabilities.microphones.is_empty();
+        let mic_unavailable = matches!(
+            self.capabilities.microphone_capture,
+            Availability::Unavailable { .. }
+        );
+        ui.set_mic_enabled(microphones_present && !mic_unavailable);
+        ui.set_mic_permission_missing(
+            microphones_present && !self.capabilities.microphone_permission.is_granted(),
+        );
+        ui.set_mic_detail(self.mic_detail().into());
+
+        ui.set_hardware_preferred(!matches!(
+            self.settings.encoder.hardware,
+            HardwarePreference::Auto
+        ));
+
+        let permission_granted = self.capabilities.screen_capture_permission.is_granted();
+        ui.set_permission_granted(permission_granted);
+        ui.set_permission_detail(
+            "Screen Recording permission is required. Enable Legend in System Settings → \
+             Privacy & Security → Screen Recording, then relaunch."
+                .into(),
+        );
+        ui.set_capture_enabled(!self.capabilities.displays.is_empty());
+        ui.set_output_directory(self.settings.output.directory.clone().into());
+        ui.set_status_line(self.status_line(permission_granted).into());
+
+        if !self.launch_notice.is_empty() {
+            ui.set_notice_text(self.launch_notice.clone().into());
+            self.launch_notice.clear();
+        }
+    }
+
+    pub fn start_from_ui(&mut self, ui: &MainWindow) -> Result<(), String> {
+        let display_index = ui.get_selected_display().max(0) as usize;
+        let display = self
+            .capabilities
+            .displays
+            .get(display_index)
+            .cloned()
+            .ok_or_else(|| "No display is selected.".to_string())?;
+
+        let resolution = self
+            .resolutions
+            .get(ui.get_selected_resolution().max(0) as usize)
+            .copied()
+            .unwrap_or(ResolutionPreset::Native);
+        let fps = self
+            .frame_rates
+            .get(ui.get_selected_fps().max(0) as usize)
+            .copied()
+            .unwrap_or(60);
+        let codec = self
+            .codecs
+            .get(ui.get_selected_codec().max(0) as usize)
+            .copied()
+            .unwrap_or(VideoCodec::H264);
+
+        self.settings.capture.display_id = Some(display.id);
+        self.settings.video.resolution = resolution;
+        self.settings.video.fps = fps;
+        self.settings.video.codec = codec;
+        self.settings.audio.system_audio = ui.get_system_audio() && ui.get_system_audio_enabled();
+        let microphone_enabled = ui.get_microphone() && ui.get_mic_enabled();
+        self.settings.audio.microphone = microphone_enabled;
+        if microphone_enabled {
+            let mic_index = ui.get_selected_mic().max(0) as usize;
+            self.settings.audio.microphone_id = self
+                .capabilities
+                .microphones
+                .get(mic_index)
+                .map(|microphone| microphone.id.clone())
+                .or_else(|| self.settings.audio.microphone_id.clone());
+        }
+        self.settings.encoder.hardware = if ui.get_hardware_preferred() {
+            HardwarePreference::PreferHardware
+        } else {
+            HardwarePreference::Auto
+        };
+
+        *self.profile_store.active_mut() = self.settings.clone();
+        let save_warning = self
+            .profile_store
+            .save(&self.profile_path)
+            .err()
+            .map(|error| format!("Settings could not be saved: {error}"));
+
+        let report = validate(&self.settings, &self.capabilities, Local::now());
+        let mut warnings: Vec<String> = report
+            .warnings()
+            .iter()
+            .map(|issue| issue.message.clone())
+            .collect();
+        if let Some(error) = report.first_error() {
+            return Err(error.to_string());
+        }
+        let plan = report
+            .plan
+            .ok_or_else(|| "No valid recording configuration was produced.".to_string())?;
+
+        self.session
+            .start(plan.clone())
+            .map_err(|error| format!("Recording could not start: {error}"))?;
+
+        self.output_path = Some(plan.output_path.clone());
+        self.current_plan = Some(plan.clone());
+        self.last_frames = 0;
+        self.last_measure = Instant::now();
+        self.live_fps = 0.0;
+        self.seen_state = SessionState::Preparing;
+
+        if let Some(warning) = save_warning {
+            warnings.push(warning);
+        }
+
+        ui.set_recording(true);
+        ui.set_paused(false);
+        ui.set_can_pause(false);
+        ui.set_can_stop(true);
+        ui.set_state_text("Starting…".into());
+        ui.set_elapsed_text("00:00".into());
+        ui.set_fps_text("0".into());
+        ui.set_frames_text("0".into());
+        ui.set_dropped_text("0".into());
+        ui.set_output_file(plan.output_path.display().to_string().into());
+        ui.set_error_text("".into());
+        ui.set_last_saved(false);
+        ui.set_notice_text(warnings.join("   ·   ").into());
+
+        Ok(())
+    }
+
+    pub fn tick(&mut self, ui: &MainWindow) {
+        let status = self.session.poll();
+        let active = status.state.is_active();
+
+        ui.set_recording(active);
+        ui.set_paused(status.state == SessionState::Paused);
+        ui.set_can_pause(matches!(
+            status.state,
+            SessionState::Recording | SessionState::Paused
+        ));
+        ui.set_can_stop(matches!(
+            status.state,
+            SessionState::Preparing | SessionState::Recording | SessionState::Paused
+        ));
+        ui.set_state_text(Self::state_label(status.state).into());
+        ui.set_elapsed_text(format_duration(status.duration_ms).into());
+        ui.set_frames_text(status.frames_appended.to_string().into());
+        ui.set_dropped_text(status.frames_dropped.to_string().into());
+        if let Some(path) = &status.path {
+            ui.set_output_file(path.display().to_string().into());
+        }
+
+        if status.state == SessionState::Recording {
+            let elapsed = self.last_measure.elapsed().as_secs_f64();
+            if elapsed >= 0.2 {
+                let delta = status.frames_appended.saturating_sub(self.last_frames);
+                self.live_fps = delta as f64 / elapsed;
+                self.last_frames = status.frames_appended;
+                self.last_measure = Instant::now();
+            }
+        } else if status.state == SessionState::Paused {
+            self.live_fps = 0.0;
+        }
+        ui.set_fps_text(format!("{:.0}", self.live_fps).into());
+
+        if status.state == SessionState::Completed && self.seen_state != SessionState::Completed {
+            ui.set_last_saved(true);
+            ui.set_last_file(
+                status
+                    .path
+                    .as_ref()
+                    .and_then(|path| path.file_name())
+                    .and_then(|name| name.to_str())
+                    .unwrap_or("Recording")
+                    .to_string()
+                    .into(),
+            );
+            ui.set_last_summary(self.completion_summary(&status).into());
+            ui.set_error_text("".into());
+            ui.set_notice_text(status.message.as_deref().unwrap_or("").to_string().into());
+        }
+
+        if status.state == SessionState::Error && self.seen_state != SessionState::Error {
+            if let Some(message) = &status.message {
+                ui.set_error_text(message.clone().into());
+            }
+        }
+
+        self.seen_state = status.state;
+    }
+
+    pub fn stop(&mut self) -> Result<(), String> {
+        self.session.stop().map_err(|error| error.to_string())
+    }
+
+    pub fn toggle_pause(&mut self) -> Result<(), String> {
+        let paused = self.session.state() == SessionState::Paused;
+        self.session
+            .set_paused(!paused)
+            .map_err(|error| error.to_string())
+    }
+
+    pub fn on_display_changed(&mut self, ui: &MainWindow, index: i32) {
+        let index = index.max(0) as usize;
+        let Some(display) = self.capabilities.displays.get(index).cloned() else {
+            return;
+        };
+
+        self.settings.capture.display_id = Some(display.id);
+        ui.set_selected_display(index as i32);
+        ui.set_display_summary(
+            format!("Entire screen · {}×{}", display.width, display.height).into(),
+        );
+
+        let previous_fps = self
+            .frame_rates
+            .get(ui.get_selected_fps().max(0) as usize)
+            .copied()
+            .unwrap_or(self.settings.video.fps);
+        self.frame_rates = Self::frame_rates_for(Some(&display));
+        ui.set_fps_options(Self::string_model(
+            self.frame_rates
+                .iter()
+                .map(|fps| format!("{fps} FPS"))
+                .collect(),
+        ));
+        let fps_index = self
+            .frame_rates
+            .iter()
+            .position(|fps| *fps == previous_fps)
+            .unwrap_or(0);
+        ui.set_selected_fps(fps_index as i32);
+    }
+
+    pub fn grant_screen_permission(&mut self, ui: &MainWindow) {
+        let granted = capabilities::request_screen_capture_permission();
+        if let Ok(capabilities) = capabilities::detect() {
+            self.capabilities = capabilities;
+            self.frame_rates = Self::frame_rates_for(self.capabilities.default_display());
+            self.codecs = Self::codecs_for(&self.capabilities);
+            self.populate_ui(ui);
+        }
+
+        ui.set_error_text("".into());
+        ui.set_notice_text(
+            if granted {
+                "Screen Recording access granted. If capture still fails, relaunch Legend."
+            } else {
+                "Enable Legend in System Settings → Privacy & Security → Screen Recording, then relaunch Legend."
+            }
+            .into(),
+        );
+    }
+
+    pub fn grant_microphone_permission(&mut self, ui: &MainWindow) {
+        let _ = capabilities::request_microphone_permission();
+        if let Ok(capabilities) = capabilities::detect() {
+            self.capabilities = capabilities;
+            self.populate_ui(ui);
+        }
+        ui.set_notice_text(
+            "Respond to the microphone prompt, then press Refresh to update the device list."
+                .into(),
+        );
+    }
+
+    pub fn refresh_capabilities(&mut self, ui: &MainWindow) {
+        match capabilities::detect() {
+            Ok(capabilities) => {
+                self.capabilities = capabilities;
+                self.frame_rates = Self::frame_rates_for(self.capabilities.default_display());
+                self.codecs = Self::codecs_for(&self.capabilities);
+                self.populate_ui(ui);
+                ui.set_error_text("".into());
+                ui.set_notice_text("Capabilities refreshed.".into());
+            }
+            Err(error) => {
+                ui.set_error_text(format!("Could not refresh capabilities: {error}").into());
+            }
+        }
+    }
+
+    pub fn open_output_folder(&self) -> Result<(), String> {
+        let directory = self
+            .output_path
+            .as_ref()
+            .and_then(|path| path.parent().map(PathBuf::from))
+            .unwrap_or_else(|| expand_path(&self.settings.output.directory));
+
+        std::fs::create_dir_all(&directory)
+            .map_err(|error| format!("Could not open the output folder: {error}"))?;
+        Command::new("open")
+            .arg(&directory)
+            .spawn()
+            .map_err(|error| format!("Could not open the output folder: {error}"))?;
+        Ok(())
+    }
+
+    fn display_index(&self) -> i32 {
+        let target = self.settings.capture.display_id.or_else(|| {
+            self.capabilities
+                .default_display()
+                .map(|display| display.id)
+        });
+        target
+            .and_then(|id| {
+                self.capabilities
+                    .displays
+                    .iter()
+                    .position(|display| display.id == id)
+            })
+            .unwrap_or(0) as i32
+    }
+
+    fn resolution_index(&self) -> i32 {
+        self.resolutions
+            .iter()
+            .position(|resolution| *resolution == self.settings.video.resolution)
+            .unwrap_or(0) as i32
+    }
+
+    fn fps_index(&self) -> i32 {
+        if let Some(index) = self
+            .frame_rates
+            .iter()
+            .position(|fps| *fps == self.settings.video.fps)
+        {
+            return index as i32;
+        }
+        self.frame_rates
+            .iter()
+            .position(|fps| *fps == 60)
+            .unwrap_or(0) as i32
+    }
+
+    fn codec_index(&self) -> i32 {
+        self.codecs
+            .iter()
+            .position(|codec| *codec == self.settings.video.codec)
+            .unwrap_or(0) as i32
+    }
+
+    fn mic_index(&self) -> i32 {
+        self.settings
+            .audio
+            .microphone_id
+            .as_ref()
+            .and_then(|id| {
+                self.capabilities
+                    .microphones
+                    .iter()
+                    .position(|microphone| &microphone.id == id)
+            })
+            .or_else(|| {
+                self.capabilities.default_microphone().and_then(|default| {
+                    self.capabilities
+                        .microphones
+                        .iter()
+                        .position(|microphone| microphone.id == default.id)
+                })
+            })
+            .unwrap_or(0) as i32
+    }
+
+    fn mic_detail(&self) -> String {
+        if self.capabilities.microphones.is_empty() {
+            return "No microphone detected.".into();
+        }
+        if !self.capabilities.microphone_permission.is_granted() {
+            return "Microphone permission is not granted.".into();
+        }
+        if let Some(microphone) = self.capabilities.default_microphone() {
+            return format!("{} · separate AAC track", microphone.name);
+        }
+        "Choose a microphone.".into()
+    }
+
+    fn availability_detail(&self, availability: &Availability) -> String {
+        match availability {
+            Availability::Supported => "Captured from the system output mix.".into(),
+            Availability::RequiresPermission { detail } => detail.clone(),
+            Availability::Unavailable { reason } => reason.clone(),
+        }
+    }
+
+    fn status_line(&self, permission_granted: bool) -> String {
+        if !permission_granted {
+            return format!(
+                "Not ready · Screen Recording permission required · {}",
+                self.capabilities.capture_backend
+            );
+        }
+        format!(
+            "Ready · {} · capability-checked · Local only",
+            self.capabilities.capture_backend
+        )
+    }
+
+    fn completion_summary(&self, status: &BackendStatus) -> String {
+        let dimensions = self
+            .current_plan
+            .as_ref()
+            .map(|plan| format!("{}×{}", plan.width, plan.height))
+            .unwrap_or_else(|| "—".into());
+        let codec = self
+            .current_plan
+            .as_ref()
+            .map(|plan| plan.codec.label())
+            .unwrap_or("—");
+        format!(
+            "{:.1}s  ·  {}  ·  {}  ·  {}",
+            status.duration_ms as f64 / 1000.0,
+            dimensions,
+            codec,
+            format_bytes(status.file_bytes)
+        )
+    }
+
+    fn codecs_for(capabilities: &CapabilitySnapshot) -> Vec<VideoCodec> {
+        let mut codecs = Vec::new();
+        for codec in [VideoCodec::H264, VideoCodec::Hevc, VideoCodec::Av1] {
+            if capabilities.has_codec(codec) {
+                codecs.push(codec);
+            }
+        }
+        if codecs.is_empty() {
+            codecs.push(VideoCodec::H264);
+        }
+        codecs
+    }
+
+    fn frame_rates_for(display: Option<&DisplayInfo>) -> Vec<u32> {
+        let max = display
+            .map(|display| display.refresh_hz.ceil() as u32)
+            .unwrap_or(60)
+            .clamp(30, 240);
+        let mut rates: Vec<u32> = [30u32, 60, 120]
+            .into_iter()
+            .filter(|fps| *fps <= max)
+            .collect();
+        if rates.is_empty() {
+            rates.push(30);
+        }
+        rates
+    }
+
+    fn state_label(state: SessionState) -> &'static str {
+        match state {
+            SessionState::Idle => "Ready",
+            SessionState::Preparing => "Starting…",
+            SessionState::Recording => "Recording",
+            SessionState::Paused => "Paused",
+            SessionState::Finalizing => "Saving…",
+            SessionState::Completed => "Saved",
+            SessionState::Error => "Error",
+        }
+    }
+
+    fn string_model(values: Vec<String>) -> ModelRc<SharedString> {
+        let values: Vec<SharedString> = values.into_iter().map(SharedString::from).collect();
+        ModelRc::new(VecModel::from(values))
+    }
+}
+
+fn format_duration(duration_ms: u64) -> String {
+    let total_seconds = duration_ms / 1000;
+    let hours = total_seconds / 3600;
+    let minutes = (total_seconds % 3600) / 60;
+    let seconds = total_seconds % 60;
+    if hours > 0 {
+        format!("{:02}:{:02}:{:02}", hours, minutes, seconds)
+    } else {
+        format!("{:02}:{:02}", minutes, seconds)
+    }
+}
+
+fn format_bytes(bytes: u64) -> String {
+    if bytes >= 1_000_000_000 {
+        format!("{:.2} GB", bytes as f64 / 1_000_000_000.0)
+    } else {
+        format!("{:.1} MB", bytes as f64 / 1_000_000.0)
+    }
+}

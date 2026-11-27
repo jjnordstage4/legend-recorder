@@ -1,0 +1,386 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    width: 800px;
+    height: 480px;
+    margin: 0;
+    overflow: hidden;
+    background: #040804;
+  }
+  body {
+    color: #edf7ec;
+    font-family: "SF Pro Display", "SF Pro Text", -apple-system, BlinkMacSystemFont, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .canvas {
+    position: relative;
+    width: 800px;
+    height: 480px;
+    overflow: hidden;
+    background:
+      radial-gradient(720px 380px at 50% -16%, rgba(45, 255, 81, 0.15), transparent 64%),
+      radial-gradient(560px 360px at 102% 104%, rgba(30, 226, 96, 0.10), transparent 68%),
+      radial-gradient(380px 280px at -8% 70%, rgba(180, 255, 178, 0.055), transparent 70%),
+      linear-gradient(180deg, #0a100b 0%, #050805 52%, #030603 100%);
+  }
+  .grid {
+    position: absolute;
+    inset: 0;
+    opacity: 0.55;
+    background-image:
+      linear-gradient(rgba(218, 255, 220, 0.035) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(218, 255, 220, 0.035) 1px, transparent 1px);
+    background-size: 40px 40px;
+    -webkit-mask-image: radial-gradient(82% 78% at 50% 44%, #000 4%, transparent 78%);
+  }
+  .vignette {
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(100% 92% at 50% 48%, transparent 56%, rgba(0, 0, 0, 0.50) 100%);
+    pointer-events: none;
+  }
+  .grain {
+    position: absolute;
+    inset: 0;
+    opacity: 0.055;
+    mix-blend-mode: soft-light;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.88' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  }
+  .orbits {
+    position: absolute;
+    right: -226px;
+    top: -250px;
+    width: 640px;
+    height: 640px;
+    border-radius: 50%;
+    border: 1px solid rgba(166, 255, 176, 0.07);
+    box-shadow:
+      0 0 0 74px rgba(255, 255, 255, 0.015),
+      0 0 0 75px rgba(150, 255, 164, 0.04),
+      0 0 0 158px rgba(255, 255, 255, 0.011),
+      0 0 0 159px rgba(150, 255, 164, 0.025);
+  }
+  .corner-frame {
+    position: absolute;
+    inset: 18px;
+    pointer-events: none;
+  }
+  .corner-frame span {
+    position: absolute;
+    width: 22px;
+    height: 22px;
+    border: 0 solid rgba(210, 255, 214, 0.20);
+  }
+  .corner-frame .tl { left: 0; top: 0; border-left-width: 1px; border-top-width: 1px; border-top-left-radius: 5px; }
+  .corner-frame .tr { right: 0; top: 0; border-right-width: 1px; border-top-width: 1px; border-top-right-radius: 5px; }
+  .corner-frame .bl { left: 0; bottom: 0; border-left-width: 1px; border-bottom-width: 1px; border-bottom-left-radius: 5px; }
+  .corner-frame .br { right: 0; bottom: 0; border-right-width: 1px; border-bottom-width: 1px; border-bottom-right-radius: 5px; }
+
+  .topline {
+    position: absolute;
+    left: 46px;
+    right: 46px;
+    top: 35px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .rec-ring {
+    width: 19px;
+    height: 19px;
+    border: 1px solid rgba(81, 255, 105, 0.5);
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    box-shadow: 0 0 20px rgba(48, 255, 80, 0.14);
+  }
+  .rec-ring i {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: #38ff55;
+    box-shadow: 0 0 12px rgba(51, 255, 82, 0.92);
+  }
+  .wordmark {
+    margin-left: 2px;
+    font-size: 13px;
+    line-height: 1;
+    font-weight: 720;
+    letter-spacing: 4.6px;
+    color: #eef8ed;
+  }
+  .slash {
+    margin: 0 2px;
+    font-size: 11px;
+    color: #506354;
+  }
+  .descriptor {
+    font-size: 9px;
+    font-weight: 600;
+    letter-spacing: 3.2px;
+    color: #8a9b8d;
+  }
+  .meta {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    font-family: Menlo, monospace;
+    font-size: 8.5px;
+    letter-spacing: 0.7px;
+    color: #809084;
+  }
+  .meta .live {
+    width: 4px;
+    height: 4px;
+    border-radius: 50%;
+    background: #38ff55;
+    box-shadow: 0 0 9px rgba(56, 255, 85, 0.85);
+  }
+  .version {
+    padding: 4px 8px 3px;
+    border: 1px solid rgba(174, 255, 181, 0.15);
+    border-radius: 20px;
+    color: #c7d8c8;
+    background: rgba(92, 255, 115, 0.035);
+  }
+
+  .hero {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 86px;
+    text-align: center;
+  }
+  h1 {
+    margin: 0;
+    font-size: 38px;
+    line-height: 1.05;
+    font-weight: 650;
+    letter-spacing: -1.65px;
+    color: #f2fbf1;
+  }
+  h1 span {
+    margin-left: 0.16em;
+    background: linear-gradient(100deg, #e8ffe2 0%, #8aff91 42%, #21ef49 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+  .subline {
+    margin: 10px 0 0;
+    font-size: 11.5px;
+    font-weight: 420;
+    letter-spacing: 0.25px;
+    color: #93a396;
+  }
+
+  .zone {
+    position: absolute;
+    top: 201px;
+    width: 174px;
+    height: 174px;
+    border-radius: 39px;
+    border: 1px solid rgba(211, 255, 215, 0.085);
+    background:
+      linear-gradient(156deg, rgba(196, 255, 203, 0.045), rgba(255, 255, 255, 0.008) 58%, rgba(150, 255, 163, 0.018));
+    box-shadow:
+      inset 0 1px 0 rgba(213, 255, 218, 0.055),
+      0 18px 45px rgba(0, 0, 0, 0.14);
+  }
+  .zone::before {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 128px;
+    height: 128px;
+    transform: translate(-50%, -54%);
+    border-radius: 34px;
+    border: 1px dashed rgba(181, 255, 189, 0.06);
+  }
+  .zone-left { left: 113px; }
+  .zone-right { left: 513px; }
+
+  .nameplate {
+    position: absolute;
+    top: 338px;
+    width: 218px;
+    height: 34px;
+    border-radius: 12px;
+    background: linear-gradient(180deg, #7c897e 0%, #6b786d 56%, #59655c 100%);
+    border: 1px solid rgba(230, 255, 232, 0.22);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.26),
+      inset 0 -1px 0 rgba(0, 0, 0, 0.25),
+      0 6px 16px rgba(0, 0, 0, 0.30);
+  }
+  .nameplate::after {
+    content: "";
+    position: absolute;
+    left: 18%;
+    right: 18%;
+    bottom: -1px;
+    height: 1px;
+    background: linear-gradient(90deg, transparent, #49ff62, transparent);
+    opacity: 0.32;
+  }
+  .nameplate-left { left: 91px; }
+  .nameplate-right { left: 491px; }
+  .drag {
+    position: absolute;
+    left: 309px;
+    top: 216px;
+    width: 182px;
+    color: #b5cbb7;
+    text-align: center;
+  }
+  .drag-label {
+    font-family: Menlo, monospace;
+    font-size: 7px;
+    letter-spacing: 2.1px;
+    color: rgba(168, 255, 179, 0.76);
+  }
+  .drag svg {
+    display: block;
+    margin: 9px auto 0;
+    overflow: visible;
+  }
+  .drag .hint {
+    margin-top: 10px;
+    font-size: 8px;
+    letter-spacing: 0.25px;
+    color: #66786b;
+  }
+
+  .footer-rule {
+    position: absolute;
+    left: 46px;
+    right: 46px;
+    top: 398px;
+    height: 1px;
+    background: linear-gradient(90deg, transparent, rgba(222, 255, 224, 0.14) 22%, rgba(222, 255, 224, 0.14) 78%, transparent);
+  }
+  .features {
+    position: absolute;
+    left: 46px;
+    right: 46px;
+    top: 413px;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 17px;
+    font-family: Menlo, monospace;
+    font-size: 7.5px;
+    letter-spacing: 1.65px;
+    color: #8d9d91;
+    white-space: nowrap;
+  }
+  .features span {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+  }
+  .features i {
+    width: 3px;
+    height: 3px;
+    border-radius: 50%;
+    background: #38ff55;
+    box-shadow: 0 0 7px rgba(56, 255, 85, 0.6);
+  }
+  .features .divider {
+    width: 1px;
+    height: 8px;
+    background: rgba(208, 255, 212, 0.13);
+  }
+  .closing {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 24px;
+    text-align: center;
+    font-size: 8.5px;
+    letter-spacing: 0.55px;
+    color: #5e6f63;
+  }
+  .closing b {
+    color: #a9b9ad;
+    font-weight: 500;
+  }
+</style>
+</head>
+<body>
+  <div class="canvas">
+    <div class="orbits"></div>
+    <div class="grid"></div>
+    <div class="grain"></div>
+    <div class="vignette"></div>
+
+    <div class="corner-frame">
+      <span class="tl"></span><span class="tr"></span><span class="bl"></span><span class="br"></span>
+    </div>
+
+    <div class="topline">
+      <div class="brand">
+        <span class="rec-ring"><i></i></span>
+        <span class="wordmark">LEGEND</span>
+        <span class="slash">/</span>
+        <span class="descriptor">RECORDER</span>
+      </div>
+      <div class="meta">
+        <span class="live"></span>
+        <span>READY</span>
+        <span class="version">v0.1.0</span>
+        <span>macOS 12.3+</span>
+      </div>
+    </div>
+
+    <div class="hero">
+      <h1>Record freely. <span>Run lightly.</span></h1>
+      <p class="subline">Local-first screen capture that stays out of your way.</p>
+    </div>
+
+    <div class="zone zone-left"></div>
+    <div class="zone zone-right"></div>
+    <div class="nameplate nameplate-left"></div>
+    <div class="nameplate nameplate-right"></div>
+
+    <div class="drag">
+      <div class="drag-label">DRAG TO INSTALL</div>
+      <svg width="182" height="34" viewBox="0 0 182 34" fill="none">
+        <defs>
+          <linearGradient id="arrow" x1="6" y1="17" x2="166" y2="17" gradientUnits="userSpaceOnUse">
+            <stop stop-color="#EAFFE5" stop-opacity="0.15"/>
+            <stop offset="0.35" stop-color="#B6FFB1" stop-opacity="0.85"/>
+            <stop offset="1" stop-color="#23F04A" stop-opacity="0.95"/>
+          </linearGradient>
+        </defs>
+        <path d="M5 17H162" stroke="url(#arrow)" stroke-width="1.2" stroke-linecap="round" stroke-dasharray="3 6"/>
+        <path d="M156 9.5L167 17L156 24.5" stroke="#4DFF71" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+        <circle cx="5" cy="17" r="2" fill="#D8FFD5" fill-opacity="0.55"/>
+      </svg>
+      <div class="hint">one drag, no installer</div>
+    </div>
+
+    <div class="footer-rule"></div>
+    <div class="features">
+      <span><i></i>NATIVE CAPTURE</span>
+      <span class="divider"></span>
+      <span><i></i>HARDWARE ENCODED</span>
+      <span class="divider"></span>
+      <span><i></i>NO WATERMARK</span>
+      <span class="divider"></span>
+      <span><i></i>LOCAL-FIRST</span>
+    </div>
+    <div class="closing">Nothing leaves your Mac. <b>Free for local use.</b></div>
+  </div>
+</body>
+</html>

@@ -1,0 +1,17 @@
+[package]
+name = "legend-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+chrono.workspace = true
+legend-capabilities = { path = "../../crates/legend-capabilities" }
+legend-core = { path = "../../crates/legend-core" }
+legend-platform-macos = { path = "../../crates/legend-platform-macos" }
+legend-settings = { path = "../../crates/legend-settings" }
+slint.workspace = true
+
+[build-dependencies]
+slint-build.workspace = true
