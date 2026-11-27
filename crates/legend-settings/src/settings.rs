@@ -146,11 +146,11 @@ pub fn home_dir() -> PathBuf {
 }
 
 pub fn default_recordings_dir() -> String {
-    home_dir()
-        .join("Movies")
-        .join("Legend")
-        .display()
-        .to_string()
+    #[cfg(target_os = "linux")]
+    let directory = home_dir().join("Videos").join("Legend");
+    #[cfg(not(target_os = "linux"))]
+    let directory = home_dir().join("Movies").join("Legend");
+    directory.display().to_string()
 }
 
 /// Expand a leading `~` without pulling in a directory crate.
@@ -167,11 +167,22 @@ pub fn expand_path(input: &str) -> PathBuf {
 
 /// Directory for the versioned profile store.
 pub fn default_profile_path() -> PathBuf {
-    home_dir()
-        .join("Library")
-        .join("Application Support")
-        .join("Legend")
-        .join("profiles.toml")
+    #[cfg(target_os = "linux")]
+    {
+        let config_home = std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .unwrap_or_else(|| home_dir().join(".config"));
+        return config_home.join("legend-recorder").join("profiles.toml");
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        home_dir()
+            .join("Library")
+            .join("Application Support")
+            .join("Legend")
+            .join("profiles.toml")
+    }
 }
 
 pub fn ensure_mp4_extension(file_name: &str) -> String {

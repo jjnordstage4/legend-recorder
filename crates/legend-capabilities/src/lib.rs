@@ -5,29 +5,65 @@ use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum CapabilityError {
-    #[error("Capability detection is only implemented for macOS in this build.")]
+    #[error("Capability detection is not implemented for this platform.")]
     UnsupportedPlatform,
+    #[cfg(target_os = "macos")]
     #[error(transparent)]
     Platform(#[from] legend_platform_macos::PlatformError),
+    #[cfg(target_os = "macos")]
     #[error("Could not decode the native capability report: {0}")]
     Json(#[from] serde_json::Error),
+    #[cfg(target_os = "linux")]
+    #[error(transparent)]
+    Platform(#[from] legend_platform_linux::PlatformError),
 }
 
+#[cfg(target_os = "macos")]
 pub fn detect() -> Result<CapabilitySnapshot, CapabilityError> {
     let json = legend_platform_macos::capabilities_json()?;
     Ok(serde_json::from_str(&json)?)
 }
 
-/// Trigger the macOS Screen Recording permission prompt. Granting may require
-/// relaunching the app before capture works.
+#[cfg(target_os = "linux")]
+pub fn detect() -> Result<CapabilitySnapshot, CapabilityError> {
+    Ok(legend_platform_linux::capabilities()?)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+pub fn detect() -> Result<CapabilitySnapshot, CapabilityError> {
+    Err(CapabilityError::UnsupportedPlatform)
+}
+
+/// Trigger the platform permission prompt. On Linux/X11 there is no
+/// macOS-style screen recording permission, so this is a no-op.
+#[cfg(target_os = "macos")]
 pub fn request_screen_capture_permission() -> bool {
     legend_platform_macos::request_screen_capture_permission()
 }
 
-/// Trigger the macOS microphone permission prompt. The answer arrives
-/// asynchronously; refresh capabilities afterwards.
+#[cfg(target_os = "linux")]
+pub fn request_screen_capture_permission() -> bool {
+    legend_platform_linux::request_screen_capture_permission()
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+pub fn request_screen_capture_permission() -> bool {
+    false
+}
+
+#[cfg(target_os = "macos")]
 pub fn request_microphone_permission() -> bool {
     legend_platform_macos::request_microphone_permission()
+}
+
+#[cfg(target_os = "linux")]
+pub fn request_microphone_permission() -> bool {
+    legend_platform_linux::request_microphone_permission()
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+pub fn request_microphone_permission() -> bool {
+    false
 }
 
 #[cfg(test)]

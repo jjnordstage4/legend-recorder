@@ -8,7 +8,10 @@ use anyhow::{bail, Context, Result};
 use chrono::Local;
 use legend_capabilities as capabilities;
 use legend_core::{Availability, HardwarePreference, SessionController, SessionState, VideoCodec};
-use legend_platform_macos::MacRecorder;
+#[cfg(target_os = "linux")]
+use legend_platform_linux::LinuxRecorder as Recorder;
+#[cfg(target_os = "macos")]
+use legend_platform_macos::MacRecorder as Recorder;
 use legend_settings::{validate, RecordingSettings, ResolutionPreset, Severity};
 
 fn main() -> ExitCode {
@@ -37,7 +40,7 @@ fn run() -> Result<()> {
 
 fn print_help() {
     println!(
-        "Legend Recorder CLI (macOS prototype)\n\n\
+        "Legend Recorder CLI (macOS and Linux)\n\n\
          USAGE:\n\
            legend-cli capabilities [--json]\n\
            legend-cli permission <screen|microphone>\n\
@@ -48,12 +51,17 @@ fn print_help() {
            --fps N            Frame rate (default 60)\n\
            --height N         Output height: 720, 1080, 1440, 2160, or 0 for native\n\
            --codec h264|hevc  Video codec (default h264)\n\
-           --system-audio     Capture the system audio mix (macOS 13+)\n\
-           --mic UID          Capture a microphone track by device uid\n\
+           --system-audio     Capture the system output mix\n\
+           --mic UID          Capture a microphone track by device uid / source name\n\
            --hardware-only    Fail instead of using a software encoder\n\
-           --out PATH         Output file path (default ~/Movies/Legend)\n\n\
+           --out PATH         Output file path (default {})\n\n\
          The recorder finalizes the MP4 on stop. Waits for the file to be\n\
-         finalized before exiting."
+         finalized before exiting.",
+        if cfg!(target_os = "linux") {
+            "~/Videos/Legend"
+        } else {
+            "~/Movies/Legend"
+        }
     );
 }
 
@@ -160,6 +168,10 @@ fn availability_label(availability: &Availability) -> String {
 }
 
 fn command_permission(args: &[String]) -> Result<()> {
+    if cfg!(target_os = "linux") {
+        println!("Linux/X11 does not use macOS-style screen or microphone permissions. Check `legend-cli capabilities` for device availability.");
+        return Ok(());
+    }
     let target = args.first().map(String::as_str).unwrap_or("");
     match target {
         "screen" => {
@@ -334,7 +346,7 @@ fn command_record(args: &[String]) -> Result<()> {
         plan.output_path.display(),
     );
 
-    let mut controller = SessionController::new(MacRecorder::new()?);
+    let mut controller = SessionController::new(Recorder::new()?);
     controller
         .start(plan.clone())
         .map_err(|error| anyhow::anyhow!("{error}"))?;

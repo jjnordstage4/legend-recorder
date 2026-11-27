@@ -2422,6 +2422,7 @@ name = "legend-capabilities"
 version = "0.1.0"
 dependencies = [
  "legend-core",
+ "legend-platform-linux",
  "legend-platform-macos",
  "serde_json",
  "thiserror 2.0.21",
@@ -2435,6 +2436,7 @@ dependencies = [
  "chrono",
  "legend-capabilities",
  "legend-core",
+ "legend-platform-linux",
  "legend-platform-macos",
  "legend-settings",
  "serde_json",
@@ -2456,10 +2458,19 @@ dependencies = [
  "chrono",
  "legend-capabilities",
  "legend-core",
+ "legend-platform-linux",
  "legend-platform-macos",
  "legend-settings",
  "slint",
  "slint-build",
+]
+
+[[package]]
+name = "legend-platform-linux"
+version = "0.1.0"
+dependencies = [
+ "legend-core",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

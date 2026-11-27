@@ -1,0 +1,71 @@
+name: Linux package
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "apps/**"
+      - "crates/**"
+      - "packaging/linux/**"
+      - "scripts/build-linux.sh"
+      - "Resources/AppIcon-1024.png"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/linux.yml"
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: Ubuntu 22.04 x86_64
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config \
+            libx11-dev libxcursor-dev libxi-dev libxrandr-dev \
+            libxinerama-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+            libwayland-dev libgl1-mesa-dev libegl1-mesa-dev \
+            libfontconfig1-dev libfreetype6-dev \
+            ffmpeg pulseaudio-utils
+
+      - name: Install Rust 1.98.1
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.98.1
+
+      - name: Run engine and backend tests
+        run: |
+          cargo fmt --all -- --check
+          cargo test -p legend-core -p legend-settings -p legend-capabilities -p legend-platform-linux
+
+      - name: Build Linux package
+        run: scripts/build-linux.sh
+
+      - name: Verify archive
+        run: |
+          ARCHIVE="$(ls dist/Legend-Recorder-*-linux-x86_64.tar.gz)"
+          tar -tzf "$ARCHIVE"
+          tar -xzf "$ARCHIVE" -C /tmp
+          /tmp/Legend-Recorder-*-linux-x86_64/bin/legend-cli capabilities
+
+      - name: Upload Linux package
+        uses: actions/upload-artifact@v4
+        with:
+          name: legend-recorder-linux-x86_64
+          path: |
+            dist/Legend-Recorder-*-linux-x86_64.tar.gz
+            dist/Legend-Recorder-*-linux-x86_64.tar.gz.sha256
+          if-no-files-found: error
+          retention-days: 30

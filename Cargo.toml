@@ -5,6 +5,7 @@ members = [
     "crates/legend-settings",
     "crates/legend-capabilities",
     "crates/legend-platform-macos",
+    "crates/legend-platform-linux",
     "apps/legend-cli",
     "apps/legend-desktop",
 ]

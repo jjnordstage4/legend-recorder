@@ -8,7 +8,10 @@ use legend_core::{
     Availability, BackendStatus, CapabilitySnapshot, DisplayInfo, HardwarePreference,
     RecordingPlan, SessionController, SessionState, VideoCodec,
 };
-use legend_platform_macos::MacRecorder;
+#[cfg(target_os = "linux")]
+use legend_platform_linux::LinuxRecorder as Recorder;
+#[cfg(target_os = "macos")]
+use legend_platform_macos::MacRecorder as Recorder;
 use legend_settings::{
     default_profile_path, expand_path, validate, ProfileStore, RecordingSettings, ResolutionPreset,
 };
@@ -21,7 +24,7 @@ pub struct Controller {
     settings: RecordingSettings,
     profile_store: ProfileStore,
     profile_path: PathBuf,
-    session: SessionController<MacRecorder>,
+    session: SessionController<Recorder>,
     resolutions: Vec<ResolutionPreset>,
     frame_rates: Vec<u32>,
     codecs: Vec<VideoCodec>,
@@ -55,8 +58,7 @@ impl Controller {
         let codecs = Self::codecs_for(&capabilities);
         let frame_rates = Self::frame_rates_for(capabilities.default_display());
         let session = SessionController::new(
-            MacRecorder::new()
-                .map_err(|error| format!("Could not create the recorder: {error}"))?,
+            Recorder::new().map_err(|error| format!("Could not create the recorder: {error}"))?,
         );
 
         Ok(Self {
@@ -195,9 +197,13 @@ impl Controller {
         let permission_granted = self.capabilities.screen_capture_permission.is_granted();
         ui.set_permission_granted(permission_granted);
         ui.set_permission_detail(
-            "Enable Legend in System Settings → Privacy & Security → Screen Recording, \
-             then relaunch."
-                .into(),
+            if cfg!(target_os = "linux") {
+                "X11 screen capture does not require a separate permission."
+            } else {
+                "Enable Legend in System Settings → Privacy & Security → Screen Recording, \
+                 then relaunch."
+            }
+            .into(),
         );
         ui.set_capture_enabled(!self.capabilities.displays.is_empty());
         ui.set_output_directory(self.settings.output.directory.clone().into());
@@ -469,7 +475,12 @@ impl Controller {
 
         std::fs::create_dir_all(&directory)
             .map_err(|error| format!("Could not open the output folder: {error}"))?;
-        Command::new("open")
+        let opener = if cfg!(target_os = "linux") {
+            "xdg-open"
+        } else {
+            "open"
+        };
+        Command::new(opener)
             .arg(&directory)
             .spawn()
             .map_err(|error| format!("Could not open the output folder: {error}"))?;

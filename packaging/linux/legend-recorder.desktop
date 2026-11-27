@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Legend Recorder
+GenericName=Screen Recorder
+Comment=Local-first screen recorder
+Exec=legend-recorder
+Icon=legend-recorder
+Terminal=false
+Categories=AudioVideo;Recorder;
+Keywords=screen;record;capture;video;
+StartupNotify=true

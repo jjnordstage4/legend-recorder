@@ -3,9 +3,9 @@
 > **Record freely. Run lightly.**
 
 Legend is a local-first, capability-driven screen recorder. This repository is
-the **macOS 0.1 vertical slice** of the product plan: a shared Rust engine, a
-native ScreenCaptureKit pipeline, capability-aware settings, a headless CLI, and
-the compact setup window.
+the **macOS + Linux 0.1 vertical slice** of the product plan: a shared Rust
+engine, a native ScreenCaptureKit pipeline on macOS, an X11 + FFmpeg pipeline on
+Linux, capability-aware settings, a headless CLI, and the compact setup window.
 
 The recorder is free for local use: no account, watermark, recording-time limit,
 upload, or paid feature gate is built into this code.
@@ -18,21 +18,24 @@ upload, or paid feature gate is built into this code.
 | Capability-driven validation and profiles | Working, with tests |
 | macOS display capture | Working (ScreenCaptureKit) |
 | Hardware-first encoding | Working (VideoToolbox via AVFoundation) |
-| System audio + microphone tracks | Working on macOS 13+ |
+| System audio + microphone tracks | Working on macOS 13+; Linux via PulseAudio/PipeWire |
 | Pause / resume with timestamp correction | Implemented; not yet exercised end-to-end |
 | Compact Slint setup window | Working |
-| Headless CLI | Working |
+| Headless CLI | Working on macOS and Linux |
+| Linux X11 capture and packaging | Implemented; built/tested on Ubuntu 22.04 CI |
 | Custom DMG installer | Working: branded 800×508 Finder window, green icon/artwork, Applications drop target, custom volume + DMG icons, checksum |
 | Window and area capture | Not implemented |
 | Floating HUD | Not implemented |
 | Camera capture | Not implemented |
 | HUD capture exclusion | App's own windows are excluded; HUD not built |
-| Windows and Linux backends | Not started |
+| Windows backend | Not started |
+| Wayland portal capture | Not implemented; Linux uses X11 |
+| Linux hardware video encoding | Not implemented; FFmpeg software encoding |
 
-The code targets **macOS 12.3+ on Intel and Apple Silicon**. The checked-in build
-is x86_64: it runs natively on Intel and under Rosetta 2 on Apple Silicon. Native
-arm64 packaging is still release work, as are the macOS 12.0–12.2 CoreGraphics
-compatibility path, Windows, and Linux backends.
+The macOS code targets **macOS 12.3+ on Intel and Apple Silicon**. The checked-in
+macOS build is x86_64: it runs natively on Intel and under Rosetta 2 on Apple
+Silicon. Native arm64 packaging is still release work, as is the macOS 12.0–12.2
+CoreGraphics compatibility path and the Windows backend.
 
 ## What works
 
@@ -88,6 +91,37 @@ scripts/build-app.sh
 # Build the branded installer at dist/Legend-Recorder-0.1.0.dmg
 scripts/build-dmg.sh
 ```
+
+### Linux
+
+Linux uses **X11** for screen capture and the system **FFmpeg** binary for
+encoding. It needs `ffmpeg` on `PATH`, `pactl` (PulseAudio or PipeWire's pulse
+compatibility layer) for audio, and an X11-capable desktop. Wayland portal
+capture is not implemented yet.
+
+```bash
+# Ubuntu/Debian build dependencies
+sudo apt install build-essential pkg-config ffmpeg pulseaudio-utils \
+  libx11-dev libxcursor-dev libxi-dev libxrandr-dev libxinerama-dev \
+  libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libgl1-mesa-dev \
+  libfontconfig1-dev libfreetype6-dev
+
+# Build the portable package on Linux
+scripts/build-linux.sh
+# dist/Legend-Recorder-0.1.0-linux-x86_64.tar.gz + SHA-256
+
+# Or run from source
+cargo run -p legend-desktop
+cargo run -p legend-cli -- record --seconds 10 --height 1080 --system-audio
+```
+
+The Linux package is built and tested by the `Linux package` GitHub Actions
+workflow on Ubuntu 22.04. It includes a per-user `install.sh`, desktop entry,
+icon, README, desktop app, and CLI. It is built against Ubuntu 22.04's glibc
+(2.35); older distributions should build from source with the same toolchain.
+
+Linux recordings default to `~/Videos/Legend` and profiles live under
+`~/.config/legend-recorder/profiles.toml`.
 
 Run `cargo run -p legend-cli -- help` for all CLI options.
 
@@ -151,19 +185,25 @@ apps/
 crates/
   legend-core/           Capability model, recording plan, session state machine
   legend-settings/       Typed settings, validation, versioned TOML profiles
-  legend-capabilities/   Native report -> shared CapabilitySnapshot
+  legend-capabilities/   Native report -> shared CapabilitySnapshot (macOS/Linux)
   legend-platform-macos/ Safe Rust wrapper + Objective-C capture shim
+  legend-platform-linux/ X11 + FFmpeg + PulseAudio capture backend
 packaging/macos/         Info.plist and bundle metadata
 packaging/dmg/           Installer artwork sources and rendered Finder background
+packaging/linux/         Desktop entry, installer, and Linux README
 Resources/               App icon source, rounded master, PNG, and compiled .icns
 scripts/build-app.sh     Assembles Legend.app
 scripts/build-dmg.sh     Builds, lays out, signs, verifies, and checksums the DMG
+scripts/build-linux.sh   Packages the Linux app, CLI, desktop entry, and icon
+.github/workflows/linux.yml  Ubuntu 22.04 tests, package, and artifact
 ```
 
 The engine never imports Slint. The UI sends a validated `RecordingPlan` to the
 session controller and polls bounded status. The Objective-C shim owns native
 surface lifetimes, ScreenCaptureKit callbacks, AVAssetWriter inputs, audio
-tracks, and pause timestamp correction.
+tracks, and pause timestamp correction. On Linux the backend owns an FFmpeg
+child process, PulseAudio source selection, progress parsing, and SIGSTOP-based
+pause/resume.
 
 ### Capture path
 
@@ -201,6 +241,20 @@ These are prototype measurements on one machine, not universal performance
 claims. The plan's benchmark gate and the 4K/120 hardware path still need to be
 exercised on the full test matrix.
 
+## Known Linux limitations (honest list)
+
+- **X11 only.** Wayland portal/PipeWire capture is not implemented. Under a
+  Wayland session, XWayland may only expose X11 windows rather than the whole
+  screen; do not treat it as native Wayland support.
+- Hardware encoding (VA-API/NVENC) is not enabled. FFmpeg software encoding is
+  used, so the hardware-preferred toggle cannot select hardware yet.
+- Pause/resume is implemented with SIGSTOP/SIGCONT and can leave a timestamp gap
+  in the MP4.
+- The Linux package is built on Ubuntu 22.04 x86_64 and is not a universal
+  binary. glibc 2.35 or newer is required.
+- No window picker, area selection, HUD, camera, editor, or hotkeys yet.
+- FFmpeg must be installed separately; it is not bundled in the tarball.
+
 ## Current limitations (honest list)
 
 - Display capture only; Window and Area capture are not implemented.
@@ -234,11 +288,13 @@ exercised on the full test matrix.
 ## Engine tests
 
 ```bash
-cargo test -p legend-core -p legend-settings -p legend-capabilities
+cargo test -p legend-core -p legend-settings -p legend-capabilities -p legend-platform-linux
 ```
 
 `legend-capabilities` has a native integration test that reads the real machine
-inventory; it does not prompt for permissions.
+inventory; it does not prompt for permissions. On Linux CI the test runs without
+X11 or a PulseAudio server, which verifies the unavailable paths as well as the
+report shape.
 
 ## Roadmap
 
@@ -250,5 +306,6 @@ inventory; it does not prompt for permissions.
    choice in the UI.
 4. Add crash-recovery journaling/checkpoints and fragmented MP4 or MKV output.
 5. Implement the macOS 12.0–12.2 compatibility path.
-6. Start the Windows (GDI/DXGI/WGC + WASAPI + Media Foundation) and Linux
-   (Portal/PipeWire + X11 + VA-API) backends.
+6. Add Wayland portal/PipeWire capture and VA-API hardware encoding to the
+   Linux backend.
+7. Start the Windows (GDI/DXGI/WGC + WASAPI + Media Foundation) backend.

@@ -9,9 +9,14 @@ anyhow.workspace = true
 chrono.workspace = true
 legend-capabilities = { path = "../../crates/legend-capabilities" }
 legend-core = { path = "../../crates/legend-core" }
-legend-platform-macos = { path = "../../crates/legend-platform-macos" }
 legend-settings = { path = "../../crates/legend-settings" }
 slint.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+legend-platform-macos = { path = "../../crates/legend-platform-macos" }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+legend-platform-linux = { path = "../../crates/legend-platform-linux" }
 
 [build-dependencies]
 slint-build.workspace = true
