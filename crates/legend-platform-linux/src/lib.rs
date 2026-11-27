@@ -53,6 +53,19 @@ fn command_output(program: &str, args: &[&str]) -> Option<String> {
         .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
+fn command_all_output(program: &str, args: &[&str]) -> Option<String> {
+    Command::new(program)
+        .args(args)
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .map(|output| {
+            let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
+            text.push_str(&String::from_utf8_lossy(&output.stderr));
+            text
+        })
+}
+
 fn ffmpeg_bin() -> String {
     env::var("FFMPEG").unwrap_or_else(|_| "ffmpeg".into())
 }
@@ -62,7 +75,7 @@ fn ffmpeg_available() -> bool {
 }
 
 fn ffmpeg_has_pulse() -> bool {
-    command_output(&ffmpeg_bin(), &["-hide_banner", "-devices"])
+    command_all_output(&ffmpeg_bin(), &["-hide_banner", "-devices"])
         .map(|output| {
             output
                 .lines()
@@ -72,7 +85,7 @@ fn ffmpeg_has_pulse() -> bool {
 }
 
 fn encoders() -> Vec<EncoderInfo> {
-    let Some(output) = command_output(&ffmpeg_bin(), &["-hide_banner", "-encoders"]) else {
+    let Some(output) = command_all_output(&ffmpeg_bin(), &["-hide_banner", "-encoders"]) else {
         return Vec::new();
     };
 

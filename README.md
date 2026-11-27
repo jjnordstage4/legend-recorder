@@ -233,7 +233,7 @@ display, ScreenCaptureKit, H.264 hardware encoder available.
 | Screen only, 720p30, 2 s | 64 frames, 0 dropped, 509 KB; one 1152×720 video track at 29.3 FPS, no audio tracks |
 | Screen + system audio + built-in mic, 720p30, 2 s | 57 frames, 2 dropped, 187,520 audio samples, 608 KB; one video track + two AAC tracks (1.99 s and 2.03 s) |
 | Slint desktop app | Launched and visually reviewed in setup and recording states; compact recording HUD |
-| Core/settings/capability tests | 17 passed (5 core, 11 settings, 1 native inventory) |
+| Core/settings/capability tests | 20 passed (5 core, 11 settings, 1 native inventory, 3 Linux backend) |
 | Capability inventory | 1 display, 3 microphone inputs, H.264 hardware + HEVC software encoders |
 | Custom DMG installer | 800×508 window, green artwork, app + Applications target, custom volume + DMG icons, 13 MB; mount and `hdiutil verify` passed |
 
