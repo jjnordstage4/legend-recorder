@@ -38,8 +38,22 @@ struct DesktopInfo {
     height: u32,
 }
 
+fn new_command(program: &str) -> Command {
+    #[allow(unused_mut)]
+    let mut command = Command::new(program);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        // Keep PowerShell and FFmpeg from flashing console windows behind the
+        // GUI. This flag is ignored by console applications run from the CLI
+        // in the same way.
+        command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    command
+}
+
 fn command_output(program: &str, args: &[&str]) -> Option<String> {
-    Command::new(program)
+    new_command(program)
         .args(args)
         .output()
         .ok()
@@ -48,7 +62,7 @@ fn command_output(program: &str, args: &[&str]) -> Option<String> {
 }
 
 fn command_all_output(program: &str, args: &[&str]) -> Option<String> {
-    let output = Command::new(program).args(args).output().ok()?;
+    let output = new_command(program).args(args).output().ok()?;
     let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
     text.push_str(&String::from_utf8_lossy(&output.stderr));
     Some(text)
@@ -406,7 +420,7 @@ impl WindowsRecorder {
             "-nostats".into(),
         ]);
 
-        let mut command = Command::new(ffmpeg_bin());
+        let mut command = new_command(&ffmpeg_bin());
         command
             .args(&args)
             .arg(&plan.output_path)

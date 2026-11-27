@@ -264,6 +264,7 @@ display, ScreenCaptureKit, H.264 hardware encoder available.
 | Slint desktop app | Launched and visually reviewed in setup and recording states; compact recording HUD |
 | Core/settings/capability tests | 23 passed (5 core, 11 settings, 1 native inventory, 3 Linux backend, 3 Windows backend) |
 | Linux package CI | Ubuntu 22.04: formatting, 20 tests, release package, archive extraction, and a 2 s Xvfb capture; `ffprobe` confirmed H.264 1280×720 |
+| Windows EXE CI | Windows Server 2022: formatting, 20 tests, release EXE/ZIP, and a packaged CLI capability probe |
 | Capability inventory | 1 display, 3 microphone inputs, H.264 hardware + HEVC software encoders |
 | Custom DMG installer | 800×508 window, green artwork, app + Applications target, custom volume + DMG icons, 13 MB; mount and `hdiutil verify` passed |
 
