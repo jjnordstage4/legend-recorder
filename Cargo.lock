@@ -2419,7 +2419,7 @@ checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
 
 [[package]]
 name = "legend-capabilities"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "legend-core",
  "legend-platform-linux",
@@ -2431,7 +2431,7 @@ dependencies = [
 
 [[package]]
 name = "legend-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -2446,7 +2446,7 @@ dependencies = [
 
 [[package]]
 name = "legend-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "thiserror 2.0.21",
@@ -2454,7 +2454,7 @@ dependencies = [
 
 [[package]]
 name = "legend-desktop"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -2470,7 +2470,7 @@ dependencies = [
 
 [[package]]
 name = "legend-platform-linux"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "legend-core",
  "thiserror 2.0.21",
@@ -2478,7 +2478,7 @@ dependencies = [
 
 [[package]]
 name = "legend-platform-macos"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "cc",
  "legend-core",
@@ -2489,7 +2489,7 @@ dependencies = [
 
 [[package]]
 name = "legend-platform-windows"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "legend-core",
  "thiserror 2.0.21",
@@ -2497,7 +2497,7 @@ dependencies = [
 
 [[package]]
 name = "legend-settings"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "fs2",

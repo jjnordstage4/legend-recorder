@@ -155,8 +155,10 @@ mod tests {
     #[test]
     fn newer_schema_is_rejected() {
         let path = temp_path("newer");
-        let mut store = ProfileStore::default();
-        store.schema_version = SCHEMA_VERSION + 1;
+        let store = ProfileStore {
+            schema_version: SCHEMA_VERSION + 1,
+            ..ProfileStore::default()
+        };
         store.save(&path).unwrap();
 
         let error = ProfileStore::load(&path).unwrap_err();

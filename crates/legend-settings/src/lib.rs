@@ -10,7 +10,11 @@ pub mod validation;
 
 pub use profiles::{ProfileStore, SettingsError, SCHEMA_VERSION};
 pub use settings::{
-    default_profile_path, default_recordings_dir, expand_path, AudioSettings, CaptureSettings,
-    EncoderSettings, OutputSettings, RecordingSettings, ResolutionPreset, VideoSettings,
+    default_profile_path, default_recordings_dir, expand_path, AudioSettings, CaptureMode,
+    CaptureSettings, EncoderSettings, OutputSettings, RecordingSettings, RegionSettings,
+    ResolutionPreset, VideoSettings,
 };
-pub use validation::{resolve_dimensions, validate, Severity, ValidationIssue, ValidationReport};
+pub use validation::{
+    resolve_dimensions, resolve_dimensions_for, validate, Severity, ValidationIssue,
+    ValidationReport,
+};

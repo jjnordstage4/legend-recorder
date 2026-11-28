@@ -14,8 +14,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use legend_core::{
-    Availability, BackendStatus, CapabilitySnapshot, DisplayInfo, EncoderInfo, HardwarePreference,
-    MicrophoneInfo, PermissionState, RecordingBackend, RecordingPlan, SessionState, VideoCodec,
+    Availability, BackendStatus, CapabilitySnapshot, CaptureSource, DisplayInfo, EncoderInfo,
+    HardwarePreference, MicrophoneInfo, PermissionState, RecordingBackend, RecordingPlan,
+    SessionState, VideoCodec, WindowInfo,
 };
 use thiserror::Error;
 
@@ -247,12 +248,126 @@ fn display_for_x11(x11: &X11Info) -> Option<X11Source> {
     })
 }
 
-fn x11_input(display: &str) -> String {
+fn x11_input_at(display: &str, x: u32, y: u32) -> String {
     let mut base = display.trim().to_string();
     if !base.contains('.') {
         base.push_str(".0");
     }
-    format!("{base}+0,0")
+    format!("{base}+{x},{y}")
+}
+
+/// Parse `wmctrl -lG -p` output. The title is the remainder of the line, so
+/// spaces in window titles are preserved.
+fn parse_wmctrl_windows(output: &str) -> Vec<WindowInfo> {
+    let mut windows = Vec::new();
+    let mut process_names: std::collections::BTreeMap<u32, String> =
+        std::collections::BTreeMap::new();
+
+    for line in output.lines() {
+        let mut rest = line;
+        let mut fields = Vec::new();
+        for _ in 0..8 {
+            rest = rest.trim_start();
+            if rest.is_empty() {
+                break;
+            }
+            let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+            fields.push(&rest[..end]);
+            rest = &rest[end..];
+        }
+        if fields.len() < 8 {
+            continue;
+        }
+
+        let Ok(id) = u64::from_str_radix(fields[0].trim_start_matches("0x"), 16) else {
+            continue;
+        };
+        let Ok(pid) = fields[2].parse::<u32>() else {
+            continue;
+        };
+        let Ok(x) = fields[3].parse::<i32>() else {
+            continue;
+        };
+        let Ok(y) = fields[4].parse::<i32>() else {
+            continue;
+        };
+        let Ok(width) = fields[5].parse::<u32>() else {
+            continue;
+        };
+        let Ok(height) = fields[6].parse::<u32>() else {
+            continue;
+        };
+        let title = rest.trim();
+        if title.is_empty() || width < 120 || height < 80 || x < 0 || y < 0 {
+            continue;
+        }
+
+        let app_name = process_names
+            .entry(pid)
+            .or_insert_with(|| {
+                command_output("ps", &["-p", &pid.to_string(), "-o", "comm="])
+                    .map(|value| value.trim().to_string())
+                    .filter(|value| !value.is_empty())
+                    .unwrap_or_else(|| "X11 application".into())
+            })
+            .clone();
+
+        windows.push(WindowInfo {
+            id,
+            title: title.to_string(),
+            app_name,
+            width,
+            height,
+            display_id: 0,
+        });
+
+        if windows.len() >= 60 {
+            break;
+        }
+    }
+
+    windows
+}
+
+/// `None` means wmctrl is unavailable; `Some(empty)` means it ran but found
+/// no capturable windows.
+fn windows() -> Option<Vec<WindowInfo>> {
+    command_output("wmctrl", &["-lG", "-p"]).map(|output| parse_wmctrl_windows(&output))
+}
+
+fn window_geometry(id: u64) -> Option<(u32, u32, u32, u32)> {
+    let output = command_output("wmctrl", &["-lG", "-p"])?;
+    for line in output.lines() {
+        let mut rest = line;
+        let mut fields = Vec::new();
+        for _ in 0..8 {
+            rest = rest.trim_start();
+            if rest.is_empty() {
+                break;
+            }
+            let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+            fields.push(&rest[..end]);
+            rest = &rest[end..];
+        }
+        if fields.len() < 8 {
+            continue;
+        }
+        let Ok(candidate) = u64::from_str_radix(fields[0].trim_start_matches("0x"), 16) else {
+            continue;
+        };
+        if candidate != id {
+            continue;
+        }
+        let x = fields[3].parse::<i32>().ok()?;
+        let y = fields[4].parse::<i32>().ok()?;
+        let width = fields[5].parse::<u32>().ok()?;
+        let height = fields[6].parse::<u32>().ok()?;
+        if x < 0 || y < 0 || width == 0 || height == 0 {
+            return None;
+        }
+        return Some((x as u32, y as u32, width, height));
+    }
+    None
 }
 
 fn pulse_available() -> bool {
@@ -314,6 +429,29 @@ pub fn capabilities() -> Result<CapabilitySnapshot, PlatformError> {
     let available = ffmpeg_available();
     let pulse = available && pulse_available() && ffmpeg_has_pulse();
     let x11 = x11_info();
+    let windows = if x11.is_some() { windows() } else { None };
+    let window_capture = if x11.is_none() {
+        Availability::Unavailable {
+            reason: "Window capture requires an X11 display.".into(),
+        }
+    } else {
+        match &windows {
+            None => Availability::Unavailable {
+                reason: "Install wmctrl to list recordable windows on X11.".into(),
+            },
+            Some(windows) if windows.is_empty() => Availability::Unavailable {
+                reason: "No on-screen windows were found to record.".into(),
+            },
+            Some(_) => Availability::Supported,
+        }
+    };
+    let region_capture = if x11.is_some() {
+        Availability::Supported
+    } else {
+        Availability::Unavailable {
+            reason: "Area capture requires an X11 display.".into(),
+        }
+    };
     let microphones = if pulse { pulse_sources() } else { Vec::new() };
     let system_audio_source = if pulse { system_audio_source() } else { None };
     let system_audio = if system_audio_source.is_some() && pulse {
@@ -363,6 +501,8 @@ pub fn capabilities() -> Result<CapabilitySnapshot, PlatformError> {
     let mut limitations = vec![
         "Linux capture currently uses X11; Wayland portals are not implemented.".into(),
         "Hardware video encoding is not enabled in this Linux build.".into(),
+        "Window capture records the window's screen rectangle; it does not follow the window while it moves.".into(),
+        "Windows partly off-screen or on a display left of the X11 origin cannot be captured.".into(),
         "Pause/resume uses SIGSTOP/SIGCONT and may leave a timestamp gap.".into(),
     ];
     if !available {
@@ -397,6 +537,9 @@ pub fn capabilities() -> Result<CapabilitySnapshot, PlatformError> {
         system_audio,
         microphone_capture,
         displays,
+        windows: windows.unwrap_or_default(),
+        window_capture,
+        region_capture,
         microphones,
         encoders: if available { encoders() } else { Vec::new() },
         limitations,
@@ -449,6 +592,30 @@ impl LinuxRecorder {
         let source = display_for_x11(&x11)
             .ok_or_else(|| PlatformError::Backend("DISPLAY is not set.".into()))?;
 
+        let (capture_x, capture_y, capture_width, capture_height) = match &plan.source {
+            CaptureSource::Display { .. } => (0, 0, source.info.width, source.info.height),
+            CaptureSource::Region {
+                x,
+                y,
+                width,
+                height,
+                ..
+            } => (*x, *y, *width, *height),
+            CaptureSource::Window { window_id, .. } => {
+                window_geometry(*window_id).ok_or_else(|| {
+                    PlatformError::Backend(
+                        "The selected window is no longer open or has moved off-screen.".into(),
+                    )
+                })?
+            }
+        };
+
+        if capture_width < 16 || capture_height < 16 {
+            return Err(PlatformError::Backend(
+                "The selected capture area is too small.".into(),
+            ));
+        }
+
         let mut args: Vec<String> = vec![
             "-hide_banner".into(),
             "-loglevel".into(),
@@ -461,9 +628,9 @@ impl LinuxRecorder {
             "-draw_mouse".into(),
             if plan.include_cursor { "1" } else { "0" }.into(),
             "-video_size".into(),
-            format!("{}x{}", source.info.width, source.info.height),
+            format!("{capture_width}x{capture_height}"),
             "-i".into(),
-            x11_input(&source.display),
+            x11_input_at(&source.display, capture_x, capture_y),
         ];
 
         let mut audio_inputs = Vec::new();
@@ -484,7 +651,7 @@ impl LinuxRecorder {
             audio_inputs.push(input_index);
         }
 
-        if source.info.width != plan.width || source.info.height != plan.height {
+        if capture_width != plan.width || capture_height != plan.height {
             args.extend([
                 "-vf".into(),
                 format!("scale={}:{}:flags=lanczos", plan.width, plan.height),
@@ -847,14 +1014,31 @@ mod tests {
 
     #[test]
     fn x11_input_adds_display_suffix() {
-        assert_eq!(x11_input(":0"), ":0.0+0,0");
-        assert_eq!(x11_input(":0.0"), ":0.0+0,0");
+        assert_eq!(x11_input_at(":0", 0, 0), ":0.0+0,0");
+        assert_eq!(x11_input_at(":0.0", 0, 0), ":0.0+0,0");
     }
 
     #[test]
     fn parses_ffmpeg_timestamps() {
         assert_eq!(parse_time_ms("00:01:02.500000"), Some(62_500));
         assert_eq!(parse_time_ms("01:00:00.000000"), Some(3_600_000));
+    }
+
+    #[test]
+    fn parses_wmctrl_window_geometry_and_title() {
+        let output = "0x03a00007  0 4242  100 50   1280 720  workstation Editor — Notes.md\n0x03a00008  1 4343  0 0 80 60 host Too small\n";
+        let windows = parse_wmctrl_windows(output);
+        assert_eq!(windows.len(), 1);
+        assert_eq!(windows[0].id, 0x03a00007);
+        assert_eq!(windows[0].width, 1280);
+        assert_eq!(windows[0].height, 720);
+        assert_eq!(windows[0].title, "Editor — Notes.md");
+    }
+
+    #[test]
+    fn x11_input_places_the_capture_origin() {
+        assert_eq!(x11_input_at(":0", 100, 50), ":0.0+100,50");
+        assert_eq!(x11_input_at(":1.0", 0, 0), ":1.0+0,0");
     }
 
     #[test]

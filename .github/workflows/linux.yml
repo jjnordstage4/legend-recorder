@@ -38,7 +38,7 @@ jobs:
             libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
             libwayland-dev libgl1-mesa-dev libegl1-mesa-dev \
             libfontconfig1-dev libfreetype6-dev \
-            ffmpeg pulseaudio-utils xvfb xauth x11-xserver-utils x11-utils
+            ffmpeg pulseaudio-utils wmctrl xvfb xauth x11-xserver-utils x11-utils
 
       - name: Install Rust 1.98.1
         uses: dtolnay/rust-toolchain@master
@@ -72,6 +72,18 @@ jobs:
           ffprobe -v error -select_streams v:0 \
             -show_entries stream=codec_name,width,height \
             -of csv=p=0 /tmp/legend-smoke.mp4
+
+      - name: Smoke-test X11 area capture
+        run: |
+          BIN="$(ls -d /tmp/Legend-Recorder-*-linux-x86_64)/bin/legend-cli"
+          timeout 60s xvfb-run -a -s "-screen 0 1280x720x24" \
+            "$BIN" record --seconds 2 --area 40,30,320,240 --height 0 \
+            --fps 10 --out /tmp/legend-area-smoke.mp4
+          test -s /tmp/legend-area-smoke.mp4
+          DIMENSIONS="$(ffprobe -v error -select_streams v:0 \
+            -show_entries stream=width,height -of csv=p=0 /tmp/legend-area-smoke.mp4)"
+          echo "area capture: $DIMENSIONS"
+          test "$DIMENSIONS" = "320,240"
 
       - name: Upload Linux package
         uses: actions/upload-artifact@v4

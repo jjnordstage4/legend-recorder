@@ -282,8 +282,10 @@ mod tests {
     fn plan() -> RecordingPlan {
         RecordingPlan {
             output_path: PathBuf::from("/tmp/legend-test.mp4"),
+            source: crate::plan::CaptureSource::Display { display_id: 1 },
             display_id: 1,
             display_name: "Test Display".into(),
+            source_label: "Entire screen · Test Display".into(),
             width: 1280,
             height: 720,
             fps: 60,

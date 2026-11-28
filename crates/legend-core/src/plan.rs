@@ -54,6 +54,39 @@ impl HardwarePreference {
     }
 }
 
+/// What part of the desktop a recording should capture.
+///
+/// Coordinates and dimensions are in physical display pixels. The macOS
+/// backend converts them to points before handing them to ScreenCaptureKit.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum CaptureSource {
+    Display {
+        display_id: u32,
+    },
+    Window {
+        window_id: u64,
+        title: String,
+    },
+    Region {
+        display_id: u32,
+        x: u32,
+        y: u32,
+        width: u32,
+        height: u32,
+    },
+}
+
+impl CaptureSource {
+    pub fn kind_label(&self) -> &'static str {
+        match self {
+            CaptureSource::Display { .. } => "Entire screen",
+            CaptureSource::Window { .. } => "Window",
+            CaptureSource::Region { .. } => "Area",
+        }
+    }
+}
+
 /// A fully resolved request handed to a capture backend.
 ///
 /// The settings layer produces this only after validating the user's choices
@@ -62,8 +95,13 @@ impl HardwarePreference {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RecordingPlan {
     pub output_path: PathBuf,
+    /// The resolved screen, window, or region to capture.
+    pub source: CaptureSource,
+    /// The display containing the source, used for scale metadata.
     pub display_id: u32,
     pub display_name: String,
+    /// Human-readable description of the source for status and history.
+    pub source_label: String,
     pub width: u32,
     pub height: u32,
     pub fps: u32,

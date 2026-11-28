@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 /// User preferences for a recording. Every field has a default so older or
 /// partial profile files keep loading as the schema grows.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct RecordingSettings {
     pub capture: CaptureSettings,
@@ -15,16 +15,33 @@ pub struct RecordingSettings {
     pub output: OutputSettings,
 }
 
-impl Default for RecordingSettings {
-    fn default() -> Self {
-        Self {
-            capture: CaptureSettings::default(),
-            video: VideoSettings::default(),
-            audio: AudioSettings::default(),
-            encoder: EncoderSettings::default(),
-            output: OutputSettings::default(),
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CaptureMode {
+    #[default]
+    Display,
+    Window,
+    Region,
+}
+
+impl CaptureMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            CaptureMode::Display => "Entire screen",
+            CaptureMode::Window => "Window",
+            CaptureMode::Region => "Area",
         }
     }
+}
+
+/// A rectangular capture area in physical display pixels, relative to the
+/// top-left corner of the selected display.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RegionSettings {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -32,6 +49,10 @@ impl Default for RecordingSettings {
 pub struct CaptureSettings {
     /// `None` means "use the primary display".
     pub display_id: Option<u32>,
+    pub mode: CaptureMode,
+    /// Remembered window identifier for the Window source mode.
+    pub window_id: Option<u64>,
+    pub region: Option<RegionSettings>,
     pub include_cursor: bool,
 }
 
@@ -39,6 +60,9 @@ impl Default for CaptureSettings {
     fn default() -> Self {
         Self {
             display_id: None,
+            mode: CaptureMode::Display,
+            window_id: None,
+            region: None,
             include_cursor: true,
         }
     }

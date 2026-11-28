@@ -15,8 +15,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use legend_core::{
-    Availability, BackendStatus, CapabilitySnapshot, DisplayInfo, EncoderInfo, HardwarePreference,
-    MicrophoneInfo, PermissionState, RecordingBackend, RecordingPlan, SessionState, VideoCodec,
+    Availability, BackendStatus, CapabilitySnapshot, CaptureSource, DisplayInfo, EncoderInfo,
+    HardwarePreference, MicrophoneInfo, PermissionState, RecordingBackend, RecordingPlan,
+    SessionState, VideoCodec, WindowInfo,
 };
 use thiserror::Error;
 
@@ -216,6 +217,70 @@ fn microphones() -> Vec<MicrophoneInfo> {
         .collect()
 }
 
+#[derive(Clone, Debug)]
+struct WindowRecord {
+    info: WindowInfo,
+    x: i32,
+    y: i32,
+}
+
+const WINDOW_SCRIPT: &str = r#"[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class LegendWin32 { [DllImport("user32.dll")] public static extern bool SetProcessDPIAware(); [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect); [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left; public int Top; public int Right; public int Bottom; } }'; [LegendWin32]::SetProcessDPIAware() | Out-Null; Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -ne '' } | ForEach-Object { $rect = [LegendWin32+RECT]::new(); if ([LegendWin32]::GetWindowRect($_.MainWindowHandle, [ref]$rect)) { $w = $rect.Right - $rect.Left; $h = $rect.Bottom - $rect.Top; Write-Output ("{0}`t{1}`t{2}`t{3}`t{4}`t{5}`t{6}" -f $_.MainWindowHandle.ToInt64(), $_.ProcessName, $_.MainWindowTitle, $rect.Left, $rect.Top, $w, $h) } }"#;
+
+fn parse_window_output(output: &str) -> Vec<WindowRecord> {
+    let mut windows = Vec::new();
+    for line in output.lines() {
+        let fields: Vec<&str> = line.splitn(7, '\t').collect();
+        if fields.len() != 7 {
+            continue;
+        }
+        let Ok(id) = fields[0].trim().parse::<u64>() else {
+            continue;
+        };
+        let Ok(x) = fields[3].trim().parse::<i32>() else {
+            continue;
+        };
+        let Ok(y) = fields[4].trim().parse::<i32>() else {
+            continue;
+        };
+        let Ok(width) = fields[5].trim().parse::<u32>() else {
+            continue;
+        };
+        let Ok(height) = fields[6].trim().parse::<u32>() else {
+            continue;
+        };
+        let title = fields[2].trim();
+        if id == 0 || title.is_empty() || width < 120 || height < 80 {
+            continue;
+        }
+        windows.push(WindowRecord {
+            info: WindowInfo {
+                id,
+                title: title.to_string(),
+                app_name: fields[1].trim().to_string(),
+                width,
+                height,
+                display_id: 0,
+            },
+            x,
+            y,
+        });
+        if windows.len() >= 60 {
+            break;
+        }
+    }
+    windows
+}
+
+fn window_inventory() -> Option<Vec<WindowRecord>> {
+    powershell(WINDOW_SCRIPT).map(|output| parse_window_output(&output))
+}
+
+fn window_record(id: u64) -> Option<WindowRecord> {
+    window_inventory()?
+        .into_iter()
+        .find(|record| record.info.id == id)
+}
+
 fn os_version() -> String {
     command_output("cmd.exe", &["/C", "ver"])
         .map(|value| value.trim().to_string())
@@ -226,6 +291,33 @@ fn os_version() -> String {
 pub fn capabilities() -> Result<CapabilitySnapshot, PlatformError> {
     let available = ffmpeg_available();
     let desktop = desktop_info();
+    let windows = if available { window_inventory() } else { None };
+    let window_capture = if !available {
+        Availability::Unavailable {
+            reason: "Window capture requires ffmpeg. Install it or place ffmpeg.exe beside Legend-Recorder.exe.".into(),
+        }
+    } else {
+        match &windows {
+            None => Availability::Unavailable {
+                reason: "Window capture could not enumerate windows with PowerShell.".into(),
+            },
+            Some(windows) if windows.is_empty() => Availability::Unavailable {
+                reason: "No on-screen windows were found to record.".into(),
+            },
+            Some(_) => Availability::Supported,
+        }
+    };
+    let region_capture = if available && desktop.is_some() {
+        Availability::Supported
+    } else if !available {
+        Availability::Unavailable {
+            reason: "Area capture requires ffmpeg. Install it or place ffmpeg.exe beside Legend-Recorder.exe.".into(),
+        }
+    } else {
+        Availability::Unavailable {
+            reason: "The primary display size could not be measured.".into(),
+        }
+    };
     let microphones = if available { microphones() } else { Vec::new() };
     let displays = desktop
         .as_ref()
@@ -258,6 +350,8 @@ pub fn capabilities() -> Result<CapabilitySnapshot, PlatformError> {
         "Windows system-audio loopback is not implemented in this build.".into(),
         "Pause/resume is disabled on Windows in this build.".into(),
         "Hardware video encoding is not enabled in this build.".into(),
+        "Window capture records the window's screen rectangle; it does not follow the window while it moves.".into(),
+        "Area coordinates are relative to the primary display.".into(),
     ];
     if !available {
         limitations.push("ffmpeg was not found on PATH or beside the executable.".into());
@@ -286,6 +380,13 @@ pub fn capabilities() -> Result<CapabilitySnapshot, PlatformError> {
         },
         microphone_capture,
         displays,
+        windows: windows
+            .unwrap_or_default()
+            .into_iter()
+            .map(|record| record.info)
+            .collect(),
+        window_capture,
+        region_capture,
         microphones,
         encoders: if available { encoders() } else { Vec::new() },
         limitations,
@@ -336,6 +437,45 @@ impl WindowsRecorder {
             PlatformError::Backend("Could not measure the primary display.".into())
         })?;
 
+        let (capture_x, capture_y, capture_width, capture_height) = match &plan.source {
+            CaptureSource::Display { .. } => (desktop.x, desktop.y, desktop.width, desktop.height),
+            CaptureSource::Region {
+                x,
+                y,
+                width,
+                height,
+                ..
+            } => {
+                if *width < 16 || *height < 16 {
+                    return Err(PlatformError::Backend(
+                        "The selected capture area is too small.".into(),
+                    ));
+                }
+                (
+                    desktop
+                        .x
+                        .saturating_add(i32::try_from(*x).unwrap_or(i32::MAX)),
+                    desktop
+                        .y
+                        .saturating_add(i32::try_from(*y).unwrap_or(i32::MAX)),
+                    *width,
+                    *height,
+                )
+            }
+            CaptureSource::Window { window_id, .. } => {
+                let record = window_record(*window_id).ok_or_else(|| {
+                    PlatformError::Backend("The selected window is no longer open.".into())
+                })?;
+                (record.x, record.y, record.info.width, record.info.height)
+            }
+        };
+
+        if capture_width < 16 || capture_height < 16 {
+            return Err(PlatformError::Backend(
+                "The selected capture area is too small.".into(),
+            ));
+        }
+
         let mut args: Vec<String> = vec![
             "-hide_banner".into(),
             "-loglevel".into(),
@@ -348,11 +488,11 @@ impl WindowsRecorder {
             "-draw_mouse".into(),
             if plan.include_cursor { "1" } else { "0" }.into(),
             "-offset_x".into(),
-            desktop.x.to_string(),
+            capture_x.to_string(),
             "-offset_y".into(),
-            desktop.y.to_string(),
+            capture_y.to_string(),
             "-video_size".into(),
-            format!("{}x{}", desktop.width, desktop.height),
+            format!("{capture_width}x{capture_height}"),
             "-i".into(),
             "desktop".into(),
         ];
@@ -368,7 +508,7 @@ impl WindowsRecorder {
             audio_inputs.push(1usize);
         }
 
-        if desktop.width != plan.width || desktop.height != plan.height {
+        if capture_width != plan.width || capture_height != plan.height {
             args.extend([
                 "-vf".into(),
                 format!("scale={}:{}:flags=lanczos", plan.width, plan.height),
@@ -714,6 +854,18 @@ mod tests {
                 "Stereo Mix (Realtek(R) Audio)".to_string()
             ]
         );
+    }
+
+    #[test]
+    fn parses_window_inventory() {
+        let output = "12345\tCode\tLegend — main.rs\t100\t50\t1280\t720\n0\tignored\tNo handle\t0\t0\t0\t0\n";
+        let windows = parse_window_output(output);
+        assert_eq!(windows.len(), 1);
+        assert_eq!(windows[0].info.id, 12345);
+        assert_eq!(windows[0].info.app_name, "Code");
+        assert_eq!(windows[0].info.title, "Legend — main.rs");
+        assert_eq!(windows[0].info.width, 1280);
+        assert_eq!(windows[0].x, 100);
     }
 
     #[test]

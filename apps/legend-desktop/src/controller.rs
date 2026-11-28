@@ -15,11 +15,12 @@ use legend_platform_macos::MacRecorder as Recorder;
 #[cfg(target_os = "windows")]
 use legend_platform_windows::WindowsRecorder as Recorder;
 use legend_settings::{
-    default_profile_path, expand_path, validate, ProfileStore, RecordingSettings, ResolutionPreset,
+    default_profile_path, expand_path, resolve_dimensions_for, validate, CaptureMode, ProfileStore,
+    RecordingSettings, RegionSettings, ResolutionPreset,
 };
-use slint::{ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
-use crate::MainWindow;
+use crate::{HudWindow, MainWindow};
 
 pub struct Controller {
     capabilities: CapabilitySnapshot,
@@ -36,6 +37,7 @@ pub struct Controller {
     last_measure: Instant,
     live_fps: f64,
     seen_state: SessionState,
+    hud_visible: bool,
     launch_notice: String,
 }
 
@@ -78,11 +80,22 @@ impl Controller {
             last_measure: Instant::now(),
             live_fps: 0.0,
             seen_state: SessionState::Idle,
+            hud_visible: false,
             launch_notice: load_notice,
         })
     }
 
     pub fn populate_ui(&mut self, ui: &MainWindow) {
+        if self.settings.capture.mode == CaptureMode::Window
+            && self
+                .settings
+                .capture
+                .window_id
+                .is_some_and(|id| self.capabilities.window(id).is_none())
+        {
+            self.settings.capture.window_id = self.capabilities.windows.first().map(|w| w.id);
+        }
+
         let display_labels: Vec<String> = self
             .capabilities
             .displays
@@ -169,6 +182,30 @@ impl Controller {
                 .into(),
         );
 
+        ui.set_source_mode(Self::mode_index(self.settings.capture.mode));
+        let window_labels: Vec<String> = self
+            .capabilities
+            .windows
+            .iter()
+            .map(|window| format!("{}  ·  {}×{}", window.label(), window.width, window.height))
+            .collect();
+        ui.set_window_options(Self::string_model(window_labels));
+        ui.set_selected_window(self.window_index());
+        ui.set_window_detail(
+            match &self.capabilities.window_capture {
+                Availability::Unavailable { reason } => reason.clone(),
+                _ if self.capabilities.windows.is_empty() => {
+                    "No on-screen windows were found. Open a window and press Refresh.".into()
+                }
+                Availability::RequiresPermission { detail } => detail.clone(),
+                _ => String::new(),
+            }
+            .into(),
+        );
+        let region = self.region_for_display(self.settings.capture.display_id);
+        self.apply_region_fields(ui, region);
+        ui.set_source_summary(self.source_summary(ui).into());
+
         ui.set_system_audio(self.settings.audio.system_audio);
         ui.set_system_audio_enabled(!matches!(
             self.capabilities.system_audio,
@@ -212,6 +249,7 @@ impl Controller {
         ui.set_capture_enabled(!self.capabilities.displays.is_empty());
         ui.set_output_directory(self.settings.output.directory.clone().into());
         ui.set_status_line(self.status_line(permission_granted).into());
+        self.refresh_preflight(ui);
 
         if !self.launch_notice.is_empty() {
             ui.set_notice_text(self.launch_notice.clone().into());
@@ -221,12 +259,14 @@ impl Controller {
 
     pub fn start_from_ui(&mut self, ui: &MainWindow) -> Result<(), String> {
         let display_index = ui.get_selected_display().max(0) as usize;
+        let mode = Self::mode_from_index(ui.get_source_mode());
         let display = self
             .capabilities
             .displays
             .get(display_index)
             .cloned()
-            .ok_or_else(|| "No display is selected.".to_string())?;
+            .or_else(|| self.capabilities.default_display().cloned())
+            .ok_or_else(|| "No display is detected.".to_string())?;
 
         let resolution = self
             .resolutions
@@ -244,7 +284,26 @@ impl Controller {
             .copied()
             .unwrap_or(VideoCodec::H264);
 
+        self.settings.capture.mode = mode;
         self.settings.capture.display_id = Some(display.id);
+        match mode {
+            CaptureMode::Window => {
+                let index = ui.get_selected_window().max(0) as usize;
+                let window = self.capabilities.windows.get(index).ok_or_else(|| {
+                    "Choose a window to record. Press Refresh if it was just opened.".to_string()
+                })?;
+                self.settings.capture.window_id = Some(window.id);
+            }
+            CaptureMode::Region => {
+                self.settings.capture.region = Some(RegionSettings {
+                    x: ui.get_area_x().max(0) as u32,
+                    y: ui.get_area_y().max(0) as u32,
+                    width: ui.get_area_width().max(16) as u32,
+                    height: ui.get_area_height().max(16) as u32,
+                });
+            }
+            CaptureMode::Display => {}
+        }
         self.settings.video.resolution = resolution;
         self.settings.video.fps = fps;
         self.settings.video.codec = codec;
@@ -318,9 +377,29 @@ impl Controller {
         Ok(())
     }
 
-    pub fn tick(&mut self, ui: &MainWindow) {
+    pub fn tick(&mut self, ui: &MainWindow, hud: &HudWindow) {
         let status = self.session.poll();
         let active = status.state.is_active();
+
+        if active != self.hud_visible {
+            if active {
+                let _ = hud.show();
+            } else {
+                let _ = hud.hide();
+            }
+            self.hud_visible = active;
+        }
+        hud.set_paused(status.state == SessionState::Paused);
+        hud.set_state_text(Self::state_label(status.state).into());
+        hud.set_elapsed_text(format_duration(status.duration_ms).into());
+        hud.set_can_pause(
+            !cfg!(target_os = "windows")
+                && matches!(status.state, SessionState::Recording | SessionState::Paused),
+        );
+        hud.set_can_stop(matches!(
+            status.state,
+            SessionState::Preparing | SessionState::Recording | SessionState::Paused
+        ));
 
         ui.set_recording(active);
         ui.set_paused(status.state == SessionState::Paused);
@@ -379,6 +458,102 @@ impl Controller {
         self.seen_state = status.state;
     }
 
+    pub fn on_source_mode_changed(&mut self, ui: &MainWindow, mode: i32) {
+        let mode = Self::mode_from_index(mode);
+        self.settings.capture.mode = mode;
+        ui.set_source_mode(Self::mode_index(mode));
+
+        match mode {
+            CaptureMode::Window => {
+                if self.settings.capture.window_id.is_none() {
+                    self.settings.capture.window_id =
+                        self.capabilities.windows.first().map(|window| window.id);
+                }
+                ui.set_selected_window(self.window_index());
+            }
+            CaptureMode::Region => {
+                let region = self.region_for_display(self.settings.capture.display_id);
+                self.settings.capture.region = Some(region);
+                self.apply_region_fields(ui, region);
+            }
+            CaptureMode::Display => {}
+        }
+
+        ui.set_source_summary(self.source_summary(ui).into());
+        self.refresh_preflight(ui);
+    }
+
+    pub fn on_window_changed(&mut self, ui: &MainWindow, index: i32) {
+        let index = index.max(0) as usize;
+        if let Some(window) = self.capabilities.windows.get(index) {
+            self.settings.capture.window_id = Some(window.id);
+        }
+        ui.set_selected_window(index as i32);
+        ui.set_source_summary(self.source_summary(ui).into());
+        self.refresh_preflight(ui);
+    }
+
+    pub fn on_area_changed(&mut self, ui: &MainWindow) {
+        self.settings.capture.region = Some(RegionSettings {
+            x: ui.get_area_x().max(0) as u32,
+            y: ui.get_area_y().max(0) as u32,
+            width: ui.get_area_width().max(16) as u32,
+            height: ui.get_area_height().max(16) as u32,
+        });
+        ui.set_source_summary(self.source_summary(ui).into());
+        self.refresh_preflight(ui);
+    }
+
+    /// Recompute the pre-start summary from the current UI choices.
+    pub fn refresh_preflight(&self, ui: &MainWindow) {
+        let size = self.selected_capture_size(ui);
+        let preset = self
+            .resolutions
+            .get(ui.get_selected_resolution().max(0) as usize)
+            .copied()
+            .unwrap_or(ResolutionPreset::Native);
+        let dimensions = size
+            .map(|(width, height)| resolve_dimensions_for(width, height, preset))
+            .map(|(width, height)| format!("{width}×{height}"))
+            .unwrap_or_else(|| "—".into());
+        let fps = self
+            .frame_rates
+            .get(ui.get_selected_fps().max(0) as usize)
+            .copied()
+            .unwrap_or(60);
+        let codec = self
+            .codecs
+            .get(ui.get_selected_codec().max(0) as usize)
+            .copied()
+            .unwrap_or(VideoCodec::H264);
+        let system_audio = ui.get_system_audio() && ui.get_system_audio_enabled();
+        let microphone = ui.get_microphone() && ui.get_mic_enabled();
+        let audio = match (system_audio, microphone) {
+            (true, true) => "system + mic",
+            (true, false) => "system audio",
+            (false, true) => "microphone",
+            (false, false) => "no audio",
+        };
+        let hardware = if ui.get_hardware_preferred() {
+            "hardware preferred"
+        } else {
+            "automatic encoder"
+        };
+
+        ui.set_preflight_summary(
+            format!(
+                "{}  ·  {}  ·  {} FPS  ·  {}  ·  {}  ·  {}",
+                self.source_summary(ui),
+                dimensions,
+                fps,
+                codec.label(),
+                hardware,
+                audio
+            )
+            .into(),
+        );
+    }
+
     pub fn stop(&mut self) -> Result<(), String> {
         self.session.stop().map_err(|error| error.to_string())
     }
@@ -402,6 +577,18 @@ impl Controller {
             format!("Entire screen · {}×{}", display.width, display.height).into(),
         );
 
+        if self.settings.capture.mode == CaptureMode::Region {
+            let region = self.region_for_display(Some(display.id));
+            let region = RegionSettings {
+                x: region.x.min(display.width.saturating_sub(16)),
+                y: region.y.min(display.height.saturating_sub(16)),
+                width: region.width.min(display.width).max(16),
+                height: region.height.min(display.height).max(16),
+            };
+            self.settings.capture.region = Some(region);
+            self.apply_region_fields(ui, region);
+        }
+
         let previous_fps = self
             .frame_rates
             .get(ui.get_selected_fps().max(0) as usize)
@@ -420,6 +607,8 @@ impl Controller {
             .position(|fps| *fps == previous_fps)
             .unwrap_or(0);
         ui.set_selected_fps(fps_index as i32);
+        ui.set_source_summary(self.source_summary(ui).into());
+        self.refresh_preflight(ui);
     }
 
     pub fn grant_screen_permission(&mut self, ui: &MainWindow) {
@@ -491,6 +680,130 @@ impl Controller {
             .spawn()
             .map_err(|error| format!("Could not open the output folder: {error}"))?;
         Ok(())
+    }
+
+    fn mode_index(mode: CaptureMode) -> i32 {
+        match mode {
+            CaptureMode::Display => 0,
+            CaptureMode::Window => 1,
+            CaptureMode::Region => 2,
+        }
+    }
+
+    fn mode_from_index(index: i32) -> CaptureMode {
+        match index {
+            1 => CaptureMode::Window,
+            2 => CaptureMode::Region,
+            _ => CaptureMode::Display,
+        }
+    }
+
+    fn window_index(&self) -> i32 {
+        self.settings
+            .capture
+            .window_id
+            .and_then(|id| {
+                self.capabilities
+                    .windows
+                    .iter()
+                    .position(|window| window.id == id)
+            })
+            .unwrap_or(0) as i32
+    }
+
+    fn source_summary(&self, ui: &MainWindow) -> String {
+        match Self::mode_from_index(ui.get_source_mode()) {
+            CaptureMode::Display => self
+                .capabilities
+                .displays
+                .get(ui.get_selected_display().max(0) as usize)
+                .or_else(|| self.capabilities.default_display())
+                .map(|display| format!("Entire screen · {}×{}", display.width, display.height))
+                .unwrap_or_else(|| "No display detected".into()),
+            CaptureMode::Window => self
+                .capabilities
+                .windows
+                .get(ui.get_selected_window().max(0) as usize)
+                .map(|window| {
+                    format!(
+                        "Window · {} · {}×{}",
+                        window.label(),
+                        window.width,
+                        window.height
+                    )
+                })
+                .unwrap_or_else(|| "Choose a window to record".into()),
+            CaptureMode::Region => format!(
+                "Area · {}×{} at {},{} · {}",
+                ui.get_area_width(),
+                ui.get_area_height(),
+                ui.get_area_x(),
+                ui.get_area_y(),
+                self.capabilities
+                    .displays
+                    .get(ui.get_selected_display().max(0) as usize)
+                    .or_else(|| self.capabilities.default_display())
+                    .map(|display| display.name.clone())
+                    .unwrap_or_else(|| "display".into())
+            ),
+        }
+    }
+
+    fn selected_capture_size(&self, ui: &MainWindow) -> Option<(u32, u32)> {
+        match Self::mode_from_index(ui.get_source_mode()) {
+            CaptureMode::Display => self
+                .capabilities
+                .displays
+                .get(ui.get_selected_display().max(0) as usize)
+                .or_else(|| self.capabilities.default_display())
+                .map(|display| (display.width, display.height)),
+            CaptureMode::Window => self
+                .capabilities
+                .windows
+                .get(ui.get_selected_window().max(0) as usize)
+                .map(|window| (window.width, window.height)),
+            CaptureMode::Region => Some((
+                ui.get_area_width().max(16) as u32,
+                ui.get_area_height().max(16) as u32,
+            )),
+        }
+    }
+
+    fn region_for_display(&self, display_id: Option<u32>) -> RegionSettings {
+        if let Some(region) = self.settings.capture.region {
+            return region;
+        }
+        display_id
+            .and_then(|id| self.capabilities.display(id))
+            .or_else(|| self.capabilities.default_display())
+            .map(|display| RegionSettings {
+                x: 0,
+                y: 0,
+                width: display.width.max(16),
+                height: display.height.max(16),
+            })
+            .unwrap_or(RegionSettings {
+                x: 0,
+                y: 0,
+                width: 1920,
+                height: 1080,
+            })
+    }
+
+    fn apply_region_fields(&self, ui: &MainWindow, region: RegionSettings) {
+        let display = self
+            .capabilities
+            .displays
+            .get(ui.get_selected_display().max(0) as usize)
+            .or_else(|| self.capabilities.default_display());
+        let max_width = display.map(|display| display.width).unwrap_or(16384);
+        let max_height = display.map(|display| display.height).unwrap_or(16384);
+        ui.set_area_max_width(max_width.min(i32::MAX as u32) as i32);
+        ui.set_area_max_height(max_height.min(i32::MAX as u32) as i32);
+        ui.set_area_x(region.x.min(i32::MAX as u32) as i32);
+        ui.set_area_y(region.y.min(i32::MAX as u32) as i32);
+        ui.set_area_width(region.width.min(i32::MAX as u32) as i32);
+        ui.set_area_height(region.height.min(i32::MAX as u32) as i32);
     }
 
     fn display_index(&self) -> i32 {
@@ -588,6 +901,11 @@ impl Controller {
     }
 
     fn completion_summary(&self, status: &BackendStatus) -> String {
+        let source = self
+            .current_plan
+            .as_ref()
+            .map(|plan| plan.source_label.clone())
+            .unwrap_or_else(|| "Recording".into());
         let dimensions = self
             .current_plan
             .as_ref()
@@ -599,8 +917,9 @@ impl Controller {
             .map(|plan| plan.codec.label())
             .unwrap_or("—");
         format!(
-            "{:.1}s  ·  {}  ·  {}  ·  {}",
+            "{:.1}s  ·  {}  ·  {}  ·  {}  ·  {}",
             status.duration_ms as f64 / 1000.0,
+            source,
             dimensions,
             codec,
             format_bytes(status.file_bytes)

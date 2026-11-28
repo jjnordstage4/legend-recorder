@@ -12,6 +12,8 @@ slint::include_modules!();
 
 fn main() -> anyhow::Result<()> {
     let ui = MainWindow::new()?;
+    let hud = HudWindow::new()?;
+    hud.hide()?;
     let controller = Rc::new(RefCell::new(
         controller::Controller::new().map_err(anyhow::Error::msg)?,
     ));
@@ -115,15 +117,115 @@ fn main() -> anyhow::Result<()> {
         });
     }
 
+    {
+        let controller = controller.clone();
+        let weak = ui.as_weak();
+        ui.on_source_mode_changed(move |mode| {
+            let Some(ui) = weak.upgrade() else {
+                return;
+            };
+            controller.borrow_mut().on_source_mode_changed(&ui, mode);
+        });
+    }
+
+    {
+        let controller = controller.clone();
+        let weak = ui.as_weak();
+        ui.on_window_changed(move |index| {
+            let Some(ui) = weak.upgrade() else {
+                return;
+            };
+            controller.borrow_mut().on_window_changed(&ui, index);
+        });
+    }
+
+    {
+        let controller = controller.clone();
+        let weak = ui.as_weak();
+        ui.on_area_changed(move || {
+            let Some(ui) = weak.upgrade() else {
+                return;
+            };
+            controller.borrow_mut().on_area_changed(&ui);
+        });
+    }
+
+    {
+        let controller = controller.clone();
+        let weak = ui.as_weak();
+        ui.on_resolution_changed(move |_| {
+            if let Some(ui) = weak.upgrade() {
+                controller.borrow().refresh_preflight(&ui);
+            }
+        });
+    }
+    {
+        let controller = controller.clone();
+        let weak = ui.as_weak();
+        ui.on_fps_changed(move |_| {
+            if let Some(ui) = weak.upgrade() {
+                controller.borrow().refresh_preflight(&ui);
+            }
+        });
+    }
+    {
+        let controller = controller.clone();
+        let weak = ui.as_weak();
+        ui.on_codec_changed(move |_| {
+            if let Some(ui) = weak.upgrade() {
+                controller.borrow().refresh_preflight(&ui);
+            }
+        });
+    }
+    {
+        let controller = controller.clone();
+        let weak = ui.as_weak();
+        ui.on_hardware_changed(move |_| {
+            if let Some(ui) = weak.upgrade() {
+                controller.borrow().refresh_preflight(&ui);
+            }
+        });
+    }
+
+    {
+        let controller = controller.clone();
+        let weak = ui.as_weak();
+        hud.on_stop_requested(move || {
+            let Some(ui) = weak.upgrade() else {
+                return;
+            };
+            if let Err(error) = controller.borrow_mut().stop() {
+                ui.set_error_text(error.into());
+            }
+        });
+    }
+
+    {
+        let controller = controller.clone();
+        let weak = ui.as_weak();
+        hud.on_pause_requested(move || {
+            let Some(ui) = weak.upgrade() else {
+                return;
+            };
+            if let Err(error) = controller.borrow_mut().toggle_pause() {
+                ui.set_error_text(error.into());
+            }
+        });
+    }
+
     let timer = Timer::default();
     {
         let controller = controller.clone();
         let weak = ui.as_weak();
+        let hud_weak = hud.as_weak();
         timer.start(TimerMode::Repeated, Duration::from_millis(250), move || {
             let Some(ui) = weak.upgrade() else {
                 return;
             };
-            controller.borrow_mut().tick(&ui);
+            let Some(hud) = hud_weak.upgrade() else {
+                return;
+            };
+            controller.borrow_mut().tick(&ui, &hud);
         });
     }
 

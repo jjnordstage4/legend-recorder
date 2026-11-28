@@ -3,10 +3,11 @@ use std::path::{Path, PathBuf};
 use chrono::{DateTime, Local};
 use fs2::available_space;
 use legend_core::{
-    Availability, CapabilitySnapshot, DisplayInfo, HardwarePreference, RecordingPlan, VideoCodec,
+    Availability, CapabilitySnapshot, CaptureSource, DisplayInfo, HardwarePreference,
+    RecordingPlan, VideoCodec,
 };
 
-use crate::settings::{expand_path, RecordingSettings, ResolutionPreset};
+use crate::settings::{expand_path, CaptureMode, RecordingSettings, ResolutionPreset};
 
 pub const MIN_FREE_SPACE_BYTES: u64 = 1_073_741_824; // 1 GiB
 pub const WARN_FREE_SPACE_BYTES: u64 = 5_368_709_120; // 5 GiB
@@ -84,7 +85,7 @@ pub fn validate(
         ));
     }
 
-    let display = match settings.capture.display_id {
+    let mut display = match settings.capture.display_id {
         Some(id) => {
             let found = caps.display(id).cloned();
             if found.is_none() {
@@ -107,19 +108,122 @@ pub fn validate(
         ));
     }
 
-    let dimensions = display
-        .as_ref()
-        .map(|display| resolve_dimensions(settings.video.resolution, display));
-    if let (Some(display), Some((width, height))) = (display.as_ref(), dimensions) {
-        if width > display.width || height > display.height {
+    // Resolve the source before dimensions: a window or area has its own
+    // native size, which resolution presets are fitted to.
+    let mut capture_size: Option<(u32, u32)> = None;
+    let mut source: Option<CaptureSource> = None;
+    let mut source_label = String::new();
+
+    match settings.capture.mode {
+        CaptureMode::Display => {
+            if let Some(selected) = display.as_ref() {
+                capture_size = Some((selected.width.max(2), selected.height.max(2)));
+                source = Some(CaptureSource::Display {
+                    display_id: selected.id,
+                });
+                source_label = format!("Entire screen · {}", selected.name);
+            }
+        }
+        CaptureMode::Window => {
+            if let Availability::Unavailable { reason } = &caps.window_capture {
+                issues.push(issue("window", Severity::Error, reason.clone()));
+            }
+            match settings.capture.window_id {
+                Some(id) => match caps.window(id).cloned() {
+                    Some(window) => {
+                        if window.width < 2 || window.height < 2 {
+                            issues.push(issue(
+                                "window",
+                                Severity::Error,
+                                "The selected window is too small to record.",
+                            ));
+                        } else {
+                            if let Some(containing) = caps.display(window.display_id).cloned() {
+                                display = Some(containing);
+                            }
+                            capture_size = Some((window.width, window.height));
+                            source_label = window.label();
+                            source = Some(CaptureSource::Window {
+                                window_id: window.id,
+                                title: window.title.clone(),
+                            });
+                        }
+                    }
+                    None => issues.push(issue(
+                        "window",
+                        Severity::Error,
+                        "The selected window is no longer open. Choose another window.",
+                    )),
+                },
+                None => issues.push(issue(
+                    "window",
+                    Severity::Error,
+                    "Choose a window to record.",
+                )),
+            }
+        }
+        CaptureMode::Region => {
+            if let Availability::Unavailable { reason } = &caps.region_capture {
+                issues.push(issue("region", Severity::Error, reason.clone()));
+            }
+            match (settings.capture.region, display.as_ref()) {
+                (None, _) => {
+                    issues.push(issue("region", Severity::Error, "Set an area to record."))
+                }
+                (Some(region), Some(selected)) => {
+                    let right = region.x.checked_add(region.width);
+                    let bottom = region.y.checked_add(region.height);
+                    if region.width < 16 || region.height < 16 {
+                        issues.push(issue(
+                            "region",
+                            Severity::Error,
+                            "The capture area must be at least 16×16 pixels.",
+                        ));
+                    } else if right.is_none_or(|right| right > selected.width)
+                        || bottom.is_none_or(|bottom| bottom > selected.height)
+                    {
+                        issues.push(issue(
+                            "region",
+                            Severity::Error,
+                            format!(
+                                "The capture area extends beyond {}×{}; move or resize it.",
+                                selected.width, selected.height
+                            ),
+                        ));
+                    } else {
+                        capture_size = Some((region.width, region.height));
+                        source_label = format!(
+                            "Area {}×{} at {},{} · {}",
+                            region.width, region.height, region.x, region.y, selected.name
+                        );
+                        source = Some(CaptureSource::Region {
+                            display_id: selected.id,
+                            x: region.x,
+                            y: region.y,
+                            width: region.width,
+                            height: region.height,
+                        });
+                    }
+                }
+                (Some(_), None) => {}
+            }
+        }
+    }
+
+    let dimensions = capture_size
+        .map(|(width, height)| resolve_dimensions_for(width, height, settings.video.resolution));
+    if let (Some((capture_width, capture_height)), Some((width, height))) =
+        (capture_size, dimensions)
+    {
+        if width > capture_width || height > capture_height {
             issues.push(issue(
                 "resolution",
                 Severity::Warning,
                 format!(
-                    "{} is larger than the display's {}×{}; the capture will be scaled.",
+                    "{} is larger than the {}×{} source; the capture will be upscaled.",
                     format_dimensions(width, height),
-                    display.width,
-                    display.height
+                    capture_width,
+                    capture_height
                 ),
             ));
         }
@@ -132,16 +236,18 @@ pub fn validate(
             Severity::Error,
             "Frame rate must be between 1 and 240 FPS.",
         ));
-    } else if let Some(display) = display.as_ref() {
-        if display.refresh_hz > 0.0 && fps as f32 > display.refresh_hz * 1.05 {
-            issues.push(issue(
+    } else if settings.capture.mode == CaptureMode::Display {
+        if let Some(display) = display.as_ref() {
+            if display.refresh_hz > 0.0 && fps as f32 > display.refresh_hz * 1.05 {
+                issues.push(issue(
                 "fps",
                 Severity::Warning,
-                format!(
-                    "{} FPS exceeds the display's {:.0} Hz refresh rate; repeated frames will be encoded.",
-                    fps, display.refresh_hz
-                ),
-            ));
+                    format!(
+                        "{} FPS exceeds the display's {:.0} Hz refresh rate; repeated frames will be encoded.",
+                        fps, display.refresh_hz
+                    ),
+                ));
+            }
         }
     }
 
@@ -283,16 +389,18 @@ pub fn validate(
     let plan = if has_errors {
         None
     } else {
-        match (display, dimensions) {
-            (Some(display), Some((width, height))) => {
+        match (display, dimensions, source) {
+            (Some(display), Some((width, height)), Some(source)) => {
                 let bitrate_bps = resolved_bitrate(settings, codec, width, height, fps);
                 let file_name = render_file_name(settings, codec, now);
                 let output_path = unique_output_path(&directory, &file_name);
 
                 Some(RecordingPlan {
                     output_path,
+                    source,
                     display_id: display.id,
                     display_name: display.name,
+                    source_label,
                     width,
                     height,
                     fps,
@@ -313,8 +421,13 @@ pub fn validate(
 
 /// Fit a preset to the display's aspect ratio instead of stretching it.
 pub fn resolve_dimensions(preset: ResolutionPreset, display: &DisplayInfo) -> (u32, u32) {
-    let native_width = even(display.width.max(2));
-    let native_height = even(display.height.max(2));
+    resolve_dimensions_for(display.width, display.height, preset)
+}
+
+/// Fit a preset to an arbitrary source size (window or area).
+pub fn resolve_dimensions_for(width: u32, height: u32, preset: ResolutionPreset) -> (u32, u32) {
+    let native_width = even(width.max(2));
+    let native_height = even(height.max(2));
 
     let target_height = match preset {
         ResolutionPreset::Native => return (native_width, native_height),
@@ -452,8 +565,10 @@ fn issue(field: &'static str, severity: Severity, message: impl Into<String>) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::settings::RegionSettings;
     use legend_core::{
-        Availability, CapabilitySnapshot, DisplayInfo, EncoderInfo, MicrophoneInfo, PermissionState,
+        Availability, CapabilitySnapshot, DisplayInfo, EncoderInfo, MicrophoneInfo,
+        PermissionState, WindowInfo,
     };
 
     fn capabilities() -> CapabilitySnapshot {
@@ -475,6 +590,16 @@ mod tests {
                 scale_factor: 2.0,
                 is_primary: true,
             }],
+            windows: vec![WindowInfo {
+                id: 77,
+                title: "Example Document".into(),
+                app_name: "Writer".into(),
+                width: 1280,
+                height: 720,
+                display_id: 1,
+            }],
+            window_capture: Availability::Supported,
+            region_capture: Availability::Supported,
             microphones: vec![MicrophoneInfo {
                 id: "mic-1".into(),
                 name: "Built-in Microphone".into(),
@@ -588,6 +713,78 @@ mod tests {
         assert!(!name.contains('{'), "{name}");
         assert!(name.starts_with("Demo "), "{name}");
         assert!(name.ends_with(".mp4"), "{name}");
+    }
+
+    #[test]
+    fn window_mode_uses_the_window_size_and_source() {
+        let mut settings = settings_in("window");
+        settings.capture.mode = CaptureMode::Window;
+        settings.capture.window_id = Some(77);
+        let report = validate(&settings, &capabilities(), Local::now());
+        assert!(!report.has_errors(), "{:?}", report.issues);
+        let plan = report.plan.expect("plan");
+        assert_eq!(plan.width, 1280);
+        assert_eq!(plan.height, 720);
+        assert_eq!(
+            plan.source,
+            legend_core::CaptureSource::Window {
+                window_id: 77,
+                title: "Example Document".into()
+            }
+        );
+        assert!(plan.source_label.contains("Writer"));
+    }
+
+    #[test]
+    fn closed_window_is_an_error() {
+        let mut settings = settings_in("window-closed");
+        settings.capture.mode = CaptureMode::Window;
+        settings.capture.window_id = Some(999);
+        let report = validate(&settings, &capabilities(), Local::now());
+        assert!(report.has_errors());
+        assert!(report.first_error().unwrap().contains("no longer open"));
+    }
+
+    #[test]
+    fn area_mode_produces_a_region_plan() {
+        let mut settings = settings_in("area");
+        settings.capture.mode = CaptureMode::Region;
+        settings.capture.region = Some(RegionSettings {
+            x: 100,
+            y: 50,
+            width: 640,
+            height: 360,
+        });
+        let report = validate(&settings, &capabilities(), Local::now());
+        assert!(!report.has_errors(), "{:?}", report.issues);
+        let plan = report.plan.expect("plan");
+        assert_eq!(plan.width, 640);
+        assert_eq!(plan.height, 360);
+        assert_eq!(
+            plan.source,
+            legend_core::CaptureSource::Region {
+                display_id: 1,
+                x: 100,
+                y: 50,
+                width: 640,
+                height: 360
+            }
+        );
+    }
+
+    #[test]
+    fn area_outside_the_display_is_an_error() {
+        let mut settings = settings_in("area-outside");
+        settings.capture.mode = CaptureMode::Region;
+        settings.capture.region = Some(RegionSettings {
+            x: 1800,
+            y: 0,
+            width: 640,
+            height: 360,
+        });
+        let report = validate(&settings, &capabilities(), Local::now());
+        assert!(report.has_errors());
+        assert!(report.first_error().unwrap().contains("beyond"));
     }
 
     #[test]

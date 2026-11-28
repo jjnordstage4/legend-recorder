@@ -10,6 +10,7 @@
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #import <VideoToolbox/VideoToolbox.h>
 
+#import <math.h>
 #import <stdlib.h>
 #import <string.h>
 #import <unistd.h>
@@ -174,6 +175,125 @@ static NSArray<NSDictionary *> *LegendDisplays(void) {
     }
 
     free(ids);
+    return result;
+}
+
+static CGDirectDisplayID LegendDisplayContainingRect(CGRect rect) {
+    CGPoint center = CGPointMake(CGRectGetMidX(rect), CGRectGetMidY(rect));
+    uint32_t count = 0;
+    if (CGGetActiveDisplayList(0, NULL, &count) != kCGErrorSuccess || count == 0) {
+        return CGMainDisplayID();
+    }
+    CGDirectDisplayID *ids = malloc(sizeof(CGDirectDisplayID) * count);
+    if (!ids) {
+        return CGMainDisplayID();
+    }
+    CGDirectDisplayID result = CGMainDisplayID();
+    if (CGGetActiveDisplayList(count, ids, &count) == kCGErrorSuccess) {
+        for (uint32_t index = 0; index < count; index++) {
+            if (CGRectContainsPoint(CGDisplayBounds(ids[index]), center)) {
+                result = ids[index];
+                break;
+            }
+        }
+    }
+    free(ids);
+    return result;
+}
+
+static CGFloat LegendScaleForDisplay(CGDirectDisplayID displayID) {
+    for (NSScreen *screen in LegendScreens()) {
+        NSNumber *number = screen.deviceDescription[@"NSScreenNumber"];
+        if (number && number.unsignedIntValue == displayID) {
+            return screen.backingScaleFactor;
+        }
+    }
+    return 1.0;
+}
+
+/// On-screen windows the user can choose, sized in physical pixels so the
+/// recording resolution matches what the display actually shows.
+static NSArray<NSDictionary *> *LegendWindows(void) {
+    if (!LegendHasScreenPermission()) {
+        return @[];
+    }
+
+    CFArrayRef info = CGWindowListCopyWindowInfo(
+        kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements,
+        kCGNullWindowID);
+    if (!info) {
+        return @[];
+    }
+    NSArray *entries = CFBridgingRelease(info);
+    NSMutableArray<NSDictionary *> *result = [NSMutableArray array];
+    pid_t ownPID = getpid();
+
+    for (NSDictionary *entry in entries) {
+        if (result.count >= 80) {
+            break;
+        }
+
+        NSNumber *layer = entry[(id)kCGWindowLayer];
+        if (![layer isKindOfClass:[NSNumber class]] || layer.intValue != 0) {
+            continue;
+        }
+
+        NSNumber *alpha = entry[(id)kCGWindowAlpha];
+        if ([alpha isKindOfClass:[NSNumber class]] && alpha.doubleValue <= 0.0) {
+            continue;
+        }
+
+        NSNumber *ownerPID = entry[(id)kCGWindowOwnerPID];
+        if ([ownerPID isKindOfClass:[NSNumber class]] && ownerPID.intValue == ownPID) {
+            continue;
+        }
+
+        NSNumber *windowID = entry[(id)kCGWindowNumber];
+        if (![windowID isKindOfClass:[NSNumber class]]) {
+            continue;
+        }
+
+        NSString *title = entry[(id)kCGWindowName];
+        if (![title isKindOfClass:[NSString class]] || title.length == 0) {
+            continue;
+        }
+
+        NSDictionary *bounds = entry[(id)kCGWindowBounds];
+        CGRect rect = CGRectZero;
+        if (![bounds isKindOfClass:[NSDictionary class]] ||
+            !CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)bounds, &rect)) {
+            continue;
+        }
+        if (rect.size.width < 120.0 || rect.size.height < 80.0) {
+            continue;
+        }
+
+        CGDirectDisplayID displayID = LegendDisplayContainingRect(rect);
+        CGFloat scale = LegendScaleForDisplay(displayID);
+        NSString *owner = entry[(id)kCGWindowOwnerName];
+        if (![owner isKindOfClass:[NSString class]]) {
+            owner = @"";
+        }
+        // WindowManager's gesture-blocking overlays and similar system chrome
+        // are on layer 0 but are not application windows.
+        if ([owner isEqualToString:@"WindowManager"] ||
+            [owner isEqualToString:@"Dock"] ||
+            [owner isEqualToString:@"Window Server"] ||
+            [owner isEqualToString:@"Control Center"] ||
+            [owner isEqualToString:@"Notification Center"]) {
+            continue;
+        }
+
+        [result addObject:@{
+            @"id": @(windowID.unsignedLongLongValue),
+            @"title": title,
+            @"app_name": owner,
+            @"width": @(llround(rect.size.width * scale)),
+            @"height": @(llround(rect.size.height * scale)),
+            @"display_id": @(displayID),
+        }];
+    }
+
     return result;
 }
 
@@ -401,9 +521,8 @@ static NSDictionary *LegendCapabilities(void) {
     }
 
     NSMutableArray<NSString *> *limitations = [NSMutableArray arrayWithArray:@[
-        @"Window and area capture are not implemented in this build; display capture is available.",
         @"MP4 output is the only implemented container in this build.",
-        @"Legend excludes its own windows from display capture; the HUD is not implemented yet.",
+        @"Legend excludes its own windows from display capture, including the recording HUD.",
         @"Pause removes paused time from the timeline; a short frame gap is possible.",
         @"Software-only encoder selection is not exposed; AVFoundation selects the encoder unless hardware is required.",
         @"The macOS 12.0–12.2 compatibility capture path is not implemented; this backend uses ScreenCaptureKit (12.3+).",
@@ -418,17 +537,28 @@ static NSDictionary *LegendCapabilities(void) {
     NSArray *encoders = LegendInventory(@"encoder", ^NSArray * {
         return LegendEncoders();
     });
+    NSArray *windows = LegendInventory(@"window", ^NSArray * {
+        return LegendWindows();
+    });
+#if defined(__arm64__) || defined(__aarch64__)
+    NSString *arch = @"aarch64";
+#else
+    NSString *arch = @"x86_64";
+#endif
 
     return @{
         @"os_name": @"macOS",
         @"os_version": version,
-        @"arch": @"x86_64",
+        @"arch": arch,
         @"capture_backend": @"ScreenCaptureKit",
         @"screen_capture_permission": LegendPermissionState(),
         @"microphone_permission": microphonePermission,
         @"system_audio": systemAudio,
         @"microphone_capture": microphoneCapture,
         @"displays": displays,
+        @"windows": windows,
+        @"window_capture": @{@"state": @"supported"},
+        @"region_capture": @{@"state": @"supported"},
         @"microphones": LegendInventory(@"microphone", ^NSArray * {
             return LegendMicrophones();
         }),
@@ -520,6 +650,7 @@ API_AVAILABLE(macos(12.3))
 @property (nonatomic, strong) AVAssetWriterInput *systemAudioInput;
 @property (nonatomic, strong) AVAssetWriterInput *micInput;
 @property (nonatomic, strong) AVAssetWriterInputPixelBufferAdaptor *adaptor;
+@property (nonatomic, assign) CVPixelBufferRef lastPixelBuffer;
 @property (nonatomic, strong) AVCaptureSession *micSession;
 @property (nonatomic, strong) AVCaptureAudioDataOutput *micOutput;
 @property (nonatomic, strong) dispatch_queue_t videoQueue;
@@ -543,6 +674,12 @@ API_AVAILABLE(macos(12.3))
 @property (nonatomic, assign) NSTimeInterval pauseBeganUptime;
 @property (nonatomic, assign) NSTimeInterval totalPausedSeconds;
 @property (nonatomic, assign) uint32_t displayID;
+@property (nonatomic, assign) uint32_t sourceKind;
+@property (nonatomic, assign) uint64_t windowID;
+@property (nonatomic, assign) uint32_t regionX;
+@property (nonatomic, assign) uint32_t regionY;
+@property (nonatomic, assign) uint32_t regionWidth;
+@property (nonatomic, assign) uint32_t regionHeight;
 @property (nonatomic, assign) uint32_t outWidth;
 @property (nonatomic, assign) uint32_t outHeight;
 @property (nonatomic, assign) uint32_t fps;
@@ -567,8 +704,18 @@ API_AVAILABLE(macos(12.3))
     return self;
 }
 
+- (void)dealloc {
+    CVPixelBufferRelease(_lastPixelBuffer);
+}
+
 - (int)startWithPath:(NSString *)path
                display:(uint32_t)displayID
+            sourceKind:(uint32_t)sourceKind
+              windowID:(uint64_t)windowID
+               regionX:(uint32_t)regionX
+               regionY:(uint32_t)regionY
+           regionWidth:(uint32_t)regionWidth
+          regionHeight:(uint32_t)regionHeight
                  width:(uint32_t)width
                 height:(uint32_t)height
                    fps:(uint32_t)fps
@@ -591,6 +738,12 @@ API_AVAILABLE(macos(12.3))
 
         self.path = path;
         self.displayID = displayID;
+        self.sourceKind = sourceKind;
+        self.windowID = windowID;
+        self.regionX = regionX;
+        self.regionY = regionY;
+        self.regionWidth = regionWidth;
+        self.regionHeight = regionHeight;
         self.outWidth = width & ~1u;
         self.outHeight = height & ~1u;
         self.fps = fps;
@@ -614,6 +767,8 @@ API_AVAILABLE(macos(12.3))
         self.audioFrames = 0;
         self.errorMessage = nil;
         self.encoderLabel = nil;
+        CVPixelBufferRelease(self.lastPixelBuffer);
+        self.lastPixelBuffer = NULL;
         self.writer = nil;
         self.videoInput = nil;
         self.systemAudioInput = nil;
@@ -656,18 +811,6 @@ API_AVAILABLE(macos(12.3))
             }
         }
 
-        SCDisplay *display = nil;
-        for (SCDisplay *candidate in content.displays) {
-            if (candidate.displayID == self.displayID) {
-                display = candidate;
-                break;
-            }
-        }
-        if (!display) {
-            [self failWithMessage:@"The selected display is no longer available."];
-            return;
-        }
-
         BOOL supportsSystemAudio = NO;
         if (@available(macOS 13.0, *)) {
             supportsSystemAudio = YES;
@@ -678,17 +821,7 @@ API_AVAILABLE(macos(12.3))
         }
 
         NSError *error = nil;
-        // Never record Legend's own setup/recording window. A future HUD will
-        // need an explicit decision about whether it belongs in the capture.
-        NSMutableArray<SCWindow *> *ownWindows = [NSMutableArray array];
-        pid_t ownPID = getpid();
-        for (SCWindow *window in content.windows) {
-            if (window.owningApplication.processID == ownPID) {
-                [ownWindows addObject:window];
-            }
-        }
-        SCContentFilter *filter = [[SCContentFilter alloc] initWithDisplay:display
-                                                         excludingWindows:ownWindows];
+        SCContentFilter *filter = nil;
         SCStreamConfiguration *configuration = [[SCStreamConfiguration alloc] init];
         configuration.width = self.outWidth;
         configuration.height = self.outHeight;
@@ -696,6 +829,65 @@ API_AVAILABLE(macos(12.3))
         configuration.pixelFormat = kCVPixelFormatType_32BGRA;
         configuration.queueDepth = 6;
         configuration.showsCursor = self.includeCursor;
+
+        if (self.sourceKind == 1) {
+            SCWindow *target = nil;
+            for (SCWindow *window in content.windows) {
+                if (window.windowID == (CGWindowID)self.windowID) {
+                    target = window;
+                    break;
+                }
+            }
+            if (!target) {
+                [self failWithMessage:@"The selected window is no longer open."];
+                return;
+            }
+            filter = [[SCContentFilter alloc] initWithDesktopIndependentWindow:target];
+            // Independent window streams need explicit scaling when the
+            // requested output differs from the window's pixel size.
+            configuration.scalesToFit = YES;
+        } else {
+            SCDisplay *display = nil;
+            for (SCDisplay *candidate in content.displays) {
+                if (candidate.displayID == self.displayID) {
+                    display = candidate;
+                    break;
+                }
+            }
+            if (!display) {
+                [self failWithMessage:@"The selected display is no longer available."];
+                return;
+            }
+
+            if (self.sourceKind == 2) {
+                if (self.regionWidth < 16 || self.regionHeight < 16) {
+                    [self failWithMessage:@"The selected area is too small to capture."];
+                    return;
+                }
+                // sourceRect is in display-local points; the plan carries
+                // physical pixels so it stays consistent across platforms.
+                CGFloat scale = LegendScaleForDisplay(display.displayID);
+                if (scale <= 0.0) {
+                    scale = 1.0;
+                }
+                configuration.sourceRect = CGRectMake(self.regionX / scale,
+                                                      self.regionY / scale,
+                                                      self.regionWidth / scale,
+                                                      self.regionHeight / scale);
+                configuration.scalesToFit = YES;
+            }
+
+            // Never record Legend's own setup/recording window or HUD.
+            NSMutableArray<SCWindow *> *ownWindows = [NSMutableArray array];
+            pid_t ownPID = getpid();
+            for (SCWindow *window in content.windows) {
+                if (window.owningApplication.processID == ownPID) {
+                    [ownWindows addObject:window];
+                }
+            }
+            filter = [[SCContentFilter alloc] initWithDisplay:display
+                                            excludingWindows:ownWindows];
+        }
 
         if (@available(macOS 13.0, *)) {
             if (self.captureSystemAudio) {
@@ -906,24 +1098,19 @@ API_AVAILABLE(macos(12.3))
         return;
     }
 
+    NSInteger frameStatus = SCFrameStatusComplete;
     CFTypeRef statusRef = CMGetAttachment(sampleBuffer,
                                           (__bridge CFStringRef)SCStreamFrameInfoStatus,
                                           NULL);
     if (statusRef) {
         NSNumber *status = (__bridge NSNumber *)statusRef;
-        if (status.integerValue != SCFrameStatusComplete) {
-            return;
-        }
+        frameStatus = status.integerValue;
     }
-
-    CVPixelBufferRef pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer);
-    if (!pixelBuffer) {
-        @synchronized(self) {
-            self.framesDropped += 1;
-        }
+    if (frameStatus != SCFrameStatusComplete && frameStatus != SCFrameStatusIdle) {
         return;
     }
 
+    CVPixelBufferRef samplePixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer);
     CMTime presentationTime = CMSampleBufferGetPresentationTimeStamp(sampleBuffer);
 
     @synchronized(self) {
@@ -933,6 +1120,23 @@ API_AVAILABLE(macos(12.3))
         if (self.paused) {
             return;
         }
+        CVPixelBufferRef pixelBuffer = samplePixelBuffer;
+        if (!pixelBuffer) {
+            // ScreenCaptureKit sometimes marks a sample complete while
+            // omitting its pixel buffer, notably for static areas and
+            // cursor-only updates. Reuse the last image so the video keeps a
+            // normal, steady timeline instead of a two-frame slideshow.
+            pixelBuffer = self.lastPixelBuffer;
+        }
+        if (!pixelBuffer) {
+            self.framesDropped += 1;
+            if (getenv("LEGEND_DEBUG")) {
+                fprintf(stderr, "legend: drop frame without a pixel buffer (status %ld)\n",
+                        (long)frameStatus);
+            }
+            return;
+        }
+
         if (![self beginSessionIfNeededAt:presentationTime]) {
             return;
         }
@@ -943,21 +1147,39 @@ API_AVAILABLE(macos(12.3))
 
         if (CMTIME_IS_VALID(self.lastVideoPts) && CMTimeCompare(adjusted, self.lastVideoPts) <= 0) {
             self.framesDropped += 1;
+            if (getenv("LEGEND_DEBUG")) {
+                fprintf(stderr, "legend: drop area frame for non-monotonic pts %.3f <= %.3f\n",
+                        CMTimeGetSeconds(adjusted), CMTimeGetSeconds(self.lastVideoPts));
+            }
             return;
         }
 
         if (!self.videoInput.readyForMoreMediaData) {
             self.framesDropped += 1;
+            if (getenv("LEGEND_DEBUG")) {
+                fprintf(stderr, "legend: drop area frame, encoder input not ready at %.3f\n",
+                        CMTimeGetSeconds(adjusted));
+            }
             return;
         }
 
         if ([self.adaptor appendPixelBuffer:pixelBuffer withPresentationTime:adjusted]) {
             self.framesAppended += 1;
             self.lastVideoPts = adjusted;
+            if (samplePixelBuffer) {
+                CVPixelBufferRetain(samplePixelBuffer);
+                CVPixelBufferRelease(self.lastPixelBuffer);
+                self.lastPixelBuffer = samplePixelBuffer;
+            }
         } else {
             self.framesDropped += 1;
             if (!self.errorMessage) {
                 self.errorMessage = self.writer.error.localizedDescription ?: @"A video frame could not be written.";
+            }
+            if (getenv("LEGEND_DEBUG")) {
+                fprintf(stderr, "legend: append failed at %.3f: %s\n",
+                        CMTimeGetSeconds(adjusted),
+                        (self.writer.error.localizedDescription ?: @"unknown").UTF8String);
             }
         }
     }
@@ -1245,6 +1467,12 @@ void *legend_recorder_create(void) {
 int legend_recorder_start(void *handle,
                           const char *path,
                           uint32_t display_id,
+                          uint32_t source_kind,
+                          uint64_t window_id,
+                          uint32_t region_x,
+                          uint32_t region_y,
+                          uint32_t region_width,
+                          uint32_t region_height,
                           uint32_t width,
                           uint32_t height,
                           uint32_t fps,
@@ -1263,6 +1491,12 @@ int legend_recorder_start(void *handle,
     NSString *microphoneString = microphone_uid ? [NSString stringWithUTF8String:microphone_uid] : nil;
     return [recorder startWithPath:pathString
                            display:display_id
+                        sourceKind:source_kind
+                          windowID:window_id
+                           regionX:region_x
+                           regionY:region_y
+                       regionWidth:region_width
+                      regionHeight:region_height
                              width:width
                             height:height
                                fps:fps

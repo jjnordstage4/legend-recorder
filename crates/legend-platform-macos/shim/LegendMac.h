@@ -18,11 +18,21 @@ int legend_request_screen_capture_permission(void);
 int legend_request_microphone_permission(void);
 
 /* Recorder lifecycle. A recorder handle is single-use at a time but can start
- * a new session after the previous one reaches completed/error. */
+ * a new session after the previous one reaches completed/error.
+ *
+ * source_kind: 0 = entire display, 1 = window, 2 = region. window_id is a
+ * CGWindowID for window capture. Region coordinates and sizes are physical
+ * pixels relative to the display, converted to points internally. */
 void *legend_recorder_create(void);
 int legend_recorder_start(void *recorder,
                           const char *path,
                           uint32_t display_id,
+                          uint32_t source_kind,
+                          uint64_t window_id,
+                          uint32_t region_x,
+                          uint32_t region_y,
+                          uint32_t region_width,
+                          uint32_t region_height,
                           uint32_t width,
                           uint32_t height,
                           uint32_t fps,

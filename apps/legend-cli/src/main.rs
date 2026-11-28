@@ -14,7 +14,9 @@ use legend_platform_linux::LinuxRecorder as Recorder;
 use legend_platform_macos::MacRecorder as Recorder;
 #[cfg(target_os = "windows")]
 use legend_platform_windows::WindowsRecorder as Recorder;
-use legend_settings::{validate, RecordingSettings, ResolutionPreset, Severity};
+use legend_settings::{
+    validate, CaptureMode, RecordingSettings, RegionSettings, ResolutionPreset, Severity,
+};
 
 fn main() -> ExitCode {
     match run() {
@@ -50,6 +52,8 @@ fn print_help() {
          RECORD OPTIONS:\n\
            --seconds N        Recording length before automatic stop (default 10)\n\
            --display ID       Display id from `legend-cli capabilities` (default primary)\n\
+           --window ID        Record one window by id from `legend-cli capabilities`\n\
+           --area X,Y,W,H     Record an area in physical display pixels\n\
            --fps N            Frame rate (default 60)\n\
            --height N         Output height: 720, 1080, 1440, 2160, or 0 for native\n\
            --codec h264|hevc  Video codec (default h264)\n\
@@ -57,8 +61,8 @@ fn print_help() {
            --mic UID          Capture a microphone track by device uid / source name\n\
            --hardware-only    Fail instead of using a software encoder\n\
            --out PATH         Output file path (default {})\n\n\
-         The recorder finalizes the MP4 on stop. Waits for the file to be\n\
-         finalized before exiting.",
+         --window and --area are mutually exclusive. The recorder finalizes\n\
+         the MP4 on stop and waits for the file before exiting.",
         if cfg!(any(target_os = "linux", target_os = "windows")) {
             "~/Videos/Legend"
         } else {
@@ -94,6 +98,14 @@ fn command_capabilities(args: &[String]) -> Result<()> {
         "  Microphone capture:         {}",
         availability_label(&snapshot.microphone_capture)
     );
+    println!(
+        "  Window capture:             {}",
+        availability_label(&snapshot.window_capture)
+    );
+    println!(
+        "  Area capture:               {}",
+        availability_label(&snapshot.region_capture)
+    );
 
     println!("  Displays:");
     if snapshot.displays.is_empty() {
@@ -108,6 +120,20 @@ fn command_capabilities(args: &[String]) -> Result<()> {
             display.height,
             display.refresh_hz,
             if display.is_primary { " (primary)" } else { "" }
+        );
+    }
+
+    println!("  Windows:");
+    if snapshot.windows.is_empty() {
+        println!("    (none detected)");
+    }
+    for window in &snapshot.windows {
+        println!(
+            "    [{}] {} — {}×{}",
+            window.id,
+            window.label(),
+            window.width,
+            window.height
         );
     }
 
@@ -207,6 +233,8 @@ fn command_permission(args: &[String]) -> Result<()> {
 fn command_record(args: &[String]) -> Result<()> {
     let mut seconds: u64 = 10;
     let mut display_id: Option<u32> = None;
+    let mut window_id: Option<u64> = None;
+    let mut area: Option<RegionSettings> = None;
     let mut fps: u32 = 60;
     let mut height: u32 = 1080;
     let mut codec = VideoCodec::H264;
@@ -235,6 +263,29 @@ fn command_record(args: &[String]) -> Result<()> {
                         .parse()
                         .context("--display must be a number")?,
                 );
+            }
+            "--window" => {
+                index += 1;
+                window_id = Some(
+                    args.get(index)
+                        .context("--window needs an id")?
+                        .parse()
+                        .context("--window must be a number")?,
+                );
+            }
+            "--area" => {
+                index += 1;
+                let value = args.get(index).context("--area needs X,Y,W,H")?;
+                let parts: Vec<&str> = value.split(',').map(str::trim).collect();
+                if parts.len() != 4 {
+                    bail!("--area must use the form X,Y,W,H");
+                }
+                area = Some(RegionSettings {
+                    x: parts[0].parse().context("--area X must be a number")?,
+                    y: parts[1].parse().context("--area Y must be a number")?,
+                    width: parts[2].parse().context("--area width must be a number")?,
+                    height: parts[3].parse().context("--area height must be a number")?,
+                });
             }
             "--fps" => {
                 index += 1;
@@ -284,6 +335,16 @@ fn command_record(args: &[String]) -> Result<()> {
     if seconds == 0 {
         bail!("--seconds must be greater than zero");
     }
+    if window_id.is_some() && area.is_some() {
+        bail!("--window and --area cannot be combined");
+    }
+    let capture_mode = if window_id.is_some() {
+        CaptureMode::Window
+    } else if area.is_some() {
+        CaptureMode::Region
+    } else {
+        CaptureMode::Display
+    };
 
     let resolution = match height {
         0 => ResolutionPreset::Native,
@@ -297,6 +358,9 @@ fn command_record(args: &[String]) -> Result<()> {
     let snapshot = capabilities::detect().context("could not detect capabilities")?;
     let mut settings = RecordingSettings::default();
     settings.capture.display_id = display_id;
+    settings.capture.mode = capture_mode;
+    settings.capture.window_id = window_id;
+    settings.capture.region = area;
     settings.video.resolution = resolution;
     settings.video.fps = fps;
     settings.video.codec = codec;
@@ -334,13 +398,14 @@ fn command_record(args: &[String]) -> Result<()> {
     let plan = report.plan.context("no recording plan was produced")?;
 
     println!(
-        "Recording {}×{} @ {} FPS, {} ({}) for {}s\n  display: {} ({})\n  system audio: {}\n  microphone: {}\n  output: {}",
+        "Recording {}×{} @ {} FPS, {} ({}) for {}s\n  source: {}\n  display: {} ({})\n  system audio: {}\n  microphone: {}\n  output: {}",
         plan.width,
         plan.height,
         plan.fps,
         plan.codec.label(),
         plan.hardware.label(),
         seconds,
+        plan.source_label,
         plan.display_name,
         plan.display_id,
         if plan.capture_system_audio { "yes" } else { "no" },

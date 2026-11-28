@@ -11,7 +11,7 @@ use std::os::raw::{c_char, c_int, c_void};
 use std::path::PathBuf;
 
 use legend_core::{
-    BackendStatus, HardwarePreference, RecordingBackend, RecordingPlan, SessionState,
+    BackendStatus, CaptureSource, HardwarePreference, RecordingBackend, RecordingPlan, SessionState,
 };
 use serde::Deserialize;
 use thiserror::Error;
@@ -38,6 +38,12 @@ extern "C" {
         recorder: *mut c_void,
         path: *const c_char,
         display_id: u32,
+        source_kind: u32,
+        window_id: u64,
+        region_x: u32,
+        region_y: u32,
+        region_width: u32,
+        region_height: u32,
         width: u32,
         height: u32,
         fps: u32,
@@ -174,12 +180,30 @@ impl MacRecorder {
             HardwarePreference::PreferHardware => 1,
             HardwarePreference::HardwareOnly => 2,
         };
+        let (source_kind, window_id, region_x, region_y, region_width, region_height) =
+            match &plan.source {
+                CaptureSource::Display { .. } => (0, 0, 0, 0, 0, 0),
+                CaptureSource::Window { window_id, .. } => (1, *window_id, 0, 0, 0, 0),
+                CaptureSource::Region {
+                    x,
+                    y,
+                    width,
+                    height,
+                    ..
+                } => (2, 0, *x, *y, *width, *height),
+            };
 
         let result = unsafe {
             legend_recorder_start(
                 self.handle,
                 path.as_ptr(),
                 plan.display_id,
+                source_kind,
+                window_id,
+                region_x,
+                region_y,
+                region_width,
+                region_height,
                 plan.width,
                 plan.height,
                 plan.fps,
