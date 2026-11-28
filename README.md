@@ -335,8 +335,8 @@ hardware path, and the full test matrix still need coverage.
   software. The capability probe reports what the machine supports.
 - The HUD is always-on-top but is not draggable and has no global show/hide
   hotkey yet.
-- Closing the Slint window stops the app. A recording should be stopped from the
-  HUD or recording view first.
+- Closing the setup window stops an active recording and finalizes its MP4
+  before the app exits.
 - The UI is intentionally compact and not yet fully keyboard/screen-reader
   accessible; the standard combo boxes and spin boxes are the current baseline.
 - Pause/resume is wired through the engine and HUD but was not exercised in the

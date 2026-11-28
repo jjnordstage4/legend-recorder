@@ -554,6 +554,10 @@ impl Controller {
         );
     }
 
+    pub fn is_recording(&self) -> bool {
+        self.session.state().is_active()
+    }
+
     pub fn stop(&mut self) -> Result<(), String> {
         self.session.stop().map_err(|error| error.to_string())
     }

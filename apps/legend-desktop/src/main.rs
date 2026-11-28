@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use slint::{Timer, TimerMode};
+use slint::{CloseRequestResponse, ComponentHandle, Timer, TimerMode};
 
 mod controller;
 
@@ -210,6 +210,23 @@ fn main() -> anyhow::Result<()> {
             if let Err(error) = controller.borrow_mut().toggle_pause() {
                 ui.set_error_text(error.into());
             }
+        });
+    }
+
+    {
+        let controller = controller.clone();
+        let weak = ui.as_weak();
+        ui.window().on_close_requested(move || {
+            let mut controller = controller.borrow_mut();
+            if controller.is_recording() {
+                if let Err(error) = controller.stop() {
+                    if let Some(ui) = weak.upgrade() {
+                        ui.set_error_text(error.into());
+                    }
+                    return CloseRequestResponse::KeepWindowShown;
+                }
+            }
+            CloseRequestResponse::HideWindow
         });
     }
 
