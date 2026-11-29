@@ -61,7 +61,10 @@ Compress-Archive -Path (Join-Path $Stage "*") -DestinationPath $Zip `
 function Write-Checksum([string]$Path) {
     $Hash = (Get-FileHash $Path -Algorithm SHA256).Hash.ToLower()
     $Leaf = Split-Path -Leaf $Path
-    "$Hash  $Leaf" | Set-Content "$Path.sha256" -Encoding ascii
+    [System.IO.File]::WriteAllText(
+        "$Path.sha256",
+        "$Hash  $Leaf`n",
+        [System.Text.Encoding]::ASCII)
 }
 
 Write-Checksum $StandaloneExe
