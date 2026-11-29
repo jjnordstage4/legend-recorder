@@ -583,8 +583,82 @@ void legend_string_free(char *value) {
     free(value);
 }
 
+int legend_screen_capture_permission_granted(void) {
+    return LegendHasScreenPermission() ? 1 : 0;
+}
+
+static void LegendOpenScreenRecordingSettings(void) {
+    NSURL *url = [NSURL URLWithString:
+        @"x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"];
+    if (url) {
+        [[NSWorkspace sharedWorkspace] openURL:url];
+    }
+}
+
+void legend_open_screen_capture_settings(void) {
+    LegendOpenScreenRecordingSettings();
+}
+
 int legend_request_screen_capture_permission(void) {
+    if (LegendHasScreenPermission()) {
+        return 1;
+    }
     return CGRequestScreenCaptureAccess() ? 1 : 0;
+}
+
+/// Ad-hoc signed builds get a new cdhash every time they are rebuilt, which
+/// leaves macOS holding a Screen Recording record that no longer matches the
+/// current binary. In that state CGRequestScreenCaptureAccess returns false
+/// without showing a prompt. Resetting this app's own TCC record lets macOS
+/// ask again for the binary that is running now.
+int legend_repair_screen_capture_permission(void) {
+    if (LegendHasScreenPermission()) {
+        return 1;
+    }
+
+    NSString *bundleID = [[NSBundle mainBundle] bundleIdentifier];
+    if (bundleID.length == 0) {
+        bundleID = @"so.legend.recorder";
+    }
+
+    NSTask *task = [[NSTask alloc] init];
+    task.launchPath = @"/usr/bin/tccutil";
+    task.arguments = @[@"reset", @"ScreenCapture", bundleID];
+    @try {
+        [task launch];
+        [task waitUntilExit];
+    } @catch (NSException *exception) {
+        fprintf(stderr, "legend: could not reset Screen Recording permission: %s\n",
+                (exception.reason ?: @"unknown").UTF8String);
+        return 0;
+    }
+
+    // The TCC daemon applies the reset asynchronously; give it a moment before
+    // asking so the prompt is not swallowed by a cached denial.
+    usleep(400 * 1000);
+    return CGRequestScreenCaptureAccess() ? 1 : 0;
+}
+
+/// Restart Legend from its own app bundle. Used after granting Screen
+/// Recording, because macOS activates some permissions only on relaunch.
+void legend_relaunch_app(void) {
+    NSString *bundlePath = [[NSBundle mainBundle] bundlePath];
+    if (bundlePath.length == 0) {
+        return;
+    }
+
+    NSTask *task = [[NSTask alloc] init];
+    task.launchPath = @"/usr/bin/open";
+    task.arguments = @[@"-n", bundlePath];
+    @try {
+        [task launch];
+    } @catch (NSException *exception) {
+        fprintf(stderr, "legend: could not relaunch: %s\n",
+                (exception.reason ?: @"unknown").UTF8String);
+        return;
+    }
+
+    exit(0);
 }
 
 int legend_request_microphone_permission(void) {

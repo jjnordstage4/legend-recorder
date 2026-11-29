@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 use std::process::Command;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use chrono::Local;
 use legend_capabilities as capabilities;
@@ -39,6 +39,7 @@ pub struct Controller {
     seen_state: SessionState,
     hud_visible: bool,
     launch_notice: String,
+    last_permission_poll: Instant,
 }
 
 impl Controller {
@@ -82,6 +83,7 @@ impl Controller {
             seen_state: SessionState::Idle,
             hud_visible: false,
             launch_notice: load_notice,
+            last_permission_poll: Instant::now(),
         })
     }
 
@@ -241,8 +243,8 @@ impl Controller {
             } else if cfg!(target_os = "windows") {
                 "Windows desktop capture does not require a separate permission."
             } else {
-                "Enable Legend in System Settings → Privacy & Security → Screen Recording, \
-                 then relaunch."
+                "Choose Fix access, turn on Legend in System Settings → Privacy & Security → \
+                 Screen Recording, then relaunch Legend. If Legend is already on, choose Repair."
             }
             .into(),
         );
@@ -616,8 +618,10 @@ impl Controller {
     }
 
     pub fn grant_screen_permission(&mut self, ui: &MainWindow) {
-        let granted = capabilities::request_screen_capture_permission();
+        let requested = capabilities::request_screen_capture_permission();
+        let mut granted = false;
         if let Ok(capabilities) = capabilities::detect() {
+            granted = capabilities.screen_capture_permission.is_granted();
             self.capabilities = capabilities;
             self.frame_rates = Self::frame_rates_for(self.capabilities.default_display());
             self.codecs = Self::codecs_for(&self.capabilities);
@@ -625,14 +629,78 @@ impl Controller {
         }
 
         ui.set_error_text("".into());
-        ui.set_notice_text(
-            if granted {
-                "Screen Recording access granted. If capture still fails, relaunch Legend."
-            } else {
-                "Enable Legend in System Settings → Privacy & Security → Screen Recording, then relaunch Legend."
-            }
-            .into(),
-        );
+        if granted {
+            ui.set_notice_text("Screen Recording access is active. Capture is ready.".into());
+        } else if requested {
+            ui.set_notice_text(
+                "Screen Recording access was granted. Relaunch Legend to finish applying it."
+                    .into(),
+            );
+        } else {
+            ui.set_notice_text(
+                "macOS did not show a permission prompt. Opening System Settings — turn on Legend. \
+                 If Legend is already on, choose Repair to clear its stale permission record."
+                    .into(),
+            );
+            capabilities::open_screen_capture_settings();
+        }
+    }
+
+    /// Clear the Screen Recording record left behind by an older ad-hoc build,
+    /// then ask macOS for access again.
+    pub fn repair_screen_permission(&mut self, ui: &MainWindow) {
+        let repaired = capabilities::repair_screen_capture_permission();
+        let mut granted = false;
+        if let Ok(capabilities) = capabilities::detect() {
+            granted = capabilities.screen_capture_permission.is_granted();
+            self.capabilities = capabilities;
+            self.frame_rates = Self::frame_rates_for(self.capabilities.default_display());
+            self.codecs = Self::codecs_for(&self.capabilities);
+            self.populate_ui(ui);
+        }
+
+        ui.set_error_text("".into());
+        if granted {
+            ui.set_notice_text("Screen Recording access repaired. Capture is ready.".into());
+        } else if repaired {
+            ui.set_notice_text(
+                "Screen Recording access was granted. Relaunch Legend to finish applying it."
+                    .into(),
+            );
+        } else {
+            ui.set_notice_text(
+                "Legend's permission record was reset. Turn on Legend in System Settings, then \
+                 choose Relaunch."
+                    .into(),
+            );
+            capabilities::open_screen_capture_settings();
+        }
+    }
+
+    /// Pick up a permission granted outside the app without requiring a manual
+    /// refresh. Polled by the UI timer while access is missing.
+    pub fn poll_screen_permission(&mut self, ui: &MainWindow) {
+        if self.capabilities.screen_capture_permission.is_granted()
+            || self.last_permission_poll.elapsed() < Duration::from_secs(2)
+        {
+            return;
+        }
+        self.last_permission_poll = Instant::now();
+        if !capabilities::screen_capture_permission_granted() {
+            return;
+        }
+
+        if let Ok(capabilities) = capabilities::detect() {
+            self.capabilities = capabilities;
+            self.frame_rates = Self::frame_rates_for(self.capabilities.default_display());
+            self.codecs = Self::codecs_for(&self.capabilities);
+            self.populate_ui(ui);
+            ui.set_notice_text("Screen Recording access is active. Capture is ready.".into());
+        }
+    }
+
+    pub fn relaunch(&self) {
+        capabilities::relaunch_app();
     }
 
     pub fn grant_microphone_permission(&mut self, ui: &MainWindow) {

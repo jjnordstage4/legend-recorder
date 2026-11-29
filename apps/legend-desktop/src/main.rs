@@ -74,6 +74,24 @@ fn main() -> anyhow::Result<()> {
     {
         let controller = controller.clone();
         let weak = ui.as_weak();
+        ui.on_repair_permission(move || {
+            let Some(ui) = weak.upgrade() else {
+                return;
+            };
+            controller.borrow_mut().repair_screen_permission(&ui);
+        });
+    }
+
+    {
+        let controller = controller.clone();
+        ui.on_relaunch_requested(move || {
+            controller.borrow().relaunch();
+        });
+    }
+
+    {
+        let controller = controller.clone();
+        let weak = ui.as_weak();
         ui.on_grant_microphone(move || {
             let Some(ui) = weak.upgrade() else {
                 return;
@@ -235,6 +253,7 @@ fn main() -> anyhow::Result<()> {
         let controller = controller.clone();
         let weak = ui.as_weak();
         let hud_weak = hud.as_weak();
+        let mut tick_count: u32 = 0;
         timer.start(TimerMode::Repeated, Duration::from_millis(250), move || {
             let Some(ui) = weak.upgrade() else {
                 return;
@@ -242,6 +261,10 @@ fn main() -> anyhow::Result<()> {
             let Some(hud) = hud_weak.upgrade() else {
                 return;
             };
+            tick_count = tick_count.wrapping_add(1);
+            if tick_count.is_multiple_of(8) && !ui.get_permission_granted() {
+                controller.borrow_mut().poll_screen_permission(&ui);
+            }
             controller.borrow_mut().tick(&ui, &hud);
         });
     }

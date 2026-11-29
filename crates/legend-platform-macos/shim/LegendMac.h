@@ -12,7 +12,13 @@ extern "C" {
 char *legend_capabilities_json(void);
 void legend_string_free(char *value);
 
+int legend_screen_capture_permission_granted(void);
 int legend_request_screen_capture_permission(void);
+/* Resets this app's stale Screen Recording record, then asks again. Returns
+ * the permission state at call time. */
+int legend_repair_screen_capture_permission(void);
+void legend_open_screen_capture_settings(void);
+void legend_relaunch_app(void);
 /* Starts an asynchronous macOS permission request. The return value is the
  * permission state at call time, not the eventual answer. */
 int legend_request_microphone_permission(void);

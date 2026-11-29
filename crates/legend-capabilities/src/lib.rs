@@ -65,6 +65,42 @@ pub fn request_screen_capture_permission() -> bool {
 }
 
 #[cfg(target_os = "macos")]
+pub fn screen_capture_permission_granted() -> bool {
+    legend_platform_macos::screen_capture_permission_granted()
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn screen_capture_permission_granted() -> bool {
+    true
+}
+
+#[cfg(target_os = "macos")]
+pub fn repair_screen_capture_permission() -> bool {
+    legend_platform_macos::repair_screen_capture_permission()
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn repair_screen_capture_permission() -> bool {
+    false
+}
+
+#[cfg(target_os = "macos")]
+pub fn open_screen_capture_settings() {
+    legend_platform_macos::open_screen_capture_settings()
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn open_screen_capture_settings() {}
+
+#[cfg(target_os = "macos")]
+pub fn relaunch_app() {
+    legend_platform_macos::relaunch_app()
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn relaunch_app() {}
+
+#[cfg(target_os = "macos")]
 pub fn request_microphone_permission() -> bool {
     legend_platform_macos::request_microphone_permission()
 }

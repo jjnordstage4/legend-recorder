@@ -173,8 +173,22 @@ The first time it captures, macOS asks for **Screen Recording** access. Grant it
 in *System Settings → Privacy & Security → Screen & System Audio Recording*,
 then relaunch. The microphone is requested only when you enable it.
 
-Running an unsigned CLI from a terminal uses the terminal's permission identity.
-For a stable Legend-specific identity, build and launch `dist/Legend.app` instead.
+If the app still reports **Setup needed** while Legend is already switched on,
+macOS is holding a stale permission record from an older build (ad-hoc signed
+builds get a new signature on every rebuild). Use **Repair** in the access
+banner: it clears Legend's own Screen Recording record, asks again, and opens
+the settings pane. **Fix access** re-requests the permission and opens the pane;
+**Relaunch** restarts Legend so a new grant takes effect.
+
+Set `LEGEND_SIGN_IDENTITY` when building to sign with a real Developer ID
+identity, which keeps the grant stable across rebuilds:
+
+```bash
+LEGEND_SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" scripts/build-app.sh release
+```
+
+Running the CLI from a terminal uses the terminal's permission identity. For a
+Legend-specific identity, build and launch `dist/Legend.app` instead.
 
 The helper commands can trigger the prompts directly:
 

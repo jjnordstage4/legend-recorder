@@ -30,10 +30,14 @@ cp "$BINARY" "$APP/Contents/MacOS/legend-desktop"
 cp "$ROOT/packaging/macos/Info.plist" "$APP/Contents/Info.plist"
 cp "$ROOT/Resources/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 
-# Ad-hoc signing gives macOS a stable identity for the Screen Recording and
-# Microphone permission prompts. Developer ID signing/notarization is required
-# before distributing this outside the machine that built it.
-codesign --force --deep --sign - "$APP" >/dev/null 2>&1 || true
+# A real Developer ID identity keeps the Screen Recording grant stable across
+# rebuilds. Without one, fall back to ad-hoc signing; macOS then treats each
+# rebuild as a new app, and the in-app Repair action clears the stale record.
+IDENTITY="${LEGEND_SIGN_IDENTITY:--}"
+codesign --force --deep --sign "$IDENTITY" "$APP" >/dev/null 2>&1 || true
 
 echo "Built $APP"
+if [ "$IDENTITY" = "-" ]; then
+    echo "Signed ad-hoc. If Screen Recording stays off after a rebuild, use Repair in the app."
+fi
 echo "Open it with: open \"$APP\""

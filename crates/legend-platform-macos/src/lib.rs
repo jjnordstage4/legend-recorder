@@ -30,7 +30,11 @@ extern "C" {
     fn legend_capabilities_json() -> *mut c_char;
     fn legend_string_free(value: *mut c_char);
 
+    fn legend_screen_capture_permission_granted() -> c_int;
     fn legend_request_screen_capture_permission() -> c_int;
+    fn legend_repair_screen_capture_permission() -> c_int;
+    fn legend_open_screen_capture_settings();
+    fn legend_relaunch_app();
     fn legend_request_microphone_permission() -> c_int;
 
     fn legend_recorder_create() -> *mut c_void;
@@ -76,9 +80,30 @@ pub fn capabilities_json() -> Result<String, PlatformError> {
     value.ok_or_else(|| PlatformError::Backend("capability discovery returned no data".into()))
 }
 
+/// Whether Screen Recording access is active for this process right now.
+pub fn screen_capture_permission_granted() -> bool {
+    unsafe { legend_screen_capture_permission_granted() != 0 }
+}
+
 /// Show the macOS Screen Recording permission prompt.
 pub fn request_screen_capture_permission() -> bool {
     unsafe { legend_request_screen_capture_permission() != 0 }
+}
+
+/// Clear a stale Screen Recording record left by an older ad-hoc build, then
+/// ask macOS for access again.
+pub fn repair_screen_capture_permission() -> bool {
+    unsafe { legend_repair_screen_capture_permission() != 0 }
+}
+
+/// Open System Settings directly on the Screen Recording pane.
+pub fn open_screen_capture_settings() {
+    unsafe { legend_open_screen_capture_settings() }
+}
+
+/// Restart Legend from its bundle so a freshly granted permission takes effect.
+pub fn relaunch_app() {
+    unsafe { legend_relaunch_app() }
 }
 
 /// Ask for microphone access. The prompt is asynchronous; this returns the
