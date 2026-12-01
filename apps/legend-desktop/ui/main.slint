@@ -5,19 +5,19 @@ component Switch inherits Rectangle {
     in property <bool> enabled: true;
     callback toggled(bool);
 
-    width: 38px;
-    height: 22px;
-    border-radius: 11px;
+    width: 34px;
+    height: 20px;
+    border-radius: 10px;
     background: !root.enabled ? #DDDAD2 : (root.checked ? #17603F : #C6C9C0);
 
     animate background { duration: 120ms; }
 
     Rectangle {
-        width: 16px;
-        height: 16px;
+        width: 14px;
+        height: 14px;
         y: 3px;
-        x: root.checked ? root.width - 19px : 3px;
-        border-radius: 8px;
+        x: root.checked ? root.width - 17px : 3px;
+        border-radius: 7px;
         background: root.enabled ? #FFFFFF : #EFEEE9;
 
         animate x { duration: 120ms; }
@@ -37,10 +37,10 @@ component ActionButton inherits Rectangle {
     in property <bool> primary: false;
     in property <bool> danger: false;
     in property <bool> enabled: true;
-    in property <length> text-size: 12px;
+    in property <length> text-size: 11px;
     callback clicked();
 
-    height: 34px;
+    height: 30px;
     border-radius: 7px;
     border-width: 1px;
     background: !root.enabled
@@ -78,7 +78,7 @@ component SourceTab inherits Rectangle {
     in property <bool> selected: false;
     callback clicked();
 
-    height: 30px;
+    height: 28px;
     border-radius: 6px;
     border-width: 1px;
     border-color: root.selected ? #17603F : #CFCBC0;
@@ -89,7 +89,7 @@ component SourceTab inherits Rectangle {
         height: parent.height;
         text: root.text;
         color: root.selected ? #FFFFFF : #2A312A;
-        font-size: 11px;
+        font-size: 10px;
         font-weight: 600;
         horizontal-alignment: center;
         vertical-alignment: center;
@@ -105,8 +105,8 @@ component NavTab inherits Rectangle {
     in property <bool> selected: false;
     callback clicked();
 
-    height: 26px;
-    border-radius: 6px;
+    height: 24px;
+    border-radius: 5px;
     background: root.selected ? #FFFFFF : transparent;
     border-width: 1px;
     border-color: root.selected ? #D8D4C9 : transparent;
@@ -116,7 +116,7 @@ component NavTab inherits Rectangle {
         height: parent.height;
         text: root.text;
         color: root.selected ? #161B16 : #4C534B;
-        font-size: 11px;
+        font-size: 10px;
         font-weight: 600;
         horizontal-alignment: center;
         vertical-alignment: center;
@@ -161,19 +161,19 @@ component HudButton inherits Rectangle {
 
 component FieldLabel inherits Text {
     color: #495048;
-    font-size: 10px;
+    font-size: 9px;
     font-weight: 600;
 }
 
 component SectionTitle inherits Text {
     color: #2C332C;
-    font-size: 11px;
+    font-size: 10px;
     font-weight: 600;
 }
 
 component Card inherits Rectangle {
     background: #FFFFFF;
-    border-radius: 9px;
+    border-radius: 8px;
     border-width: 1px;
     border-color: #D9D5CA;
 }
@@ -187,20 +187,20 @@ component Metric inherits VerticalLayout {
     in property <string> value;
     in property <string> label;
 
-    spacing: 1px;
+    spacing: 0px;
     alignment: center;
 
     Text {
         text: root.value;
         color: #161B16;
-        font-size: 19px;
+        font-size: 17px;
         font-weight: 600;
         horizontal-alignment: center;
     }
     Text {
         text: root.label;
         color: #555C54;
-        font-size: 10px;
+        font-size: 9px;
         horizontal-alignment: center;
     }
 }
@@ -212,22 +212,23 @@ component SettingRow inherits HorizontalLayout {
     in property <bool> enabled: true;
     callback toggled(bool);
 
-    spacing: 12px;
+    spacing: 8px;
 
     VerticalLayout {
         horizontal-stretch: 1;
-        spacing: 1px;
+        spacing: 0px;
 
         Text {
             text: root.title;
             color: #1C221C;
-            font-size: 12px;
+            font-size: 11px;
             font-weight: 500;
+            overflow: elide;
         }
         Text {
             text: root.detail;
             color: #555C54;
-            font-size: 10px;
+            font-size: 9px;
             overflow: elide;
         }
     }
@@ -241,8 +242,8 @@ component SettingRow inherits HorizontalLayout {
 
 export component MainWindow inherits Window {
     title: "Legend Recorder";
-    width: 620px;
-    height: 512px;
+    width: 360px;
+    height: 480px;
     background: #F6F4EF;
 
     // Legend is a light-only interface. Forcing the palette keeps the native
@@ -332,12 +333,12 @@ export component MainWindow inherits Window {
     callback hardware-changed(bool);
 
     VerticalLayout {
-        padding: 18px;
-        spacing: 11px;
+        padding: 14px;
+        spacing: 8px;
         alignment: start;
 
         HorizontalLayout {
-            spacing: 8px;
+            spacing: 6px;
 
             VerticalLayout {
                 horizontal-stretch: 1;
@@ -346,38 +347,38 @@ export component MainWindow inherits Window {
                 Text {
                     text: "Legend";
                     color: #161B16;
-                    font-size: 19px;
+                    font-size: 16px;
                     font-weight: 700;
                 }
                 Text {
                     text: "Screen Recorder";
                     color: #545C52;
-                    font-size: 10px;
+                    font-size: 9px;
                 }
             }
 
             Rectangle {
-                height: 24px;
-                border-radius: 12px;
+                height: 22px;
+                border-radius: 11px;
                 background: root.permission-granted ? #E2EFE5 : #F6E8C6;
                 border-width: 1px;
                 border-color: root.permission-granted ? #BCD8C2 : #E4CE97;
 
                 HorizontalLayout {
-                    padding-left: 10px;
-                    padding-right: 10px;
-                    spacing: 5px;
+                    padding-left: 7px;
+                    padding-right: 7px;
+                    spacing: 4px;
 
                     Text {
                         text: "●";
                         color: root.permission-granted ? #1E7A4C : #96670D;
-                        font-size: 8px;
+                        font-size: 7px;
                         vertical-alignment: center;
                     }
                     Text {
-                        text: root.permission-granted ? "Ready" : "Setup needed";
+                        text: root.permission-granted ? "Ready" : "Setup";
                         color: root.permission-granted ? #1A5636 : #6B4C10;
-                        font-size: 10px;
+                        font-size: 9px;
                         font-weight: 600;
                         vertical-alignment: center;
                     }
@@ -385,26 +386,23 @@ export component MainWindow inherits Window {
             }
 
             ActionButton {
-                text: "Refresh";
-                width: 64px;
-                height: 26px;
-                text-size: 10px;
+                text: "↻";
+                width: 26px;
+                height: 22px;
+                text-size: 12px;
                 clicked => { root.refresh-requested(); }
             }
         }
 
         if !root.permission-granted : Rectangle {
             background: #FBF3DF;
-            border-radius: 9px;
+            border-radius: 8px;
             border-width: 1px;
             border-color: #E4CE97;
 
             VerticalLayout {
-                padding-top: 10px;
-                padding-bottom: 10px;
-                padding-left: 12px;
-                padding-right: 12px;
-                spacing: 7px;
+                padding: 9px;
+                spacing: 6px;
 
                 VerticalLayout {
                     spacing: 1px;
@@ -412,41 +410,41 @@ export component MainWindow inherits Window {
                     Text {
                         text: "Screen Recording access needed";
                         color: #5E440E;
-                        font-size: 11px;
+                        font-size: 10px;
                         font-weight: 600;
                     }
                     Text {
                         text: root.permission-detail;
                         color: #6B4C10;
-                        font-size: 10px;
+                        font-size: 9px;
                         wrap: word-wrap;
                     }
                 }
 
                 HorizontalLayout {
-                    spacing: 6px;
+                    spacing: 5px;
                     alignment: end;
 
                     ActionButton {
                         text: "Fix access";
                         primary: true;
-                        width: 86px;
-                        height: 26px;
-                        text-size: 10px;
+                        width: 78px;
+                        height: 24px;
+                        text-size: 9px;
                         clicked => { root.grant-permission(); }
                     }
                     ActionButton {
                         text: "Repair";
-                        width: 66px;
-                        height: 26px;
-                        text-size: 10px;
+                        width: 58px;
+                        height: 24px;
+                        text-size: 9px;
                         clicked => { root.repair-permission(); }
                     }
                     ActionButton {
                         text: "Relaunch";
-                        width: 74px;
-                        height: 26px;
-                        text-size: 10px;
+                        width: 66px;
+                        height: 24px;
+                        text-size: 9px;
                         clicked => { root.relaunch-requested(); }
                     }
                 }
@@ -454,15 +452,15 @@ export component MainWindow inherits Window {
         }
 
         if !root.recording : Rectangle {
-            height: 32px;
+            height: 28px;
             background: #EDEAE1;
-            border-radius: 8px;
+            border-radius: 7px;
             border-width: 1px;
             border-color: #DDD9CE;
 
             HorizontalLayout {
-                padding: 3px;
-                spacing: 2px;
+                padding: 2px;
+                spacing: 1px;
 
                 NavTab {
                     text: "Capture";
@@ -491,472 +489,408 @@ export component MainWindow inherits Window {
             }
         }
 
-        if !root.recording && root.tab == 0 : VerticalLayout {
-            spacing: 9px;
+        if !root.recording : VerticalLayout {
+            spacing: 8px;
             alignment: start;
 
-            HorizontalLayout {
-                spacing: 6px;
+                if root.tab == 0 : VerticalLayout {
+                    spacing: 8px;
+                    alignment: start;
 
-                SourceTab {
-                    text: "Screen";
-                    selected: root.source-mode == 0;
-                    horizontal-stretch: 1;
-                    clicked => { root.source-mode-changed(0); }
-                }
-                SourceTab {
-                    text: "Window";
-                    selected: root.source-mode == 1;
-                    horizontal-stretch: 1;
-                    clicked => { root.source-mode-changed(1); }
-                }
-                SourceTab {
-                    text: "Area";
-                    selected: root.source-mode == 2;
-                    horizontal-stretch: 1;
-                    clicked => { root.source-mode-changed(2); }
-                }
-            }
+                    HorizontalLayout {
+                        spacing: 4px;
 
-            if root.source-mode != 1 : ComboBox {
-                model: root.display-options;
-                current-index <=> root.selected-display;
-                height: 32px;
-                selected(value) => {
-                    root.display-changed(root.selected-display);
-                }
-            }
-
-            if root.source-mode == 1 : ComboBox {
-                model: root.window-options;
-                current-index <=> root.selected-window;
-                height: 32px;
-                selected(value) => {
-                    root.window-changed(root.selected-window);
-                }
-            }
-
-            if root.source-mode == 2 : HorizontalLayout {
-                spacing: 6px;
-
-                VerticalLayout {
-                    horizontal-stretch: 1;
-                    spacing: 2px;
-                    FieldLabel { text: "X"; }
-                    SpinBox {
-                        value <=> root.area-x;
-                        minimum: 0;
-                        maximum: root.area-max-width - 16;
-                        min-width: 0px;
-                        height: 30px;
-                        edited(value) => { root.area-changed(); }
+                        SourceTab {
+                            text: "Screen";
+                            selected: root.source-mode == 0;
+                            horizontal-stretch: 1;
+                            clicked => { root.source-mode-changed(0); }
+                        }
+                        SourceTab {
+                            text: "Window";
+                            selected: root.source-mode == 1;
+                            horizontal-stretch: 1;
+                            clicked => { root.source-mode-changed(1); }
+                        }
+                        SourceTab {
+                            text: "Area";
+                            selected: root.source-mode == 2;
+                            horizontal-stretch: 1;
+                            clicked => { root.source-mode-changed(2); }
+                        }
                     }
-                }
-                VerticalLayout {
-                    horizontal-stretch: 1;
-                    spacing: 2px;
-                    FieldLabel { text: "Y"; }
-                    SpinBox {
-                        value <=> root.area-y;
-                        minimum: 0;
-                        maximum: root.area-max-height - 16;
-                        min-width: 0px;
-                        height: 30px;
-                        edited(value) => { root.area-changed(); }
+
+                    if root.source-mode != 1 : ComboBox {
+                        model: root.display-options;
+                        current-index <=> root.selected-display;
+                        height: 32px;
+                        selected(value) => {
+                            root.display-changed(root.selected-display);
+                        }
                     }
-                }
-                VerticalLayout {
-                    horizontal-stretch: 1;
-                    spacing: 2px;
-                    FieldLabel { text: "Width"; }
-                    SpinBox {
-                        value <=> root.area-width;
-                        minimum: 16;
-                        maximum: root.area-max-width;
-                        min-width: 0px;
-                        height: 30px;
-                        edited(value) => { root.area-changed(); }
+
+                    if root.source-mode == 1 : ComboBox {
+                        model: root.window-options;
+                        current-index <=> root.selected-window;
+                        height: 32px;
+                        selected(value) => {
+                            root.window-changed(root.selected-window);
+                        }
                     }
-                }
-                VerticalLayout {
-                    horizontal-stretch: 1;
-                    spacing: 2px;
-                    FieldLabel { text: "Height"; }
-                    SpinBox {
-                        value <=> root.area-height;
-                        minimum: 16;
-                        maximum: root.area-max-height;
-                        min-width: 0px;
-                        height: 30px;
-                        edited(value) => { root.area-changed(); }
+
+                    if root.source-mode == 2 : GridLayout {
+                        spacing: 5px;
+
+                        VerticalLayout {
+                            spacing: 2px;
+                            FieldLabel { text: "X"; }
+                            SpinBox {
+                                value <=> root.area-x;
+                                minimum: 0;
+                                maximum: root.area-max-width - 16;
+                                min-width: 0px;
+                                height: 28px;
+                                edited(value) => { root.area-changed(); }
+                            }
+                        }
+                        VerticalLayout {
+                            spacing: 2px;
+                            FieldLabel { text: "Y"; }
+                            SpinBox {
+                                value <=> root.area-y;
+                                minimum: 0;
+                                maximum: root.area-max-height - 16;
+                                min-width: 0px;
+                                height: 28px;
+                                edited(value) => { root.area-changed(); }
+                            }
+                        }
+                        VerticalLayout {
+                            spacing: 2px;
+                            FieldLabel { text: "Width"; }
+                            SpinBox {
+                                value <=> root.area-width;
+                                minimum: 16;
+                                maximum: root.area-max-width;
+                                min-width: 0px;
+                                height: 28px;
+                                edited(value) => { root.area-changed(); }
+                            }
+                        }
+                        VerticalLayout {
+                            spacing: 2px;
+                            FieldLabel { text: "Height"; }
+                            SpinBox {
+                                value <=> root.area-height;
+                                minimum: 16;
+                                maximum: root.area-max-height;
+                                min-width: 0px;
+                                height: 28px;
+                                edited(value) => { root.area-changed(); }
+                            }
+                        }
                     }
-                }
-            }
-
-            Text {
-                text: root.source-summary;
-                color: #495048;
-                font-size: 10px;
-                overflow: elide;
-            }
-
-            if root.source-mode == 1 && root.window-detail != "" : Text {
-                text: root.window-detail;
-                color: #7A5410;
-                font-size: 10px;
-                wrap: word-wrap;
-            }
-
-            Rectangle {
-                background: #FBFAF6;
-                border-radius: 8px;
-                border-width: 1px;
-                border-color: #DED9CD;
-
-                VerticalLayout {
-                    padding-top: 9px;
-                    padding-bottom: 9px;
-                    padding-left: 11px;
-                    padding-right: 11px;
-                    spacing: 2px;
 
                     Text {
-                        text: "Ready to record";
-                        color: #4C534B;
+                        text: root.source-summary;
+                        color: #495048;
                         font-size: 9px;
-                        font-weight: 600;
-                    }
-                    Text {
-                        text: root.preflight-summary;
-                        color: #222822;
-                        font-size: 10px;
                         wrap: word-wrap;
                     }
-                }
-            }
 
-            ActionButton {
-                text: "Start Recording";
-                primary: true;
-                height: 42px;
-                text-size: 13px;
-                enabled: root.permission-granted && root.capture-enabled;
-                clicked => { root.start-requested(); }
-            }
-
-            Text {
-                text: root.status-line;
-                color: #596157;
-                font-size: 10px;
-                horizontal-alignment: center;
-                wrap: word-wrap;
-            }
-
-            if root.error-text != "" : Text {
-                text: root.error-text;
-                color: #9E2F22;
-                font-size: 10px;
-                wrap: word-wrap;
-            }
-
-            if root.notice-text != "" : Text {
-                text: root.notice-text;
-                color: #6B4C10;
-                font-size: 10px;
-                wrap: word-wrap;
-            }
-        }
-
-        if !root.recording && root.tab == 1 : VerticalLayout {
-            spacing: 9px;
-            alignment: start;
-
-            Card {
-                VerticalLayout {
-                    padding: 12px;
-                    spacing: 10px;
-
-                    SettingRow {
-                        title: "System audio";
-                        detail: root.system-audio-detail;
-                        checked: root.system-audio;
-                        enabled: root.system-audio-enabled;
-                        toggled(value) => { root.system-audio = value; }
+                    if root.source-mode == 1 && root.window-detail != "" : Text {
+                        text: root.window-detail;
+                        color: #7A5410;
+                        font-size: 9px;
+                        wrap: word-wrap;
                     }
-
-                    Divider { }
-
-                    SettingRow {
-                        title: "Microphone";
-                        detail: root.mic-detail;
-                        checked: root.microphone;
-                        enabled: root.mic-enabled;
-                        toggled(value) => { root.microphone = value; }
-                    }
-
-                    if root.microphone && root.mic-enabled : ComboBox {
-                        model: root.mic-options;
-                        current-index <=> root.selected-mic;
-                        height: 32px;
-                    }
-
-                    if root.microphone && root.mic-permission-missing : HorizontalLayout {
-                        spacing: 8px;
-
-                        Text {
-                            text: "Microphone access is not granted.";
-                            color: #6B4C10;
-                            font-size: 10px;
-                            vertical-alignment: center;
-                            horizontal-stretch: 1;
-                        }
-
-                        ActionButton {
-                            text: "Allow";
-                            width: 58px;
-                            height: 26px;
-                            text-size: 10px;
-                            clicked => { root.grant-microphone(); }
-                        }
-                    }
-                }
-            }
-
-            Text {
-                text: "Audio is saved as separate AAC tracks inside the MP4.";
-                color: #596157;
-                font-size: 10px;
-                wrap: word-wrap;
-            }
-
-            if root.error-text != "" : Text {
-                text: root.error-text;
-                color: #9E2F22;
-                font-size: 10px;
-                wrap: word-wrap;
-            }
-
-            if root.notice-text != "" : Text {
-                text: root.notice-text;
-                color: #6B4C10;
-                font-size: 10px;
-                wrap: word-wrap;
-            }
-        }
-
-        if !root.recording && root.tab == 2 : VerticalLayout {
-            spacing: 10px;
-            alignment: start;
-
-            HorizontalLayout {
-                spacing: 8px;
-
-                VerticalLayout {
-                    horizontal-stretch: 1;
-                    spacing: 3px;
-
-                    FieldLabel { text: "Resolution"; }
-                    ComboBox {
-                        model: root.resolution-options;
-                        current-index <=> root.selected-resolution;
-                        height: 32px;
-                        selected(value) => { root.resolution-changed(root.selected-resolution); }
-                    }
-                }
-
-                VerticalLayout {
-                    horizontal-stretch: 1;
-                    spacing: 3px;
-
-                    FieldLabel { text: "Frame rate"; }
-                    ComboBox {
-                        model: root.fps-options;
-                        current-index <=> root.selected-fps;
-                        height: 32px;
-                        selected(value) => { root.fps-changed(root.selected-fps); }
-                    }
-                }
-
-                VerticalLayout {
-                    horizontal-stretch: 1;
-                    spacing: 3px;
-
-                    FieldLabel { text: "Codec"; }
-                    ComboBox {
-                        model: root.codec-options;
-                        current-index <=> root.selected-codec;
-                        height: 32px;
-                        selected(value) => { root.codec-changed(root.selected-codec); }
-                    }
-                }
-            }
-
-            Card {
-                HorizontalLayout {
-                    padding: 12px;
-                    spacing: 12px;
-
-                    Text {
-                        text: "Prefer hardware encoder";
-                        color: #1C221C;
-                        font-size: 12px;
-                        vertical-alignment: center;
-                        horizontal-stretch: 1;
-                    }
-
-                    Switch {
-                        checked: root.hardware-preferred;
-                        toggled(value) => {
-                            root.hardware-preferred = value;
-                            root.hardware-changed(value);
-                        }
-                    }
-                }
-            }
-
-            Text {
-                text: "Legend uses the hardware encoder when the selected codec supports it, and says so before recording if it cannot.";
-                color: #596157;
-                font-size: 10px;
-                wrap: word-wrap;
-            }
-
-            if root.error-text != "" : Text {
-                text: root.error-text;
-                color: #9E2F22;
-                font-size: 10px;
-                wrap: word-wrap;
-            }
-
-            if root.notice-text != "" : Text {
-                text: root.notice-text;
-                color: #6B4C10;
-                font-size: 10px;
-                wrap: word-wrap;
-            }
-        }
-
-        if !root.recording && root.tab == 3 : VerticalLayout {
-            spacing: 10px;
-            alignment: start;
-
-            VerticalLayout {
-                spacing: 4px;
-
-                SectionTitle { text: "Save to"; }
-
-                HorizontalLayout {
-                    spacing: 8px;
 
                     Rectangle {
-                        height: 32px;
-                        horizontal-stretch: 1;
-                        background: #FFFFFF;
-                        border-radius: 6px;
+                        background: #FBFAF6;
+                        border-radius: 8px;
                         border-width: 1px;
-                        border-color: #CFCBC0;
+                        border-color: #DED9CD;
 
-                        HorizontalLayout {
-                            padding-left: 10px;
-                            padding-right: 10px;
+                        VerticalLayout {
+                            padding: 8px;
+                            spacing: 1px;
 
                             Text {
-                                text: root.output-directory;
-                                color: #3E453D;
-                                font-size: 10px;
-                                vertical-alignment: center;
-                                overflow: elide;
-                                horizontal-stretch: 1;
+                                text: "Ready to record";
+                                color: #4C534B;
+                                font-size: 8px;
+                                font-weight: 600;
+                            }
+                            Text {
+                                text: root.preflight-summary;
+                                color: #222822;
+                                font-size: 9px;
+                                wrap: word-wrap;
                             }
                         }
                     }
 
                     ActionButton {
-                        text: "Open";
-                        width: 58px;
-                        clicked => { root.open-folder(); }
+                        text: "Start Recording";
+                        primary: true;
+                        height: 38px;
+                        text-size: 12px;
+                        enabled: root.permission-granted && root.capture-enabled;
+                        clicked => { root.start-requested(); }
                     }
-                }
-            }
-
-            if root.last-saved : Rectangle {
-                background: #E9F3EC;
-                border-radius: 8px;
-                border-width: 1px;
-                border-color: #C6DECC;
-
-                HorizontalLayout {
-                    padding-top: 10px;
-                    padding-bottom: 10px;
-                    padding-left: 12px;
-                    padding-right: 12px;
-                    spacing: 9px;
 
                     Text {
-                        text: "●";
-                        color: #1E7A4C;
-                        font-size: 8px;
-                        vertical-alignment: center;
+                        text: root.status-line;
+                        color: #596157;
+                        font-size: 9px;
+                        horizontal-alignment: center;
+                        wrap: word-wrap;
+                    }
+                }
+
+                if root.tab == 1 : VerticalLayout {
+                    spacing: 8px;
+                    alignment: start;
+
+                    Card {
+                        VerticalLayout {
+                            padding: 10px;
+                            spacing: 8px;
+
+                            SettingRow {
+                                title: "System audio";
+                                detail: root.system-audio-detail;
+                                checked: root.system-audio;
+                                enabled: root.system-audio-enabled;
+                                toggled(value) => { root.system-audio = value; }
+                            }
+
+                            Divider { }
+
+                            SettingRow {
+                                title: "Microphone";
+                                detail: root.mic-detail;
+                                checked: root.microphone;
+                                enabled: root.mic-enabled;
+                                toggled(value) => { root.microphone = value; }
+                            }
+
+                            if root.microphone && root.mic-enabled : ComboBox {
+                                model: root.mic-options;
+                                current-index <=> root.selected-mic;
+                                height: 30px;
+                            }
+
+                            if root.microphone && root.mic-permission-missing : HorizontalLayout {
+                                spacing: 6px;
+
+                                Text {
+                                    text: "Microphone access is not granted.";
+                                    color: #6B4C10;
+                                    font-size: 9px;
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 1;
+                                    wrap: word-wrap;
+                                }
+
+                                ActionButton {
+                                    text: "Allow";
+                                    width: 52px;
+                                    height: 24px;
+                                    text-size: 9px;
+                                    clicked => { root.grant-microphone(); }
+                                }
+                            }
+                        }
+                    }
+
+                    Text {
+                        text: "Audio is saved as separate AAC tracks inside the MP4.";
+                        color: #596157;
+                        font-size: 9px;
+                        wrap: word-wrap;
+                    }
+                }
+
+                if root.tab == 2 : VerticalLayout {
+                    spacing: 8px;
+                    alignment: start;
+
+                    VerticalLayout {
+                        spacing: 2px;
+                        FieldLabel { text: "Resolution"; }
+                        ComboBox {
+                            model: root.resolution-options;
+                            current-index <=> root.selected-resolution;
+                            height: 30px;
+                            selected(value) => { root.resolution-changed(root.selected-resolution); }
+                        }
                     }
 
                     VerticalLayout {
-                        horizontal-stretch: 1;
-                        spacing: 1px;
-
-                        Text {
-                            text: root.last-file;
-                            color: #1B3A29;
-                            font-size: 11px;
-                            font-weight: 600;
-                            overflow: elide;
-                        }
-                        Text {
-                            text: root.last-summary;
-                            color: #4C5D51;
-                            font-size: 9px;
-                            overflow: elide;
+                        spacing: 2px;
+                        FieldLabel { text: "Frame rate"; }
+                        ComboBox {
+                            model: root.fps-options;
+                            current-index <=> root.selected-fps;
+                            height: 30px;
+                            selected(value) => { root.fps-changed(root.selected-fps); }
                         }
                     }
 
-                    ActionButton {
-                        text: "Open";
-                        width: 50px;
-                        height: 28px;
-                        text-size: 10px;
-                        clicked => { root.open-folder(); }
+                    VerticalLayout {
+                        spacing: 2px;
+                        FieldLabel { text: "Codec"; }
+                        ComboBox {
+                            model: root.codec-options;
+                            current-index <=> root.selected-codec;
+                            height: 30px;
+                            selected(value) => { root.codec-changed(root.selected-codec); }
+                        }
+                    }
+
+                    Card {
+                        HorizontalLayout {
+                            padding: 10px;
+                            spacing: 10px;
+
+                            Text {
+                                text: "Prefer hardware encoder";
+                                color: #1C221C;
+                                font-size: 10px;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                                wrap: word-wrap;
+                            }
+
+                            Switch {
+                                checked: root.hardware-preferred;
+                                toggled(value) => {
+                                    root.hardware-preferred = value;
+                                    root.hardware-changed(value);
+                                }
+                            }
+                        }
+                    }
+
+                    Text {
+                        text: "Uses the hardware encoder when the codec supports it.";
+                        color: #596157;
+                        font-size: 9px;
+                        wrap: word-wrap;
                     }
                 }
-            }
 
-            Text {
-                text: "Recordings are saved as MP4 files in the folder above. Nothing leaves this Mac.";
-                color: #596157;
-                font-size: 10px;
-                wrap: word-wrap;
-            }
+                if root.tab == 3 : VerticalLayout {
+                    spacing: 8px;
+                    alignment: start;
+
+                    VerticalLayout {
+                        spacing: 3px;
+
+                        SectionTitle { text: "Save to"; }
+
+                        Rectangle {
+                            height: 30px;
+                            background: #FFFFFF;
+                            border-radius: 6px;
+                            border-width: 1px;
+                            border-color: #CFCBC0;
+
+                            HorizontalLayout {
+                                padding-left: 8px;
+                                padding-right: 8px;
+
+                                Text {
+                                    text: root.output-directory;
+                                    color: #3E453D;
+                                    font-size: 9px;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                    horizontal-stretch: 1;
+                                }
+                            }
+                        }
+
+                        ActionButton {
+                            text: "Open folder";
+                            width: 90px;
+                            height: 28px;
+                            text-size: 10px;
+                            clicked => { root.open-folder(); }
+                        }
+                    }
+
+                    if root.last-saved : Rectangle {
+                        background: #E9F3EC;
+                        border-radius: 8px;
+                        border-width: 1px;
+                        border-color: #C6DECC;
+
+                        VerticalLayout {
+                            padding: 9px;
+                            spacing: 4px;
+
+                            Text {
+                                text: root.last-file;
+                                color: #1B3A29;
+                                font-size: 10px;
+                                font-weight: 600;
+                                overflow: elide;
+                            }
+                            Text {
+                                text: root.last-summary;
+                                color: #4C5D51;
+                                font-size: 9px;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+
+                    Text {
+                        text: "Recordings are saved as MP4 files in the folder above. Nothing leaves this Mac.";
+                        color: #596157;
+                        font-size: 9px;
+                        wrap: word-wrap;
+                    }
+                }
+
+                if root.error-text != "" : Text {
+                    text: root.error-text;
+                    color: #9E2F22;
+                    font-size: 9px;
+                    wrap: word-wrap;
+                }
+
+                if root.notice-text != "" : Text {
+                    text: root.notice-text;
+                    color: #6B4C10;
+                    font-size: 9px;
+                    wrap: word-wrap;
+                }
         }
 
         if root.recording : VerticalLayout {
-            spacing: 12px;
+            spacing: 10px;
 
             Card {
                 VerticalLayout {
-                    padding: 18px;
-                    spacing: 14px;
+                    padding: 14px;
+                    spacing: 10px;
 
                     HorizontalLayout {
-                        spacing: 7px;
+                        spacing: 6px;
 
                         Text {
                             text: "●";
                             color: root.paused ? #A9760F : #B8402F;
-                            font-size: 9px;
+                            font-size: 8px;
                             vertical-alignment: center;
                         }
                         Text {
                             text: root.paused ? "Paused" : root.state-text;
                             color: root.paused ? #6B4C10 : #8E2A1E;
-                            font-size: 11px;
+                            font-size: 10px;
                             font-weight: 600;
                             horizontal-stretch: 1;
                             vertical-alignment: center;
@@ -967,7 +901,7 @@ export component MainWindow inherits Window {
                         width: parent.width;
                         text: root.elapsed-text;
                         color: #161B16;
-                        font-size: 42px;
+                        font-size: 36px;
                         font-weight: 600;
                         horizontal-alignment: center;
                     }
@@ -997,7 +931,7 @@ export component MainWindow inherits Window {
                     Text {
                         text: root.output-file;
                         color: #596157;
-                        font-size: 9px;
+                        font-size: 8px;
                         horizontal-alignment: center;
                         overflow: elide;
                     }
@@ -1005,14 +939,14 @@ export component MainWindow inherits Window {
             }
 
             HorizontalLayout {
-                spacing: 8px;
+                spacing: 6px;
 
                 ActionButton {
                     text: root.paused ? "Resume" : "Pause";
                     enabled: root.can-pause;
                     horizontal-stretch: 1;
-                    height: 40px;
-                    text-size: 12px;
+                    height: 38px;
+                    text-size: 11px;
                     clicked => { root.pause-requested(); }
                 }
                 ActionButton {
@@ -1020,8 +954,8 @@ export component MainWindow inherits Window {
                     danger: true;
                     enabled: root.can-stop;
                     horizontal-stretch: 1;
-                    height: 40px;
-                    text-size: 12px;
+                    height: 38px;
+                    text-size: 11px;
                     clicked => { root.stop-requested(); }
                 }
             }
@@ -1029,21 +963,21 @@ export component MainWindow inherits Window {
             if root.error-text != "" : Text {
                 text: root.error-text;
                 color: #9E2F22;
-                font-size: 10px;
+                font-size: 9px;
                 wrap: word-wrap;
             }
 
             if root.notice-text != "" : Text {
                 text: root.notice-text;
                 color: #6B4C10;
-                font-size: 10px;
+                font-size: 9px;
                 wrap: word-wrap;
             }
 
             Text {
                 text: root.status-line;
                 color: #596157;
-                font-size: 10px;
+                font-size: 9px;
                 horizontal-alignment: center;
                 wrap: word-wrap;
             }

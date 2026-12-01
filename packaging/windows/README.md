@@ -91,8 +91,8 @@ cargo test --workspace
 
 Outputs:
 
-- `dist/Legend-Recorder-0.2.0-windows-x86_64.exe`
-- `dist/Legend-Recorder-0.2.0-windows-x86_64.zip`
+- `dist/Legend-Recorder-0.1.0-windows-x86_64.exe`
+- `dist/Legend-Recorder-0.1.0-windows-x86_64.zip`
 - SHA-256 files beside them
 
 The ZIP contains the GUI EXE, CLI, and this README. The standalone EXE still

@@ -2,7 +2,7 @@
 
 > **Record freely. Run lightly.**
 
-Legend is a local-first, capability-driven screen recorder. Version 0.2 is the
+Legend is a local-first, capability-driven screen recorder. Version 0.1 is the
 first usable desktop recorder milestone: record an entire display, a single
 window, or a precise rectangular area, with system audio and a microphone, from
 a compact light UI or the headless CLI.
@@ -107,7 +107,7 @@ cargo run -p legend-cli -- record --seconds 10 --system-audio \
 # Build a double-clickable app bundle at dist/Legend.app
 scripts/build-app.sh
 
-# Build the branded installer at dist/Legend-Recorder-0.2.0.dmg
+# Build the branded installer at dist/Legend-Recorder-0.1.0.dmg
 scripts/build-dmg.sh
 ```
 
@@ -131,7 +131,7 @@ sudo apt install build-essential pkg-config ffmpeg pulseaudio-utils wmctrl \
 
 # Build the portable package on Linux
 scripts/build-linux.sh
-# dist/Legend-Recorder-0.2.0-linux-x86_64.tar.gz + SHA-256
+# dist/Legend-Recorder-0.1.0-linux-x86_64.tar.gz + SHA-256
 
 # Or run from source
 cargo run -p legend-desktop
@@ -158,7 +158,7 @@ loopback or pause/resume; both are reported as unavailable rather than faked.
 # Build on Windows 10/11 x64 with the MSVC Rust toolchain
 cargo test -p legend-core -p legend-settings -p legend-capabilities -p legend-platform-windows
 ./scripts/build-windows.ps1
-# dist/Legend-Recorder-0.2.0-windows-x86_64.exe (+ .zip and SHA-256)
+# dist/Legend-Recorder-0.1.0-windows-x86_64.exe (+ .zip and SHA-256)
 ```
 
 The Windows package is built by the `Windows EXE` workflow on Windows Server
@@ -214,8 +214,24 @@ scripts/build-dmg.sh --inspect    # leave the writable image mounted for review
 
 Outputs:
 
-- `dist/Legend-Recorder-0.2.0.dmg`
-- `dist/Legend-Recorder-0.2.0.dmg.sha256`
+- `dist/Legend-Recorder-0.1.0.dmg`
+- `dist/Legend-Recorder-0.1.0.dmg.sha256`
+
+## Versioning
+
+Legend releases use `0.MINOR.PATCH`. Patch numbers run from 0 to 99 and then
+roll over (`0.1.99` becomes `0.2.0`). Every version location is updated in one
+step:
+
+```bash
+scripts/bump-version.sh          # 0.1.0 -> 0.1.1
+scripts/bump-version.sh minor    # 0.1.x -> 0.2.0
+scripts/bump-version.sh 0.1.7    # explicit version
+```
+
+The script updates `Cargo.toml`, `Cargo.lock`, `packaging/macos/Info.plist`
+(including a monotonic `CFBundleVersion`), and the artifact names in this
+README. The current release line starts at **v0.1.0**.
 
 The DMG artwork source lives in `packaging/dmg/background.html`.
 `Resources/AppIcon-source.png` is the supplied 1254×1254 raster, and

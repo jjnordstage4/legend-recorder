@@ -254,7 +254,7 @@ fn main() -> anyhow::Result<()> {
         let weak = ui.as_weak();
         let hud_weak = hud.as_weak();
         let mut tick_count: u32 = 0;
-        timer.start(TimerMode::Repeated, Duration::from_millis(250), move || {
+        timer.start(TimerMode::Repeated, Duration::from_millis(500), move || {
             let Some(ui) = weak.upgrade() else {
                 return;
             };
@@ -262,7 +262,7 @@ fn main() -> anyhow::Result<()> {
                 return;
             };
             tick_count = tick_count.wrapping_add(1);
-            if tick_count.is_multiple_of(8) && !ui.get_permission_granted() {
+            if tick_count.is_multiple_of(4) && !ui.get_permission_granted() {
                 controller.borrow_mut().poll_screen_permission(&ui);
             }
             controller.borrow_mut().tick(&ui, &hud);

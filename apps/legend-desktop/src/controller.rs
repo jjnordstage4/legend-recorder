@@ -243,8 +243,8 @@ impl Controller {
             } else if cfg!(target_os = "windows") {
                 "Windows desktop capture does not require a separate permission."
             } else {
-                "Choose Fix access, turn on Legend in System Settings → Privacy & Security → \
-                 Screen Recording, then relaunch Legend. If Legend is already on, choose Repair."
+                "Turn on Legend in System Settings → Privacy & Security → Screen Recording, then \
+                 relaunch. If it is already on, choose Repair."
             }
             .into(),
         );
@@ -391,17 +391,27 @@ impl Controller {
             }
             self.hud_visible = active;
         }
-        hud.set_paused(status.state == SessionState::Paused);
-        hud.set_state_text(Self::state_label(status.state).into());
-        hud.set_elapsed_text(format_duration(status.duration_ms).into());
-        hud.set_can_pause(
-            !cfg!(target_os = "windows")
-                && matches!(status.state, SessionState::Recording | SessionState::Paused),
-        );
-        hud.set_can_stop(matches!(
-            status.state,
-            SessionState::Preparing | SessionState::Recording | SessionState::Paused
-        ));
+
+        // An idle window whose session state has not changed has nothing new
+        // to draw. Skipping the property writes keeps Slint from repainting
+        // on every timer tick while the app sits ready in the background.
+        if !active && self.seen_state == status.state {
+            return;
+        }
+
+        if active {
+            hud.set_paused(status.state == SessionState::Paused);
+            hud.set_state_text(Self::state_label(status.state).into());
+            hud.set_elapsed_text(format_duration(status.duration_ms).into());
+            hud.set_can_pause(
+                !cfg!(target_os = "windows")
+                    && matches!(status.state, SessionState::Recording | SessionState::Paused),
+            );
+            hud.set_can_stop(matches!(
+                status.state,
+                SessionState::Preparing | SessionState::Recording | SessionState::Paused
+            ));
+        }
 
         ui.set_recording(active);
         ui.set_paused(status.state == SessionState::Paused);
