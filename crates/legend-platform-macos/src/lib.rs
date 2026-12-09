@@ -35,6 +35,7 @@ extern "C" {
     fn legend_repair_screen_capture_permission() -> c_int;
     fn legend_open_screen_capture_settings();
     fn legend_relaunch_app();
+    fn legend_apply_app_appearance(dark: c_int);
     fn legend_request_microphone_permission() -> c_int;
 
     fn legend_recorder_create() -> *mut c_void;
@@ -57,6 +58,7 @@ extern "C" {
         microphone_uid: *const c_char,
         bitrate_bps: u32,
         include_cursor: c_int,
+        exclude_legend_windows: c_int,
     ) -> c_int;
     fn legend_recorder_set_paused(recorder: *mut c_void, paused: c_int);
     fn legend_recorder_stop(recorder: *mut c_void);
@@ -106,6 +108,12 @@ pub fn relaunch_app() {
     unsafe { legend_relaunch_app() }
 }
 
+/// Match the native window chrome to Legend's in-app theme. The interface can
+/// differ from the system appearance, so the title bar must follow the app.
+pub fn apply_app_appearance(dark: bool) {
+    unsafe { legend_apply_app_appearance(dark as c_int) }
+}
+
 /// Ask for microphone access. The prompt is asynchronous; this returns the
 /// state at call time.
 pub fn request_microphone_permission() -> bool {
@@ -121,6 +129,8 @@ struct NativeSnapshot {
     frames_appended: u64,
     #[serde(default)]
     frames_dropped: u64,
+    #[serde(default)]
+    frames_skipped: u64,
     #[serde(default)]
     audio_frames: u64,
     #[serde(default)]
@@ -159,6 +169,7 @@ impl NativeSnapshot {
             message,
             frames_appended: self.frames_appended,
             frames_dropped: self.frames_dropped,
+            frames_skipped: self.frames_skipped,
             audio_frames: self.audio_frames,
             duration_ms: self.duration_ms,
             file_bytes: self.file_bytes,
@@ -240,6 +251,7 @@ impl MacRecorder {
                     .map_or(std::ptr::null(), |value| value.as_ptr()),
                 plan.bitrate_bps,
                 plan.include_cursor as c_int,
+                plan.exclude_legend_windows as c_int,
             )
         };
 

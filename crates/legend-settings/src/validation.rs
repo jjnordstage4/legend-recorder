@@ -7,7 +7,10 @@ use legend_core::{
     RecordingPlan, VideoCodec,
 };
 
-use crate::settings::{expand_path, CaptureMode, RecordingSettings, ResolutionPreset};
+use crate::settings::{
+    expand_path, CaptureMode, RecordingSettings, ResolutionPreset, MAX_FPS,
+    MAX_RESOLUTION_DIMENSION, MIN_RESOLUTION_DIMENSION,
+};
 
 pub const MIN_FREE_SPACE_BYTES: u64 = 1_073_741_824; // 1 GiB
 pub const WARN_FREE_SPACE_BYTES: u64 = 5_368_709_120; // 5 GiB
@@ -40,6 +43,14 @@ pub struct ValidationIssue {
 pub struct ValidationReport {
     pub issues: Vec<ValidationIssue>,
     pub plan: Option<RecordingPlan>,
+}
+
+#[derive(Clone, Debug, Default)]
+struct NamingContext {
+    source: String,
+    app: String,
+    window: String,
+    display: String,
 }
 
 impl ValidationReport {
@@ -113,6 +124,7 @@ pub fn validate(
     let mut capture_size: Option<(u32, u32)> = None;
     let mut source: Option<CaptureSource> = None;
     let mut source_label = String::new();
+    let mut naming = NamingContext::default();
 
     match settings.capture.mode {
         CaptureMode::Display => {
@@ -122,6 +134,8 @@ pub fn validate(
                     display_id: selected.id,
                 });
                 source_label = format!("Entire screen · {}", selected.name);
+                naming.source = selected.name.clone();
+                naming.display = selected.name.clone();
             }
         }
         CaptureMode::Window => {
@@ -143,6 +157,20 @@ pub fn validate(
                             }
                             capture_size = Some((window.width, window.height));
                             source_label = window.label();
+                            naming.app = window.app_name.trim().to_string();
+                            naming.window = window.title.trim().to_string();
+                            if let Some(containing) = caps.display(window.display_id) {
+                                naming.display = containing.name.clone();
+                            }
+                            naming.source = match (naming.app.is_empty(), naming.window.is_empty())
+                            {
+                                (false, false) => {
+                                    format!("{} - {}", naming.app, naming.window)
+                                }
+                                (false, true) => naming.app.clone(),
+                                (true, false) => naming.window.clone(),
+                                (true, true) => "Window".to_string(),
+                            };
                             source = Some(CaptureSource::Window {
                                 window_id: window.id,
                                 title: window.title.clone(),
@@ -196,6 +224,8 @@ pub fn validate(
                             "Area {}×{} at {},{} · {}",
                             region.width, region.height, region.x, region.y, selected.name
                         );
+                        naming.source = format!("{} area", selected.name);
+                        naming.display = selected.name.clone();
                         source = Some(CaptureSource::Region {
                             display_id: selected.id,
                             x: region.x,
@@ -210,12 +240,44 @@ pub fn validate(
         }
     }
 
+    if let ResolutionPreset::Custom { width, height } = settings.video.resolution {
+        if width < MIN_RESOLUTION_DIMENSION || height < MIN_RESOLUTION_DIMENSION {
+            issues.push(issue(
+                "resolution",
+                Severity::Error,
+                format!(
+                    "Custom resolution must be at least {}×{} pixels.",
+                    MIN_RESOLUTION_DIMENSION, MIN_RESOLUTION_DIMENSION
+                ),
+            ));
+        } else if width > MAX_RESOLUTION_DIMENSION || height > MAX_RESOLUTION_DIMENSION {
+            issues.push(issue(
+                "resolution",
+                Severity::Error,
+                format!(
+                    "Custom resolution cannot exceed {}×{}; 8K UHD is 7680×4320.",
+                    MAX_RESOLUTION_DIMENSION, MAX_RESOLUTION_DIMENSION
+                ),
+            ));
+        }
+    }
+
     let dimensions = capture_size
         .map(|(width, height)| resolve_dimensions_for(width, height, settings.video.resolution));
     if let (Some((capture_width, capture_height)), Some((width, height))) =
         (capture_size, dimensions)
     {
-        if width > capture_width || height > capture_height {
+        if width > MAX_RESOLUTION_DIMENSION || height > MAX_RESOLUTION_DIMENSION {
+            issues.push(issue(
+                "resolution",
+                Severity::Error,
+                format!(
+                    "{} exceeds the {} pixel output limit.",
+                    format_dimensions(width, height),
+                    MAX_RESOLUTION_DIMENSION
+                ),
+            ));
+        } else if width > capture_width || height > capture_height {
             issues.push(issue(
                 "resolution",
                 Severity::Warning,
@@ -230,11 +292,11 @@ pub fn validate(
     }
 
     let fps = settings.video.fps;
-    if fps == 0 || fps > 240 {
+    if fps == 0 || fps > MAX_FPS {
         issues.push(issue(
             "fps",
             Severity::Error,
-            "Frame rate must be between 1 and 240 FPS.",
+            format!("Frame rate must be between 1 and {MAX_FPS} FPS."),
         ));
     } else if settings.capture.mode == CaptureMode::Display {
         if let Some(display) = display.as_ref() {
@@ -306,12 +368,31 @@ pub fn validate(
 
     let mut microphone_uid = None;
     if settings.audio.microphone {
-        if !caps.microphone_permission.is_granted() {
-            issues.push(issue(
+        match caps.microphone_permission {
+            legend_core::PermissionState::Granted => {}
+            legend_core::PermissionState::Denied => issues.push(issue(
                 "microphone",
                 Severity::Error,
                 "Microphone access is not granted. Allow Legend in System Settings → Privacy & Security → Microphone.",
-            ));
+            )),
+            legend_core::PermissionState::Restricted => issues.push(issue(
+                "microphone",
+                Severity::Error,
+                "Microphone access is restricted by this system's policy.",
+            )),
+            legend_core::PermissionState::NotDetermined => issues.push(issue(
+                "microphone",
+                Severity::Error,
+                "Microphone access has not been requested yet. Allow Legend, then try again.",
+            )),
+            // Do not claim access is granted when the native probe could not
+            // determine it, and do not block a recording that may work: macOS
+            // reports a real access error if it denies the device.
+            legend_core::PermissionState::Unknown => issues.push(issue(
+                "microphone",
+                Severity::Warning,
+                "macOS could not confirm microphone access yet; it will confirm access when the recording starts.",
+            )),
         }
         if let Availability::Unavailable { reason } = &caps.microphone_capture {
             issues.push(issue("microphone", Severity::Error, reason.clone()));
@@ -392,7 +473,7 @@ pub fn validate(
         match (display, dimensions, source) {
             (Some(display), Some((width, height)), Some(source)) => {
                 let bitrate_bps = resolved_bitrate(settings, codec, width, height, fps);
-                let file_name = render_file_name(settings, codec, now);
+                let file_name = render_file_name(settings, codec, now, &naming);
                 let output_path = unique_output_path(&directory, &file_name);
 
                 Some(RecordingPlan {
@@ -410,6 +491,7 @@ pub fn validate(
                     capture_system_audio: settings.audio.system_audio,
                     microphone_uid,
                     include_cursor: settings.capture.include_cursor,
+                    exclude_legend_windows: settings.capture.hide_hud_from_capture,
                 })
             }
             _ => None,
@@ -425,6 +507,12 @@ pub fn resolve_dimensions(preset: ResolutionPreset, display: &DisplayInfo) -> (u
 }
 
 /// Fit a preset to an arbitrary source size (window or area).
+///
+/// A preset always produces the requested height, preserving the source aspect
+/// ratio. Selecting 4K or 8K on a smaller display therefore upscales rather
+/// than silently recording at the display's native size; validation reports
+/// that upscale as a warning. Custom dimensions are used exactly as requested
+/// and are bounds-checked by [`validate`].
 pub fn resolve_dimensions_for(width: u32, height: u32, preset: ResolutionPreset) -> (u32, u32) {
     let native_width = even(width.max(2));
     let native_height = even(height.max(2));
@@ -435,18 +523,31 @@ pub fn resolve_dimensions_for(width: u32, height: u32, preset: ResolutionPreset)
         ResolutionPreset::P1080 => 1080,
         ResolutionPreset::P1440 => 1440,
         ResolutionPreset::Uhd4k => 2160,
+        ResolutionPreset::Uhd8k => 4320,
         ResolutionPreset::Custom { width, height } => {
             return (even(width.max(2)), even(height.max(2)))
         }
     };
 
-    if target_height >= native_height {
-        return (native_width, native_height);
-    }
-
     let target_width =
         (target_height as f64 * native_width as f64 / native_height as f64).round() as u32;
-    (even(target_width), even(target_height))
+    fit_within_max(even(target_width), even(target_height))
+}
+
+/// Keep a preset inside the 8K output box without changing its aspect ratio.
+/// An ultrawide 8K preset, for example, becomes 8192×2304 instead of a 15360
+/// pixel-wide frame that no encoder would accept.
+fn fit_within_max(width: u32, height: u32) -> (u32, u32) {
+    if width <= MAX_RESOLUTION_DIMENSION && height <= MAX_RESOLUTION_DIMENSION {
+        return (width, height);
+    }
+
+    let scale = (MAX_RESOLUTION_DIMENSION as f64 / width as f64)
+        .min(MAX_RESOLUTION_DIMENSION as f64 / height as f64);
+    (
+        even((width as f64 * scale).round() as u32),
+        even((height as f64 * scale).round() as u32),
+    )
 }
 
 fn resolved_bitrate(
@@ -457,22 +558,32 @@ fn resolved_bitrate(
     fps: u32,
 ) -> u32 {
     if let Some(kbps) = settings.encoder.bitrate_kbps {
-        return kbps.saturating_mul(1_000).clamp(500_000, 200_000_000);
+        // 600 Mbps leaves room for 8K at high frame rates while keeping a
+        // manual value inside what AVFoundation and common hardware encoders
+        // accept.
+        return kbps.saturating_mul(1_000).clamp(500_000, 600_000_000);
     }
 
+    // Screen recordings need more headroom than camera footage: text edges
+    // show compression artifacts at camera-style bitrates, especially when a
+    // hardware encoder is in use. These values keep UI text crisp at native
+    // resolutions and still cap long recordings at a predictable size.
     let bits_per_pixel = match codec {
-        VideoCodec::H264 => 0.10,
-        VideoCodec::Hevc => 0.075,
-        VideoCodec::Av1 => 0.060,
+        VideoCodec::H264 => 0.15,
+        VideoCodec::Hevc => 0.11,
+        VideoCodec::Av1 => 0.090,
     };
     let raw = width as f64 * height as f64 * fps as f64 * bits_per_pixel;
-    raw.clamp(2_000_000.0, 120_000_000.0) as u32
+    // 8K60 H.264 needs roughly 300 Mbps at this screen-tuned bpp, and 8K120
+    // roughly double that. The old 120 Mbps cap starved both.
+    raw.clamp(6_000_000.0, 600_000_000.0) as u32
 }
 
 fn render_file_name(
     settings: &RecordingSettings,
     codec: VideoCodec,
     now: DateTime<Local>,
+    naming: &NamingContext,
 ) -> String {
     let template = settings.output.filename_template.trim();
     let template = if template.is_empty() {
@@ -482,6 +593,10 @@ fn render_file_name(
     };
 
     let replaced = template
+        .replace("{source}", &naming.source)
+        .replace("{app}", &naming.app)
+        .replace("{window}", &naming.window)
+        .replace("{display}", &naming.display)
         .replace("{date}", &now.format("%Y-%m-%d").to_string())
         .replace("{time}", &now.format("%H-%M-%S").to_string())
         .replace("{codec}", codec.shim_id())
@@ -490,7 +605,7 @@ fn render_file_name(
     let mut safe: String = replaced
         .chars()
         .map(|character| {
-            if character.is_ascii_alphanumeric() || "-_. ()".contains(character) {
+            if character.is_alphanumeric() || "-_. ()".contains(character) {
                 character
             } else {
                 '_'
@@ -505,17 +620,25 @@ fn render_file_name(
         .trim_matches(|character: char| character == ' ' || character == '.')
         .to_string();
 
+    // A window title can be longer than the filesystem's name limit. Keep the
+    // date/time suffix useful by bounding only the source-derived stem.
+    if safe.chars().count() > 180 {
+        safe = safe.chars().take(180).collect();
+        safe = safe.trim_end_matches([' ', '.']).to_string();
+    }
+
     if safe.is_empty() {
         safe = "Recording".to_string();
     }
 
-    let path = Path::new(&safe);
-    let stem = path
-        .file_stem()
-        .and_then(|stem| stem.to_str())
-        .unwrap_or("Recording")
-        .trim_end_matches('.')
-        .to_string();
+    // Strip only a real `.mp4` suffix. `Path::file_stem` would also treat a
+    // dot inside a user filename (for example `after-0.2-settings`) as an
+    // extension and silently truncate it.
+    let stem = if safe.to_ascii_lowercase().ends_with(".mp4") {
+        safe[..safe.len() - 4].trim_end_matches('.').to_string()
+    } else {
+        safe.trim_end_matches('.').to_string()
+    };
     let stem = if stem.is_empty() {
         "Recording".to_string()
     } else {
@@ -647,6 +770,20 @@ mod tests {
     }
 
     #[test]
+    fn automatic_bitrate_keeps_screen_text_sharp() {
+        let settings = settings_in("bitrate");
+        let report = validate(&settings, &capabilities(), Local::now());
+        let plan = report.plan.expect("plan");
+        // 1920x1080 at 60 FPS with H.264 needs well above the old 12 Mbps
+        // camera-style target so small text does not smear.
+        assert!(
+            (16_000_000..=22_000_000).contains(&plan.bitrate_bps),
+            "unexpected automatic bitrate: {}",
+            plan.bitrate_bps
+        );
+    }
+
+    #[test]
     fn screen_permission_blocks_start() {
         let settings = settings_in("permission");
         let mut caps = capabilities();
@@ -704,6 +841,30 @@ mod tests {
     }
 
     #[test]
+    fn unknown_microphone_permission_warns_but_does_not_block() {
+        let mut settings = settings_in("mic-unknown");
+        settings.audio.microphone = true;
+        let mut caps = capabilities();
+        caps.microphone_permission = PermissionState::Unknown;
+        let report = validate(&settings, &caps, Local::now());
+        assert!(!report.has_errors(), "{:?}", report.issues);
+        assert!(report.plan.is_some());
+        assert!(report
+            .warnings()
+            .iter()
+            .any(|issue| issue.message.contains("confirm microphone access")));
+    }
+
+    #[test]
+    fn dots_inside_a_filename_are_preserved() {
+        let mut settings = settings_in("filename-dots");
+        settings.output.filename_template = "after-0.2-settings".into();
+        let report = validate(&settings, &capabilities(), Local::now());
+        let path = report.plan.unwrap().output_path;
+        assert_eq!(path.file_name().unwrap(), "after-0.2-settings.mp4");
+    }
+
+    #[test]
     fn filename_template_expands_without_braces() {
         let mut settings = settings_in("filename");
         settings.output.filename_template = "Demo {date} {time} {codec}".into();
@@ -713,6 +874,42 @@ mod tests {
         assert!(!name.contains('{'), "{name}");
         assert!(name.starts_with("Demo "), "{name}");
         assert!(name.ends_with(".mp4"), "{name}");
+    }
+
+    #[test]
+    fn default_filename_uses_the_window_name() {
+        let mut settings = settings_in("window-name");
+        settings.capture.mode = CaptureMode::Window;
+        settings.capture.window_id = Some(77);
+        settings.output.filename_template = "{source} {date} {time}".into();
+        let report = validate(&settings, &capabilities(), Local::now());
+        let name = report
+            .plan
+            .unwrap()
+            .output_path
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        assert!(name.starts_with("Writer - Example Document "), "{name}");
+        assert!(!name.contains('{'), "{name}");
+        assert!(name.ends_with(".mp4"), "{name}");
+    }
+
+    #[test]
+    fn hud_hiding_is_carried_into_the_plan() {
+        let mut settings = settings_in("hud-hidden");
+        settings.capture.hide_hud_from_capture = false;
+        let plan = validate(&settings, &capabilities(), Local::now())
+            .plan
+            .expect("plan");
+        assert!(!plan.exclude_legend_windows);
+
+        settings.capture.hide_hud_from_capture = true;
+        let plan = validate(&settings, &capabilities(), Local::now())
+            .plan
+            .expect("plan");
+        assert!(plan.exclude_legend_windows);
     }
 
     #[test]
@@ -802,5 +999,88 @@ mod tests {
         assert_eq!(height, 1080);
         let expected = (1080.0_f64 * 3024.0 / 1964.0).round() as u32;
         assert_eq!(width, expected & !1);
+    }
+
+    #[test]
+    fn eight_k_preset_upscales_a_smaller_source() {
+        let mut settings = settings_in("8k-preset");
+        settings.video.resolution = ResolutionPreset::Uhd8k;
+        let report = validate(&settings, &capabilities(), Local::now());
+        assert!(!report.has_errors(), "{:?}", report.issues);
+        assert!(report
+            .warnings()
+            .iter()
+            .any(|issue| issue.message.contains("upscaled")));
+        let plan = report.plan.expect("plan");
+        assert_eq!((plan.width, plan.height), (7680, 4320));
+    }
+
+    #[test]
+    fn custom_8k_resolution_is_preserved() {
+        let mut settings = settings_in("custom-8k");
+        settings.video.resolution = ResolutionPreset::Custom {
+            width: 7680,
+            height: 4320,
+        };
+        let report = validate(&settings, &capabilities(), Local::now());
+        assert!(!report.has_errors(), "{:?}", report.issues);
+        let plan = report.plan.expect("plan");
+        assert_eq!((plan.width, plan.height), (7680, 4320));
+    }
+
+    #[test]
+    fn custom_resolution_above_8k_is_an_error() {
+        let mut settings = settings_in("custom-too-big");
+        settings.video.resolution = ResolutionPreset::Custom {
+            width: 8193,
+            height: 4320,
+        };
+        let report = validate(&settings, &capabilities(), Local::now());
+        assert!(report.has_errors());
+        assert!(report.plan.is_none());
+        assert!(report
+            .issues
+            .iter()
+            .any(|issue| issue.field == "resolution"));
+    }
+
+    #[test]
+    fn custom_resolution_below_minimum_is_an_error() {
+        let mut settings = settings_in("custom-too-small");
+        settings.video.resolution = ResolutionPreset::Custom {
+            width: 15,
+            height: 1080,
+        };
+        let report = validate(&settings, &capabilities(), Local::now());
+        assert!(report.has_errors());
+        assert!(report.plan.is_none());
+    }
+
+    #[test]
+    fn automatic_bitrate_scales_for_8k() {
+        let mut settings = settings_in("8k-bitrate");
+        settings.video.resolution = ResolutionPreset::Uhd8k;
+        let plan = validate(&settings, &capabilities(), Local::now())
+            .plan
+            .expect("plan");
+        assert!(
+            (280_000_000..=320_000_000).contains(&plan.bitrate_bps),
+            "unexpected 8K bitrate: {}",
+            plan.bitrate_bps
+        );
+    }
+
+    #[test]
+    fn fps_up_to_240_is_accepted_and_241_is_rejected() {
+        let mut settings = settings_in("fps-limit");
+        settings.video.fps = 240;
+        let report = validate(&settings, &capabilities(), Local::now());
+        assert!(!report.has_errors(), "{:?}", report.issues);
+        assert!(report.plan.is_some());
+
+        settings.video.fps = 241;
+        let report = validate(&settings, &capabilities(), Local::now());
+        assert!(report.has_errors());
+        assert!(report.plan.is_none());
     }
 }

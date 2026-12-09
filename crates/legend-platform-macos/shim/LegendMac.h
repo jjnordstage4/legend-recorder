@@ -19,6 +19,9 @@ int legend_request_screen_capture_permission(void);
 int legend_repair_screen_capture_permission(void);
 void legend_open_screen_capture_settings(void);
 void legend_relaunch_app(void);
+/* Applies Legend's in-app theme to the native window chrome so the title bar
+ * does not diverge from the selected light or dark interface. */
+void legend_apply_app_appearance(int dark);
 /* Starts an asynchronous macOS permission request. The return value is the
  * permission state at call time, not the eventual answer. */
 int legend_request_microphone_permission(void);
@@ -47,7 +50,8 @@ int legend_recorder_start(void *recorder,
                           int capture_system_audio,
                           const char *microphone_uid,
                           uint32_t bitrate_bps,
-                          int include_cursor);
+                          int include_cursor,
+                          int exclude_legend_windows);
 void legend_recorder_set_paused(void *recorder, int paused);
 void legend_recorder_stop(void *recorder);
 void legend_recorder_free(void *recorder);

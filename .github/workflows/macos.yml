@@ -1,0 +1,100 @@
+name: macOS package
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "apps/**"
+      - "crates/**"
+      - "packaging/macos/**"
+      - "Resources/**"
+      - "scripts/build-app.sh"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".cargo/config.toml"
+      - "rust-toolchain.toml"
+      - ".github/workflows/macos.yml"
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: macOS 15 (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15-intel
+            arch: x86_64
+          - runner: macos-15
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Install Rust 1.98.1
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.98.1
+          components: rustfmt, clippy
+
+      - name: Formatting and workspace tests
+        run: |
+          cargo fmt --all -- --check
+          cargo test --workspace
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Build release app bundle
+        run: scripts/build-app.sh release
+
+      - name: Build CLI
+        run: cargo build --release -p legend-cli
+
+      - name: Validate bundle metadata and signature
+        run: |
+          APP="dist/Legend.app"
+          plutil -lint "$APP/Contents/Info.plist"
+          VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")"
+          CARGO_VERSION="$(awk '/^\[workspace.package\]/{found=1; next} found && /^version =/{gsub(/["]/, "", $3); print $3; exit}' Cargo.toml)"
+          test "$VERSION" = "$CARGO_VERSION"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Contents/Info.plist")" = "legend-desktop"
+          file "$APP/Contents/MacOS/legend-desktop" | grep -q "${{ matrix.arch }}"
+          codesign --verify --deep --strict "$APP"
+
+      - name: Inspect native capabilities without prompting
+        run: |
+          # This is a headless capability probe, not a recording test. TCC
+          # authorization and a real ScreenCaptureKit session require a
+          # logged-in desktop and are covered manually, not by CI.
+          ./target/release/legend-cli capabilities
+
+      - name: Package app for CI inspection
+        run: |
+          mkdir -p dist/ci
+          ditto -c -k --keepParent dist/Legend.app "dist/ci/Legend-Recorder-${{ matrix.arch }}.app.zip"
+
+      - name: Upload app bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: legend-macos-${{ matrix.arch }}
+          path: dist/ci/*.app.zip
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Summarize coverage limits
+        run: |
+          {
+            echo "### macOS ${{ matrix.arch }} build"
+            echo ""
+            echo "This job verifies formatting, tests, clippy, the release app bundle,"
+            echo "bundle metadata, architecture, and the ad-hoc code signature."
+            echo "It does **not** grant Screen Recording or record the desktop."
+          } >> "$GITHUB_STEP_SUMMARY"

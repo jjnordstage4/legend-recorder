@@ -58,7 +58,11 @@ pub struct BackendStatus {
     pub state: SessionState,
     pub message: Option<String>,
     pub frames_appended: u64,
+    /// Frames the encoder rejected (backpressure or append failure).
     pub frames_dropped: u64,
+    /// Frames that never carried an image (for example ScreenCaptureKit
+    /// pre-roll samples), or were otherwise not eligible to encode.
+    pub frames_skipped: u64,
     pub audio_frames: u64,
     pub duration_ms: u64,
     pub file_bytes: u64,
@@ -295,6 +299,7 @@ mod tests {
             capture_system_audio: false,
             microphone_uid: None,
             include_cursor: true,
+            exclude_legend_windows: true,
         }
     }
 
@@ -339,6 +344,24 @@ mod tests {
         let status = controller.poll();
         assert_eq!(status.state, SessionState::Completed);
         assert_eq!(status.path, Some(PathBuf::from("/tmp/legend-test.mp4")));
+    }
+
+    #[test]
+    fn rejects_a_second_stop_while_finalizing() {
+        let mut controller = SessionController::new(FakeBackend::new());
+        controller.start(plan()).unwrap();
+        controller.backend.status.state = SessionState::Recording;
+        controller.poll();
+        controller.stop().unwrap();
+
+        let error = controller.stop().unwrap_err();
+        assert!(matches!(
+            error,
+            SessionError::InvalidTransition {
+                from: SessionState::Finalizing,
+                ..
+            }
+        ));
     }
 
     #[test]

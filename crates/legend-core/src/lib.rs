@@ -5,6 +5,7 @@
 //! that every backend implements.
 
 pub mod capabilities;
+pub mod mp4;
 pub mod plan;
 pub mod session;
 

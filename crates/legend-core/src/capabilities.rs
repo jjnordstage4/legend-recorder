@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::plan::VideoCodec;
 
-/// macOS-style permission states. Other platforms can map their own model in.
+/// macOS permission states reported by the native capture backend.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PermissionState {
@@ -55,7 +55,7 @@ pub struct DisplayInfo {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WindowInfo {
-    /// Native window identifier: CGWindowID, X11 window id, or Win32 HWND.
+    /// Native window identifier: a macOS CGWindowID.
     pub id: u64,
     pub title: String,
     pub app_name: String,

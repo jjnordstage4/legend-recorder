@@ -1,9 +1,0 @@
-[package]
-name = "legend-platform-windows"
-version.workspace = true
-edition.workspace = true
-license.workspace = true
-
-[dependencies]
-legend-core = { path = "../legend-core" }
-thiserror.workspace = true

@@ -1,5 +1,3 @@
-#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
-
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
@@ -118,7 +116,7 @@ fn main() -> anyhow::Result<()> {
             let Some(ui) = weak.upgrade() else {
                 return;
             };
-            if let Err(error) = controller.borrow().open_output_folder() {
+            if let Err(error) = controller.borrow_mut().open_output_folder(&ui) {
                 ui.set_error_text(error.into());
             }
         });
@@ -171,7 +169,25 @@ fn main() -> anyhow::Result<()> {
     {
         let controller = controller.clone();
         let weak = ui.as_weak();
-        ui.on_resolution_changed(move |_| {
+        ui.on_resolution_changed(move |index| {
+            if let Some(ui) = weak.upgrade() {
+                controller.borrow_mut().on_resolution_changed(&ui, index);
+            }
+        });
+    }
+    {
+        let controller = controller.clone();
+        let weak = ui.as_weak();
+        ui.on_custom_resolution_changed(move || {
+            if let Some(ui) = weak.upgrade() {
+                controller.borrow_mut().on_custom_resolution_changed(&ui);
+            }
+        });
+    }
+    {
+        let controller = controller.clone();
+        let weak = ui.as_weak();
+        ui.on_fps_value_changed(move || {
             if let Some(ui) = weak.upgrade() {
                 controller.borrow().refresh_preflight(&ui);
             }
@@ -180,7 +196,7 @@ fn main() -> anyhow::Result<()> {
     {
         let controller = controller.clone();
         let weak = ui.as_weak();
-        ui.on_fps_changed(move |_| {
+        ui.on_bitrate_changed(move || {
             if let Some(ui) = weak.upgrade() {
                 controller.borrow().refresh_preflight(&ui);
             }
@@ -201,6 +217,42 @@ fn main() -> anyhow::Result<()> {
         ui.on_hardware_changed(move |_| {
             if let Some(ui) = weak.upgrade() {
                 controller.borrow().refresh_preflight(&ui);
+            }
+        });
+    }
+
+    {
+        let controller = controller.clone();
+        let weak = ui.as_weak();
+        ui.on_settings_changed(move || {
+            if let Some(ui) = weak.upgrade() {
+                controller.borrow_mut().on_settings_changed(&ui);
+            }
+        });
+    }
+
+    {
+        let controller = controller.clone();
+        let weak = ui.as_weak();
+        ui.on_open_last_recording(move || {
+            let Some(ui) = weak.upgrade() else {
+                return;
+            };
+            if let Err(error) = controller.borrow().open_last_recording(false) {
+                ui.set_error_text(error.into());
+            }
+        });
+    }
+
+    {
+        let controller = controller.clone();
+        let weak = ui.as_weak();
+        ui.on_reveal_last_recording(move || {
+            let Some(ui) = weak.upgrade() else {
+                return;
+            };
+            if let Err(error) = controller.borrow().open_last_recording(true) {
+                ui.set_error_text(error.into());
             }
         });
     }
@@ -243,6 +295,34 @@ fn main() -> anyhow::Result<()> {
                     }
                     return CloseRequestResponse::KeepWindowShown;
                 }
+                // Keep the setup window visible while the MP4 is finalized.
+                // If the encoder hangs, the user still has a window to see the
+                // state and quit instead of leaving an invisible process.
+                controller.mark_closing();
+                return CloseRequestResponse::KeepWindowShown;
+            }
+            if controller.is_finalizing() {
+                controller.mark_closing();
+                return CloseRequestResponse::KeepWindowShown;
+            }
+            let _ = slint::quit_event_loop();
+            CloseRequestResponse::HideWindow
+        });
+    }
+
+    {
+        let controller = controller.clone();
+        // Closing the HUD must never hide an active recording without a way to
+        // stop it. Treat the close button as Stop and keep the HUD visible
+        // until finalization finishes.
+        hud.window().on_close_requested(move || {
+            let mut controller = controller.borrow_mut();
+            if controller.is_recording() {
+                let _ = controller.stop();
+                return CloseRequestResponse::KeepWindowShown;
+            }
+            if controller.is_finalizing() {
+                return CloseRequestResponse::KeepWindowShown;
             }
             CloseRequestResponse::HideWindow
         });
@@ -266,8 +346,20 @@ fn main() -> anyhow::Result<()> {
                 controller.borrow_mut().poll_screen_permission(&ui);
             }
             controller.borrow_mut().tick(&ui, &hud);
+            if controller.borrow().should_exit() {
+                let _ = slint::quit_event_loop();
+            }
         });
     }
+
+    // Apply the persisted theme once the native window exists, so its title
+    // bar matches the in-app appearance even when macOS uses the other mode.
+    let ui_weak = ui.as_weak();
+    slint::invoke_from_event_loop(move || {
+        if let Some(ui) = ui_weak.upgrade() {
+            legend_platform_macos::apply_app_appearance(ui.get_dark_mode());
+        }
+    })?;
 
     ui.run()?;
     drop(timer);

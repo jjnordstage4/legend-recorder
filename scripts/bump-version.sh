@@ -102,13 +102,11 @@ if [[ -f "$LOCK" ]]; then
     ' "$LOCK"
 fi
 
-for doc in "$README" "$ROOT"/packaging/*/README.md; do
-    [[ -f "$doc" ]] || continue
-    NEW_VERSION="$new" MAJOR_MINOR="$major.$minor" perl -0pi -e '
-        s/Legend-Recorder-\d+\.\d+\.\d+/Legend-Recorder-$ENV{NEW_VERSION}/g;
-        s/(Version )\d+\.\d+/$1$ENV{MAJOR_MINOR}/g;
-    ' "$doc"
-done
+NEW_VERSION="$new" MAJOR_MINOR="$major.$minor" perl -0pi -e '
+    s/Legend-Recorder-\d+\.\d+\.\d+/Legend-Recorder-$ENV{NEW_VERSION}/g;
+    s/(Version )\d+\.\d+/$1$ENV{MAJOR_MINOR}/g;
+' "$README"
 
 echo "Bumped $current -> $new (CFBundleVersion $build)"
+echo "Regenerate packaging/dmg/background.png with scripts/make-brand-assets.sh if the DMG background shows a version."
 echo "Update the release notes, commit, then tag v$new."

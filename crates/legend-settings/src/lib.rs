@@ -12,7 +12,7 @@ pub use profiles::{ProfileStore, SettingsError, SCHEMA_VERSION};
 pub use settings::{
     default_profile_path, default_recordings_dir, expand_path, AudioSettings, CaptureMode,
     CaptureSettings, EncoderSettings, OutputSettings, RecordingSettings, RegionSettings,
-    ResolutionPreset, VideoSettings,
+    ResolutionPreset, VideoSettings, MAX_FPS, MAX_RESOLUTION_DIMENSION, MIN_RESOLUTION_DIMENSION,
 };
 pub use validation::{
     resolve_dimensions, resolve_dimensions_for, validate, Severity, ValidationIssue,

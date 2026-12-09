@@ -74,8 +74,9 @@ if [[ ! -d "$APP" ]]; then
     exit 1
 fi
 
-if ! codesign --verify --deep --strict "$APP" >/dev/null 2>&1; then
-    echo "warning: app signature is not valid; re-signing the staged copy ad hoc" >&2
+if ! codesign --verify --deep --strict "$APP"; then
+    echo "error: $APP has an invalid signature; run scripts/build-app.sh release first" >&2
+    exit 1
 fi
 
 echo "Staging installer..."
@@ -88,9 +89,18 @@ cp "$ROOT/packaging/dmg/background.png" "$STAGE/.background/background.png"
 cp "$ROOT/packaging/dmg/background@2x.png" "$STAGE/.background/background@2x.png"
 cp "$ROOT/Resources/AppIcon.icns" "$STAGE/.VolumeIcon.icns"
 
-# Keep the staged copy stable and free of quarantine metadata.
-codesign --force --deep --sign - "$STAGE/$APP_NAME.app" >/dev/null 2>&1
+# Preserve the signature produced by build-app.sh. Never re-sign the staged
+# copy ad hoc here: that silently downgrades a Developer ID build and changes
+# the Screen Recording identity of the app users install.
+if ! codesign --verify --deep --strict "$STAGE/$APP_NAME.app"; then
+    echo "error: the staged app lost its signature; rebuild the app before packaging" >&2
+    exit 1
+fi
 xattr -cr "$STAGE/$APP_NAME.app" 2>/dev/null || true
+if ! codesign --verify --deep --strict "$STAGE/$APP_NAME.app"; then
+    echo "error: the staged app signature became invalid after metadata cleanup" >&2
+    exit 1
+fi
 chflags hidden "$STAGE/.background" "$STAGE/.VolumeIcon.icns" 2>/dev/null || true
 
 SIZE_KB="$(du -sk "$STAGE" | awk '{print $1}')"
@@ -178,9 +188,10 @@ echo "Compressing..."
 hdiutil convert "$RW" -format UDZO -imagekey zlib-level=9 -ov -o "$DMG" >/dev/null
 
 if command -v osascript >/dev/null && [[ -f "$ROOT/scripts/set-dmg-icon.applescript" ]]; then
-    osascript "$ROOT/scripts/set-dmg-icon.applescript" \
-        "$ROOT/Resources/AppIcon-1024.png" "$DMG" >/dev/null 2>&1 || \
-        echo "warning: could not set the DMG file icon" >&2
+    if ! osascript "$ROOT/scripts/set-dmg-icon.applescript" \
+        "$ROOT/Resources/AppIcon-1024.png" "$DMG" >/dev/null; then
+        echo "warning: could not set the cosmetic DMG file icon" >&2
+    fi
 fi
 
 echo "Verifying..."

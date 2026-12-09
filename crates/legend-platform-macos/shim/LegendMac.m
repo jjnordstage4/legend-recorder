@@ -116,6 +116,37 @@ static NSArray<NSScreen *> *LegendScreens(void) {
     }
 }
 
+/// Backing scale for a display without relying on NSApp or the main thread.
+///
+/// `CGDisplayModeGetWidth` is measured in points and
+/// `CGDisplayModeGetPixelWidth` in physical pixels, so their ratio is the
+/// backing scale even when the CLI has not created an NSApplication. The
+/// NSScreen path is only a fallback for unusual modes where CoreGraphics
+/// cannot report a usable ratio.
+static CGFloat LegendCaptureScaleForDisplay(CGDirectDisplayID displayID) {
+    CGDisplayModeRef mode = CGDisplayCopyDisplayMode(displayID);
+    if (mode) {
+        size_t pointWidth = CGDisplayModeGetWidth(mode);
+        size_t pixelWidth = CGDisplayModeGetPixelWidth(mode);
+        CGFloat scale = 0.0;
+        if (pointWidth > 0 && pixelWidth > 0) {
+            scale = (CGFloat)pixelWidth / (CGFloat)pointWidth;
+        }
+        CGDisplayModeRelease(mode);
+        if (scale >= 1.0 && scale <= 4.0) {
+            return scale;
+        }
+    }
+
+    for (NSScreen *screen in LegendScreens()) {
+        NSNumber *number = screen.deviceDescription[@"NSScreenNumber"];
+        if (number && number.unsignedIntValue == displayID && screen.backingScaleFactor > 0.0) {
+            return screen.backingScaleFactor;
+        }
+    }
+    return 1.0;
+}
+
 static NSArray<NSDictionary *> *LegendDisplays(void) {
     uint32_t count = 0;
     if (CGGetActiveDisplayList(0, NULL, &count) != kCGErrorSuccess || count == 0) {
@@ -161,7 +192,7 @@ static NSArray<NSDictionary *> *LegendDisplays(void) {
         if (name.length == 0) {
             name = [NSString stringWithFormat:@"Display %u", (unsigned)displayID];
         }
-        CGFloat scale = matching ? matching.backingScaleFactor : 1.0;
+        CGFloat scale = LegendCaptureScaleForDisplay(displayID);
 
         [result addObject:@{
             @"id": @(displayID),
@@ -202,13 +233,7 @@ static CGDirectDisplayID LegendDisplayContainingRect(CGRect rect) {
 }
 
 static CGFloat LegendScaleForDisplay(CGDirectDisplayID displayID) {
-    for (NSScreen *screen in LegendScreens()) {
-        NSNumber *number = screen.deviceDescription[@"NSScreenNumber"];
-        if (number && number.unsignedIntValue == displayID) {
-            return screen.backingScaleFactor;
-        }
-    }
-    return 1.0;
+    return LegendCaptureScaleForDisplay(displayID);
 }
 
 /// On-screen windows the user can choose, sized in physical pixels so the
@@ -522,7 +547,7 @@ static NSDictionary *LegendCapabilities(void) {
 
     NSMutableArray<NSString *> *limitations = [NSMutableArray arrayWithArray:@[
         @"MP4 output is the only implemented container in this build.",
-        @"Legend excludes its own windows from display capture, including the recording HUD.",
+        @"Legend can hide its own windows from display capture, including the recording HUD; this is on by default.",
         @"Pause removes paused time from the timeline; a short frame gap is possible.",
         @"Software-only encoder selection is not exposed; AVFoundation selects the encoder unless hardware is required.",
         @"The macOS 12.0–12.2 compatibility capture path is not implemented; this backend uses ScreenCaptureKit (12.3+).",
@@ -540,6 +565,20 @@ static NSDictionary *LegendCapabilities(void) {
     NSArray *windows = LegendInventory(@"window", ^NSArray * {
         return LegendWindows();
     });
+    id windowCapture;
+    if (!LegendHasScreenPermission()) {
+        windowCapture = @{
+            @"state": @"requires_permission",
+            @"detail": @"Screen Recording permission is required to list and record windows.",
+        };
+    } else if (windows.count == 0) {
+        windowCapture = @{
+            @"state": @"unavailable",
+            @"reason": @"No on-screen windows were found to record.",
+        };
+    } else {
+        windowCapture = @{@"state": @"supported"};
+    }
 #if defined(__arm64__) || defined(__aarch64__)
     NSString *arch = @"aarch64";
 #else
@@ -557,11 +596,9 @@ static NSDictionary *LegendCapabilities(void) {
         @"microphone_capture": microphoneCapture,
         @"displays": displays,
         @"windows": windows,
-        @"window_capture": @{@"state": @"supported"},
+        @"window_capture": windowCapture,
         @"region_capture": @{@"state": @"supported"},
-        @"microphones": LegendInventory(@"microphone", ^NSArray * {
-            return LegendMicrophones();
-        }),
+        @"microphones": microphones,
         @"encoders": encoders,
         @"limitations": limitations,
     };
@@ -641,6 +678,16 @@ int legend_repair_screen_capture_permission(void) {
 
 /// Restart Legend from its own app bundle. Used after granting Screen
 /// Recording, because macOS activates some permissions only on relaunch.
+void legend_apply_app_appearance(int dark) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSAppearance *appearance = [NSAppearance
+            appearanceNamed:dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
+        for (NSWindow *window in NSApp.windows) {
+            window.appearance = appearance;
+        }
+    });
+}
+
 void legend_relaunch_app(void) {
     NSString *bundlePath = [[NSBundle mainBundle] bundlePath];
     if (bundlePath.length == 0) {
@@ -730,6 +777,7 @@ API_AVAILABLE(macos(12.3))
 @property (nonatomic, strong) dispatch_queue_t videoQueue;
 @property (nonatomic, strong) dispatch_queue_t audioQueue;
 @property (nonatomic, strong) dispatch_queue_t micQueue;
+@property (nonatomic, strong) dispatch_source_t paceTimer;
 @property (nonatomic, strong) NSString *path;
 @property (nonatomic, strong) NSString *errorMessage;
 @property (nonatomic, strong) NSString *encoderLabel;
@@ -738,15 +786,21 @@ API_AVAILABLE(macos(12.3))
 @property (nonatomic, assign) BOOL captureSystemAudio;
 @property (nonatomic, assign) BOOL captureMicrophone;
 @property (nonatomic, assign) BOOL includeCursor;
+@property (nonatomic, assign) BOOL excludeOwnWindows;
 @property (nonatomic, assign) int hardwareMode;
 @property (nonatomic, assign) BOOL paused;
 @property (nonatomic, assign) BOOL sessionStarted;
+@property (nonatomic, assign) BOOL sessionEnded;
 @property (nonatomic, assign) BOOL stopRequested;
+@property (nonatomic, assign) BOOL finishing;
 @property (nonatomic, assign) CMTime sessionStart;
 @property (nonatomic, assign) CMTime lastVideoPts;
 @property (nonatomic, assign) NSTimeInterval startedUptime;
 @property (nonatomic, assign) NSTimeInterval pauseBeganUptime;
 @property (nonatomic, assign) NSTimeInterval totalPausedSeconds;
+@property (nonatomic, assign) NSTimeInterval recordedDuration;
+@property (nonatomic, assign) BOOL durationFrozen;
+@property (nonatomic, assign) uint64_t generation;
 @property (nonatomic, assign) uint32_t displayID;
 @property (nonatomic, assign) uint32_t sourceKind;
 @property (nonatomic, assign) uint64_t windowID;
@@ -760,6 +814,7 @@ API_AVAILABLE(macos(12.3))
 @property (nonatomic, assign) uint32_t bitrate;
 @property (nonatomic, assign) uint64_t framesAppended;
 @property (nonatomic, assign) uint64_t framesDropped;
+@property (nonatomic, assign) uint64_t framesSkipped;
 @property (nonatomic, assign) uint64_t audioFrames;
 @end
 
@@ -774,11 +829,15 @@ API_AVAILABLE(macos(12.3))
         _micQueue = dispatch_queue_create("so.legend.recorder.mic", DISPATCH_QUEUE_SERIAL);
         _lastVideoPts = kCMTimeInvalid;
         _sessionStart = kCMTimeInvalid;
+        _finishing = NO;
     }
     return self;
 }
 
 - (void)dealloc {
+    if (_paceTimer) {
+        dispatch_source_cancel(_paceTimer);
+    }
     CVPixelBufferRelease(_lastPixelBuffer);
 }
 
@@ -798,12 +857,30 @@ API_AVAILABLE(macos(12.3))
            systemAudio:(BOOL)systemAudio
             microphone:(NSString *)microphoneUID
                bitrate:(uint32_t)bitrate
-          includeCursor:(BOOL)includeCursor {
-    if (path.length == 0 || width == 0 || height == 0 || fps == 0 || codec.length == 0) {
+          includeCursor:(BOOL)includeCursor
+       excludeOwnWindows:(BOOL)excludeOwnWindows {
+    if (path.length == 0 || codec.length == 0) {
         [self failWithMessage:@"Invalid recording parameters."];
         return -4;
     }
+    if (width < 16 || height < 16 || width > 8192 || height > 8192) {
+        [self failWithMessage:@"Output size must be between 16×16 and 8192×8192."];
+        return -4;
+    }
+    if (fps == 0 || fps > 240) {
+        [self failWithMessage:@"Frame rate must be between 1 and 240 FPS."];
+        return -4;
+    }
+    if (bitrate == 0) {
+        [self failWithMessage:@"Bitrate must be greater than zero."];
+        return -4;
+    }
+    if (![codec isEqualToString:@"h264"] && ![codec isEqualToString:@"hevc"]) {
+        [self failWithMessage:@"AV1 encoding is not available in this build. Choose H.264 or HEVC."];
+        return -5;
+    }
 
+    [self stopFramePacer];
     @synchronized(self) {
         if (self.state == LRStatePreparing || self.state == LRStateRecording ||
             self.state == LRStatePaused || self.state == LRStateFinalizing) {
@@ -828,17 +905,24 @@ API_AVAILABLE(macos(12.3))
         self.captureMicrophone = microphoneUID.length > 0;
         self.bitrate = bitrate;
         self.includeCursor = includeCursor;
+        self.excludeOwnWindows = excludeOwnWindows;
         _paused = NO;
         self.sessionStarted = NO;
+        self.sessionEnded = NO;
         self.stopRequested = NO;
+        self.finishing = NO;
         self.sessionStart = kCMTimeInvalid;
         self.lastVideoPts = kCMTimeInvalid;
         self.startedUptime = 0;
         self.pauseBeganUptime = 0;
         self.totalPausedSeconds = 0;
+        self.recordedDuration = 0;
+        self.durationFrozen = NO;
         self.framesAppended = 0;
         self.framesDropped = 0;
+        self.framesSkipped = 0;
         self.audioFrames = 0;
+        self.generation += 1;
         self.errorMessage = nil;
         self.encoderLabel = nil;
         CVPixelBufferRelease(self.lastPixelBuffer);
@@ -853,6 +937,7 @@ API_AVAILABLE(macos(12.3))
         self.micOutput = nil;
         self.state = LRStatePreparing;
     }
+    uint64_t generation = self.generation;
 
     if (self.captureMicrophone &&
         [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio] != AVAuthorizationStatusAuthorized) {
@@ -863,6 +948,13 @@ API_AVAILABLE(macos(12.3))
     [SCShareableContent getShareableContentExcludingDesktopWindows:NO
                                              onScreenWindowsOnly:YES
                                                completionHandler:^(SCShareableContent *content, NSError *error) {
+        @synchronized(self) {
+            // A previous attempt or a user stop may have superseded this
+            // callback. Never let stale startup state touch a newer session.
+            if (self.generation != generation || self.state != LRStatePreparing) {
+                return;
+            }
+        }
         if (error) {
             [self failWithMessage:error.localizedDescription ?: @"Screen capture permission was not granted."];
             return;
@@ -871,16 +963,16 @@ API_AVAILABLE(macos(12.3))
             [self failWithMessage:@"Screen capture content could not be enumerated."];
             return;
         }
-        [self prepareAndStartWithContent:content];
+        [self prepareAndStartWithContent:content generation:generation];
     }];
 
     return 0;
 }
 
-- (void)prepareAndStartWithContent:(SCShareableContent *)content {
+- (void)prepareAndStartWithContent:(SCShareableContent *)content generation:(uint64_t)generation {
     @autoreleasepool {
         @synchronized(self) {
-            if (self.state != LRStatePreparing) {
+            if (self.generation != generation || self.state != LRStatePreparing) {
                 return;
             }
         }
@@ -901,8 +993,15 @@ API_AVAILABLE(macos(12.3))
         configuration.height = self.outHeight;
         configuration.minimumFrameInterval = CMTimeMake(1, (int32_t)self.fps);
         configuration.pixelFormat = kCVPixelFormatType_32BGRA;
-        configuration.queueDepth = 6;
+        // Each queued BGRA frame at 8K is about 127 MB. Keep a deep queue for
+        // 4K and below, where it absorbs encoder jitter, but cap 8K at three
+        // buffers so capture does not exhaust memory and start swapping.
+        uint64_t queuedFrameBytes = (uint64_t)self.outWidth * (uint64_t)self.outHeight * 4ull;
+        configuration.queueDepth = queuedFrameBytes > 64ull * 1024ull * 1024ull ? 3 : 6;
         configuration.showsCursor = self.includeCursor;
+        // Without this, a lower output resolution crops the display/window
+        // instead of scaling it. Window capture already set it explicitly.
+        configuration.scalesToFit = YES;
 
         if (self.sourceKind == 1) {
             SCWindow *target = nil;
@@ -951,13 +1050,19 @@ API_AVAILABLE(macos(12.3))
                 configuration.scalesToFit = YES;
             }
 
-            // Never record Legend's own setup/recording window or HUD.
-            NSMutableArray<SCWindow *> *ownWindows = [NSMutableArray array];
-            pid_t ownPID = getpid();
-            for (SCWindow *window in content.windows) {
-                if (window.owningApplication.processID == ownPID) {
-                    [ownWindows addObject:window];
+            // Privacy default: never record Legend's own setup window or HUD.
+            // The setting can be turned off for users who intentionally want
+            // the recording bar captured.
+            NSArray<SCWindow *> *ownWindows = @[];
+            if (self.excludeOwnWindows) {
+                NSMutableArray<SCWindow *> *collected = [NSMutableArray array];
+                pid_t ownPID = getpid();
+                for (SCWindow *window in content.windows) {
+                    if (window.owningApplication.processID == ownPID) {
+                        [collected addObject:window];
+                    }
                 }
+                ownWindows = collected;
             }
             filter = [[SCContentFilter alloc] initWithDisplay:display
                                             excludingWindows:ownWindows];
@@ -1089,19 +1194,62 @@ API_AVAILABLE(macos(12.3))
             }
         }
 
+        // Setup is asynchronous. A stop can arrive between the initial state
+        // check and this point; do not leave an orphaned stream running.
+        BOOL superseded = NO;
+        @synchronized(self) {
+            superseded = self.generation != generation || self.state != LRStatePreparing;
+        }
+        if (superseded) {
+            SCStream *stream = self.stream;
+            self.stream = nil;
+            [stream stopCaptureWithCompletionHandler:^(NSError *stopError) {
+                (void)stopError;
+            }];
+            AVCaptureSession *micSession = self.micSession;
+            self.micSession = nil;
+            [micSession stopRunning];
+            [self.writer cancelWriting];
+            self.writer = nil;
+            return;
+        }
+
         [self.stream startCaptureWithCompletionHandler:^(NSError *startError) {
+            @synchronized(self) {
+                if (self.generation != generation) {
+                    return;
+                }
+            }
             if (startError) {
-                [self failWithMessage:startError.localizedDescription ?: @"Screen capture could not start."];
+                BOOL stopping = NO;
+                @synchronized(self) {
+                    stopping = self.stopRequested || self.state == LRStateFinalizing;
+                }
+                if (stopping) {
+                    [self finishWriter];
+                } else {
+                    [self failWithMessage:startError.localizedDescription ?: @"Screen capture could not start."];
+                }
                 return;
             }
+            BOOL stopRequested = NO;
+            BOOL startedRecording = NO;
             @synchronized(self) {
+                if (self.generation != generation) {
+                    return;
+                }
                 if (self.state == LRStatePreparing) {
                     self.state = LRStateRecording;
+                    startedRecording = YES;
                 } else if (self.stopRequested) {
                     self.state = LRStateFinalizing;
                 }
+                stopRequested = self.stopRequested;
             }
-            if (self.stopRequested) {
+            if (startedRecording) {
+                [self startFramePacer];
+            }
+            if (stopRequested) {
                 [self finishWriter];
             }
         }];
@@ -1157,14 +1305,92 @@ API_AVAILABLE(macos(12.3))
     }
     [self.writer startSessionAtSourceTime:pts];
     if (self.writer.status == AVAssetWriterStatusFailed) {
-        self.errorMessage = self.writer.error.localizedDescription ?: @"The recording session could not start.";
-        self.state = LRStateError;
+        NSString *message = self.writer.error.localizedDescription ?: @"The recording session could not start.";
+        [self failWithMessage:message];
         return NO;
     }
     self.sessionStarted = YES;
     self.sessionStart = pts;
     self.startedUptime = [NSProcessInfo processInfo].systemUptime;
     return YES;
+}
+
+/// ScreenCaptureKit only emits idle samples when it thinks the screen is
+/// static, and the interval between them is not guaranteed to match the
+/// requested frame rate. A lightweight timer fills those gaps from the last
+/// complete image so the recording keeps a steady cadence instead of slowing
+/// to whatever rate SCK happens to deliver.
+- (void)startFramePacer {
+    [self stopFramePacer];
+    uint32_t fps = self.fps;
+    if (fps == 0) {
+        return;
+    }
+
+    dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER,
+                                                      0,
+                                                      0,
+                                                      self.videoQueue);
+    if (!timer) {
+        return;
+    }
+
+    uint64_t interval = NSEC_PER_SEC / fps;
+    // No leeway: at 120/240 FPS a half-millisecond of tolerated drift can
+    // coalesce adjacent timer firings and silently lower the encoded rate.
+    dispatch_source_set_timer(timer,
+                              dispatch_time(DISPATCH_TIME_NOW, (int64_t)interval),
+                              interval,
+                              0);
+    __weak typeof(self) weakSelf = self;
+    dispatch_source_set_event_handler(timer, ^{
+        [weakSelf appendPacedFrame];
+    });
+    self.paceTimer = timer;
+    dispatch_resume(timer);
+}
+
+- (void)stopFramePacer {
+    dispatch_source_t timer = self.paceTimer;
+    self.paceTimer = nil;
+    if (timer) {
+        dispatch_source_cancel(timer);
+    }
+}
+
+/// Append a duplicate of the last image when the media timeline has fallen at
+/// least one frame behind real time. Never runs ahead of the wall clock, so a
+/// slow encoder cannot build an unbounded queue of duplicate frames.
+- (void)appendPacedFrame {
+    @synchronized(self) {
+        if (self.state != LRStateRecording || self.paused || !self.sessionStarted) {
+            return;
+        }
+        if (!self.lastPixelBuffer || !CMTIME_IS_VALID(self.lastVideoPts)) {
+            return;
+        }
+        if (!self.videoInput.readyForMoreMediaData) {
+            return;
+        }
+
+        CMTime next = CMTimeAdd(self.lastVideoPts, CMTimeMake(1, (int32_t)self.fps));
+        NSTimeInterval recorded = CMTimeGetSeconds(CMTimeSubtract(next, self.sessionStart));
+        NSTimeInterval elapsed = [NSProcessInfo processInfo].systemUptime - self.startedUptime;
+        elapsed -= self.totalPausedSeconds;
+        if (recorded > elapsed + 0.001) {
+            return;
+        }
+
+        if ([self.adaptor appendPixelBuffer:self.lastPixelBuffer withPresentationTime:next]) {
+            self.framesAppended += 1;
+            self.lastVideoPts = next;
+        } else {
+            self.framesDropped += 1;
+            if (!self.errorMessage) {
+                self.errorMessage = self.writer.error.localizedDescription ?: @"A duplicated video frame could not be written.";
+            }
+        }
+    }
 }
 
 - (void)handleVideoSample:(CMSampleBufferRef)sampleBuffer {
@@ -1180,7 +1406,18 @@ API_AVAILABLE(macos(12.3))
         NSNumber *status = (__bridge NSNumber *)statusRef;
         frameStatus = status.integerValue;
     }
-    if (frameStatus != SCFrameStatusComplete && frameStatus != SCFrameStatusIdle) {
+    // The pacing timer owns idle frames. Accepting SCK's idle duplicates here
+    // as well would double-encode static stretches and make the output frame
+    // rate depend on when ScreenCaptureKit happens to wake up.
+    if (frameStatus == SCFrameStatusIdle) {
+        return;
+    }
+    if (frameStatus != SCFrameStatusComplete) {
+        @synchronized(self) {
+            if (self.state == LRStateRecording || self.state == LRStatePaused) {
+                self.framesSkipped += 1;
+            }
+        }
         return;
     }
 
@@ -1194,18 +1431,15 @@ API_AVAILABLE(macos(12.3))
         if (self.paused) {
             return;
         }
-        CVPixelBufferRef pixelBuffer = samplePixelBuffer;
-        if (!pixelBuffer) {
-            // ScreenCaptureKit sometimes marks a sample complete while
-            // omitting its pixel buffer, notably for static areas and
-            // cursor-only updates. Reuse the last image so the video keeps a
-            // normal, steady timeline instead of a two-frame slideshow.
-            pixelBuffer = self.lastPixelBuffer;
-        }
-        if (!pixelBuffer) {
-            self.framesDropped += 1;
+        if (!samplePixelBuffer) {
+            // Pre-roll and cursor-only samples can lack an image. The pacer
+            // duplicates the last complete frame, so nothing is lost once one
+            // image has arrived.
+            if (!self.lastPixelBuffer) {
+                self.framesSkipped += 1;
+            }
             if (getenv("LEGEND_DEBUG")) {
-                fprintf(stderr, "legend: drop frame without a pixel buffer (status %ld)\n",
+                fprintf(stderr, "legend: skip frame without a pixel buffer (status %ld)\n",
                         (long)frameStatus);
             }
             return;
@@ -1220,31 +1454,27 @@ API_AVAILABLE(macos(12.3))
             CMTimeMakeWithSeconds(self.totalPausedSeconds, 1000000000));
 
         if (CMTIME_IS_VALID(self.lastVideoPts) && CMTimeCompare(adjusted, self.lastVideoPts) <= 0) {
-            self.framesDropped += 1;
-            if (getenv("LEGEND_DEBUG")) {
-                fprintf(stderr, "legend: drop area frame for non-monotonic pts %.3f <= %.3f\n",
-                        CMTimeGetSeconds(adjusted), CMTimeGetSeconds(self.lastVideoPts));
-            }
-            return;
+            // Real content that arrives slightly behind a paced duplicate must
+            // still be encoded: shift it forward instead of discarding it.
+            adjusted = CMTimeAdd(self.lastVideoPts,
+                                 CMTimeMake(1, (int32_t)self.fps));
         }
 
         if (!self.videoInput.readyForMoreMediaData) {
             self.framesDropped += 1;
             if (getenv("LEGEND_DEBUG")) {
-                fprintf(stderr, "legend: drop area frame, encoder input not ready at %.3f\n",
+                fprintf(stderr, "legend: drop frame, encoder input not ready at %.3f\n",
                         CMTimeGetSeconds(adjusted));
             }
             return;
         }
 
-        if ([self.adaptor appendPixelBuffer:pixelBuffer withPresentationTime:adjusted]) {
+        if ([self.adaptor appendPixelBuffer:samplePixelBuffer withPresentationTime:adjusted]) {
             self.framesAppended += 1;
             self.lastVideoPts = adjusted;
-            if (samplePixelBuffer) {
-                CVPixelBufferRetain(samplePixelBuffer);
-                CVPixelBufferRelease(self.lastPixelBuffer);
-                self.lastPixelBuffer = samplePixelBuffer;
-            }
+            CVPixelBufferRetain(samplePixelBuffer);
+            CVPixelBufferRelease(self.lastPixelBuffer);
+            self.lastPixelBuffer = samplePixelBuffer;
         } else {
             self.framesDropped += 1;
             if (!self.errorMessage) {
@@ -1350,6 +1580,7 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     BOOL shouldFinish = NO;
     @synchronized(self) {
         if (self.state == LRStateRecording || self.state == LRStatePaused) {
+            [self freezeDuration];
             self.errorMessage = error.localizedDescription ?: @"Screen capture stopped unexpectedly.";
             self.state = LRStateFinalizing;
             shouldFinish = YES;
@@ -1381,17 +1612,45 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     }
 }
 
+/// Freeze the active recording length at the moment capture stops. A software
+/// encoder can take seconds to flush; finalization time must not be reported
+/// as recorded time. Call with the lock held.
+- (void)freezeDuration {
+    if (self.durationFrozen) {
+        return;
+    }
+    self.durationFrozen = YES;
+    if (self.startedUptime <= 0) {
+        self.recordedDuration = 0;
+        return;
+    }
+
+    NSTimeInterval now = [NSProcessInfo processInfo].systemUptime;
+    NSTimeInterval duration = now - self.startedUptime - self.totalPausedSeconds;
+    if (self.paused && self.pauseBeganUptime > 0) {
+        duration -= now - self.pauseBeganUptime;
+    }
+    self.recordedDuration = MAX(0, duration);
+}
+
 - (void)stop {
     @synchronized(self) {
         if (self.state != LRStatePreparing && self.state != LRStateRecording &&
             self.state != LRStatePaused) {
             return;
         }
+        [self freezeDuration];
         self.state = LRStateFinalizing;
         _paused = YES;
         self.stopRequested = YES;
+        if (getenv("LEGEND_DEBUG")) {
+            fprintf(stderr, "legend: stop requested recorded=%.3f last=%.3f\n",
+                    self.recordedDuration,
+                    CMTimeGetSeconds(self.lastVideoPts));
+        }
     }
 
+    [self stopFramePacer];
     [self.micSession stopRunning];
 
     SCStream *stream = self.stream;
@@ -1406,10 +1665,13 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
 }
 
 - (void)finishWriter {
+    [self stopFramePacer];
+    [self endWriterSessionIfNeeded];
     @synchronized(self) {
-        if (self.state != LRStateFinalizing) {
+        if (self.state != LRStateFinalizing || self.finishing) {
             return;
         }
+        self.finishing = YES;
         if (!self.writer || self.framesAppended == 0) {
             if (self.writer && self.writer.status == AVAssetWriterStatusWriting) {
                 [self.writer cancelWriting];
@@ -1418,11 +1680,25 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
             if (!self.errorMessage) {
                 self.errorMessage = @"No frames were captured.";
             }
+            self.stream = nil;
+            // Capture the session this error belongs to. A new recording may
+            // start before the asynchronous teardown runs.
+            AVCaptureSession *micSession = self.micSession;
+            self.micSession = nil;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [micSession stopRunning];
+            });
             return;
         }
         if (self.writer.status == AVAssetWriterStatusFailed) {
             self.state = LRStateError;
             self.errorMessage = self.writer.error.localizedDescription ?: @"The recording failed.";
+            self.stream = nil;
+            AVCaptureSession *micSession = self.micSession;
+            self.micSession = nil;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [micSession stopRunning];
+            });
             return;
         }
 
@@ -1434,46 +1710,100 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     AVAssetWriter *writer = self.writer;
     [writer finishWritingWithCompletionHandler:^{
         @synchronized(self) {
-            if (writer.status == AVAssetWriterStatusCompleted) {
+            unsigned long long fileSize = 0;
+            if (self.path.length > 0) {
+                NSDictionary *attributes = [[NSFileManager defaultManager]
+                    attributesOfItemAtPath:self.path error:NULL];
+                fileSize = [attributes[NSFileSize] unsignedLongLongValue];
+            }
+            if (writer.status == AVAssetWriterStatusCompleted && fileSize > 0) {
                 self.state = LRStateCompleted;
             } else {
                 self.state = LRStateError;
-                self.errorMessage = writer.error.localizedDescription ?: @"The file could not be finalized.";
+                if (writer.status == AVAssetWriterStatusCompleted) {
+                    self.errorMessage = @"The finalized MP4 is empty.";
+                } else {
+                    self.errorMessage = writer.error.localizedDescription ?: @"The file could not be finalized.";
+                }
             }
             self.stream = nil;
         }
-        [self.micSession stopRunning];
+        AVCaptureSession *micSession = self.micSession;
         self.micSession = nil;
+        [micSession stopRunning];
     }];
 }
 
-- (void)failWithMessage:(NSString *)message {
+/// If an encoder fell behind real time, the last encoded sample can be far
+/// behind the recorded duration; an MP4 then ends early and loses the tail of
+/// the capture. Ending the writer session at the frozen wall-clock time lets
+/// AVFoundation extend the final sample to cover the full recording without
+/// inventing frames or a large PTS gap.
+- (void)endWriterSessionIfNeeded {
     @synchronized(self) {
+        if (self.sessionEnded || !self.sessionStarted || !self.writer ||
+            self.writer.status != AVAssetWriterStatusWriting || self.recordedDuration <= 0) {
+            return;
+        }
+        self.sessionEnded = YES;
+        CMTime target = CMTimeAdd(self.sessionStart,
+                                  CMTimeMakeWithSeconds(self.recordedDuration, 1000000000));
+        if (CMTIME_IS_VALID(target) && CMTimeCompare(target, self.lastVideoPts) > 0) {
+            [self.writer endSessionAtSourceTime:target];
+            if (getenv("LEGEND_DEBUG")) {
+                fprintf(stderr, "legend: end session at %.3f (last frame %.3f)\n",
+                        CMTimeGetSeconds(target), CMTimeGetSeconds(self.lastVideoPts));
+            }
+        }
+    }
+}
+
+- (void)failWithMessage:(NSString *)message {
+    [self stopFramePacer];
+    AVCaptureSession *micSession = nil;
+    SCStream *stream = nil;
+    AVAssetWriter *writer = nil;
+    @synchronized(self) {
+        // A failure callback can race with a user stop. Once finalization has
+        // begun, keep the stop path authoritative; finishWriter reports the
+        // real encoder/file error if there is one.
+        if (self.state == LRStateFinalizing || self.state == LRStateCompleted) {
+            if (!self.errorMessage) {
+                self.errorMessage = message;
+            }
+            return;
+        }
+        [self freezeDuration];
         self.state = LRStateError;
         self.errorMessage = message;
         _paused = NO;
         self.stopRequested = NO;
+        self.finishing = YES;
+
+        // Detach this session's resources while holding the lock, then tear
+        // them down outside it. A new recording may start immediately after
+        // the error becomes visible.
+        micSession = self.micSession;
+        self.micSession = nil;
+        stream = self.stream;
+        self.stream = nil;
+        writer = self.writer;
+        self.writer = nil;
+        self.videoInput = nil;
+        self.systemAudioInput = nil;
+        self.micInput = nil;
+        self.adaptor = nil;
     }
 
-    [self.micSession stopRunning];
-    self.micSession = nil;
-
-    SCStream *stream = self.stream;
-    self.stream = nil;
+    [micSession stopRunning];
     if (stream) {
         [stream stopCaptureWithCompletionHandler:^(NSError *error) {
             (void)error;
         }];
     }
-
-    if (self.writer && self.writer.status == AVAssetWriterStatusWriting) {
-        [self.writer cancelWriting];
+    if (writer.status == AVAssetWriterStatusWriting) {
+        [writer cancelWriting];
     }
-    self.writer = nil;
-    self.videoInput = nil;
-    self.systemAudioInput = nil;
-    self.micInput = nil;
-    self.adaptor = nil;
 }
 
 - (NSString *)snapshotJSON {
@@ -1483,11 +1813,14 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
         snapshot[@"state"] = LegendStateName(self.state);
         snapshot[@"frames_appended"] = @(self.framesAppended);
         snapshot[@"frames_dropped"] = @(self.framesDropped);
+        snapshot[@"frames_skipped"] = @(self.framesSkipped);
         snapshot[@"audio_frames"] = @(self.audioFrames);
         snapshot[@"path"] = self.path ?: @"";
 
         NSTimeInterval duration = 0;
-        if (self.startedUptime > 0) {
+        if (self.durationFrozen) {
+            duration = self.recordedDuration;
+        } else if (self.startedUptime > 0) {
             duration = [NSProcessInfo processInfo].systemUptime - self.startedUptime;
             duration -= self.totalPausedSeconds;
             if (self.paused && self.pauseBeganUptime > 0) {
@@ -1555,7 +1888,8 @@ int legend_recorder_start(void *handle,
                           int capture_system_audio,
                           const char *microphone_uid,
                           uint32_t bitrate_bps,
-                          int include_cursor) {
+                          int include_cursor,
+                          int exclude_legend_windows) {
     if (!handle) {
         return -1;
     }
@@ -1579,7 +1913,8 @@ int legend_recorder_start(void *handle,
                        systemAudio:capture_system_audio != 0
                         microphone:microphoneString
                            bitrate:bitrate_bps
-                      includeCursor:include_cursor != 0];
+                      includeCursor:include_cursor != 0
+                   excludeOwnWindows:exclude_legend_windows != 0];
 }
 
 void legend_recorder_set_paused(void *handle, int paused) {

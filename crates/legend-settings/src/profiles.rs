@@ -5,7 +5,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::settings::RecordingSettings;
+use crate::settings::{RecordingSettings, DEFAULT_FILENAME_TEMPLATE, LEGACY_FILENAME_TEMPLATE};
 
 pub const SCHEMA_VERSION: u32 = 1;
 pub const DEFAULT_PROFILE: &str = "default";
@@ -26,8 +26,13 @@ pub enum SettingsError {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ProfileStore {
+    // Defaults let a pre-schema file (or a partially written older store) be
+    // migrated instead of making the app fail to start with a parse error.
+    #[serde(default)]
     pub schema_version: u32,
+    #[serde(default)]
     pub active_profile: String,
+    #[serde(default)]
     pub profiles: BTreeMap<String, RecordingSettings>,
 }
 
@@ -65,6 +70,14 @@ impl ProfileStore {
             store.schema_version = SCHEMA_VERSION;
         }
 
+        // 0.2 names recordings after their source by default. Migrate the old
+        // default while leaving deliberately customized templates untouched.
+        for profile in store.profiles.values_mut() {
+            if profile.output.filename_template == LEGACY_FILENAME_TEMPLATE {
+                profile.output.filename_template = DEFAULT_FILENAME_TEMPLATE.to_string();
+            }
+        }
+
         if store.profiles.is_empty() {
             store
                 .profiles
@@ -85,8 +98,18 @@ impl ProfileStore {
             fs::create_dir_all(parent)?;
         }
         let text = toml::to_string_pretty(self)?;
-        let temporary = path.with_extension("toml.tmp");
+        // A process-unique temporary avoids two running instances sharing one
+        // scratch file. Writing and renaming keeps a crash from truncating the
+        // last good profile.
+        let file_name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("profiles.toml");
+        let temporary = path.with_file_name(format!("{file_name}.{}.tmp", std::process::id()));
         fs::write(&temporary, text)?;
+
+        // On macOS, rename atomically replaces an existing destination, so a
+        // crash cannot leave a half-written profile behind.
         fs::rename(&temporary, path)?;
         Ok(())
     }
@@ -148,6 +171,54 @@ mod tests {
         assert_eq!(loaded.schema_version, SCHEMA_VERSION);
         assert_eq!(loaded.active().video.fps, 30);
         assert_eq!(loaded.active_profile, DEFAULT_PROFILE);
+
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn saving_twice_replaces_the_previous_profile() {
+        let path = temp_path("save-twice");
+        let _ = fs::remove_file(&path);
+
+        let mut store = ProfileStore::default();
+        store.active_mut().video.fps = 30;
+        store.save(&path).unwrap();
+        store.active_mut().video.fps = 60;
+        store.save(&path).unwrap();
+
+        let loaded = ProfileStore::load(&path).unwrap();
+        assert_eq!(loaded.active().video.fps, 60);
+
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn legacy_store_without_schema_fields_is_migrated() {
+        let path = temp_path("legacy-empty");
+        fs::write(&path, "").unwrap();
+
+        let loaded = ProfileStore::load(&path).unwrap();
+        assert_eq!(loaded.schema_version, SCHEMA_VERSION);
+        assert!(loaded.profiles.contains_key(DEFAULT_PROFILE));
+        assert_eq!(loaded.active_profile, DEFAULT_PROFILE);
+
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn legacy_filename_default_is_migrated() {
+        let path = temp_path("filename-migration");
+        let _ = fs::remove_file(&path);
+
+        let mut store = ProfileStore::default();
+        store.active_mut().output.filename_template = LEGACY_FILENAME_TEMPLATE.into();
+        store.save(&path).unwrap();
+
+        let loaded = ProfileStore::load(&path).unwrap();
+        assert_eq!(
+            loaded.active().output.filename_template,
+            DEFAULT_FILENAME_TEMPLATE
+        );
 
         let _ = fs::remove_file(path);
     }

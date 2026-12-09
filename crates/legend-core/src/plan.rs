@@ -111,4 +111,6 @@ pub struct RecordingPlan {
     pub capture_system_audio: bool,
     pub microphone_uid: Option<String>,
     pub include_cursor: bool,
+    /// Exclude Legend's own windows from display and area capture.
+    pub exclude_legend_windows: bool,
 }

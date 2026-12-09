@@ -5,18 +5,14 @@ use std::time::{Duration, Instant};
 use chrono::Local;
 use legend_capabilities as capabilities;
 use legend_core::{
-    Availability, BackendStatus, CapabilitySnapshot, DisplayInfo, HardwarePreference,
-    RecordingPlan, SessionController, SessionState, VideoCodec,
+    Availability, BackendStatus, CapabilitySnapshot, HardwarePreference, RecordingPlan,
+    SessionController, SessionState, VideoCodec,
 };
-#[cfg(target_os = "linux")]
-use legend_platform_linux::LinuxRecorder as Recorder;
-#[cfg(target_os = "macos")]
 use legend_platform_macos::MacRecorder as Recorder;
-#[cfg(target_os = "windows")]
-use legend_platform_windows::WindowsRecorder as Recorder;
 use legend_settings::{
     default_profile_path, expand_path, resolve_dimensions_for, validate, CaptureMode, ProfileStore,
-    RecordingSettings, RegionSettings, ResolutionPreset,
+    RecordingSettings, RegionSettings, ResolutionPreset, MAX_FPS, MAX_RESOLUTION_DIMENSION,
+    MIN_RESOLUTION_DIMENSION,
 };
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
@@ -29,7 +25,6 @@ pub struct Controller {
     profile_path: PathBuf,
     session: SessionController<Recorder>,
     resolutions: Vec<ResolutionPreset>,
-    frame_rates: Vec<u32>,
     codecs: Vec<VideoCodec>,
     output_path: Option<PathBuf>,
     current_plan: Option<RecordingPlan>,
@@ -38,6 +33,7 @@ pub struct Controller {
     live_fps: f64,
     seen_state: SessionState,
     hud_visible: bool,
+    closing: bool,
     launch_notice: String,
     last_permission_poll: Instant,
 }
@@ -57,11 +53,19 @@ impl Controller {
         let settings = profile_store.active().clone();
         let resolutions = vec![
             ResolutionPreset::Native,
-            ResolutionPreset::P1080,
             ResolutionPreset::P720,
+            ResolutionPreset::P1080,
+            ResolutionPreset::P1440,
+            ResolutionPreset::Uhd4k,
+            ResolutionPreset::Uhd8k,
+            // Placeholder dimensions; the actual custom size comes from the
+            // two numeric fields and is stored in the settings as Custom.
+            ResolutionPreset::Custom {
+                width: 0,
+                height: 0,
+            },
         ];
         let codecs = Self::codecs_for(&capabilities);
-        let frame_rates = Self::frame_rates_for(capabilities.default_display());
         let session = SessionController::new(
             Recorder::new().map_err(|error| format!("Could not create the recorder: {error}"))?,
         );
@@ -73,7 +77,6 @@ impl Controller {
             profile_path,
             session,
             resolutions,
-            frame_rates,
             codecs,
             output_path: None,
             current_plan: None,
@@ -82,12 +85,14 @@ impl Controller {
             live_fps: 0.0,
             seen_state: SessionState::Idle,
             hud_visible: false,
+            closing: false,
             launch_notice: load_notice,
             last_permission_poll: Instant::now(),
         })
     }
 
     pub fn populate_ui(&mut self, ui: &MainWindow) {
+        ui.set_app_version(env!("CARGO_PKG_VERSION").into());
         if self.settings.capture.mode == CaptureMode::Window
             && self
                 .settings
@@ -125,19 +130,31 @@ impl Controller {
                 .iter()
                 .map(|resolution| match resolution {
                     ResolutionPreset::Native => "Native display".to_string(),
+                    ResolutionPreset::Custom { .. } => "Custom size…".to_string(),
                     other => other.label().to_string(),
                 })
                 .collect(),
         ));
         ui.set_selected_resolution(self.resolution_index());
-
-        ui.set_fps_options(Self::string_model(
-            self.frame_rates
-                .iter()
-                .map(|fps| format!("{fps} FPS"))
-                .collect(),
+        ui.set_resolution_custom(matches!(
+            self.settings.video.resolution,
+            ResolutionPreset::Custom { .. }
         ));
-        ui.set_selected_fps(self.fps_index());
+        let (custom_width, custom_height) = self.custom_dimensions();
+        ui.set_custom_width(custom_width as i32);
+        ui.set_custom_height(custom_height as i32);
+
+        ui.set_fps_value(self.settings.video.fps.clamp(1, MAX_FPS) as i32);
+        let automatic_bitrate = self.settings.encoder.bitrate_kbps.is_none();
+        ui.set_bitrate_auto(automatic_bitrate);
+        ui.set_bitrate_mbps(
+            self.settings
+                .encoder
+                .bitrate_kbps
+                .map(|kbps| (kbps / 1_000).clamp(1, 600))
+                .unwrap_or(20) as i32,
+        );
+        ui.set_include_cursor(self.settings.capture.include_cursor);
 
         let codec_labels = self
             .codecs
@@ -189,7 +206,7 @@ impl Controller {
             .capabilities
             .windows
             .iter()
-            .map(|window| format!("{}  ·  {}×{}", window.label(), window.width, window.height))
+            .map(|window| window.label())
             .collect();
         ui.set_window_options(Self::string_model(window_labels));
         ui.set_selected_window(self.window_index());
@@ -238,18 +255,18 @@ impl Controller {
         let permission_granted = self.capabilities.screen_capture_permission.is_granted();
         ui.set_permission_granted(permission_granted);
         ui.set_permission_detail(
-            if cfg!(target_os = "linux") {
-                "X11 screen capture does not require a separate permission."
-            } else if cfg!(target_os = "windows") {
-                "Windows desktop capture does not require a separate permission."
-            } else {
-                "Turn on Legend in System Settings → Privacy & Security → Screen Recording, then \
-                 relaunch. If it is already on, choose Repair."
-            }
-            .into(),
+            "Turn on Legend in System Settings → Privacy & Security → Screen Recording, then \
+             relaunch. If it is already on, choose Repair."
+                .into(),
         );
         ui.set_capture_enabled(!self.capabilities.displays.is_empty());
         ui.set_output_directory(self.settings.output.directory.clone().into());
+        ui.set_filename_template(self.settings.output.filename_template.clone().into());
+        ui.set_dark_mode(self.settings.ui.dark_mode);
+        legend_platform_macos::apply_app_appearance(self.settings.ui.dark_mode);
+        ui.set_hide_hud(self.settings.capture.hide_hud_from_capture);
+        ui.set_open_video_on_finish(self.settings.ui.open_video_on_finish);
+        ui.set_reveal_in_finder_on_finish(self.settings.ui.reveal_in_finder_on_finish);
         ui.set_status_line(self.status_line(permission_granted).into());
         self.refresh_preflight(ui);
 
@@ -270,16 +287,8 @@ impl Controller {
             .or_else(|| self.capabilities.default_display().cloned())
             .ok_or_else(|| "No display is detected.".to_string())?;
 
-        let resolution = self
-            .resolutions
-            .get(ui.get_selected_resolution().max(0) as usize)
-            .copied()
-            .unwrap_or(ResolutionPreset::Native);
-        let fps = self
-            .frame_rates
-            .get(ui.get_selected_fps().max(0) as usize)
-            .copied()
-            .unwrap_or(60);
+        let resolution = self.selected_resolution(ui);
+        let fps = ui.get_fps_value().clamp(1, MAX_FPS as i32) as u32;
         let codec = self
             .codecs
             .get(ui.get_selected_codec().max(0) as usize)
@@ -309,6 +318,18 @@ impl Controller {
         self.settings.video.resolution = resolution;
         self.settings.video.fps = fps;
         self.settings.video.codec = codec;
+        self.settings.encoder.bitrate_kbps = if ui.get_bitrate_auto() {
+            None
+        } else {
+            Some((ui.get_bitrate_mbps().clamp(1, 600) as u32).saturating_mul(1_000))
+        };
+        self.settings.capture.include_cursor = ui.get_include_cursor();
+        self.settings.capture.hide_hud_from_capture = ui.get_hide_hud();
+        self.settings.ui.dark_mode = ui.get_dark_mode();
+        self.settings.ui.open_video_on_finish = ui.get_open_video_on_finish();
+        self.settings.ui.reveal_in_finder_on_finish = ui.get_reveal_in_finder_on_finish();
+        self.settings.output.directory = ui.get_output_directory().trim().to_string();
+        self.settings.output.filename_template = ui.get_filename_template().trim().to_string();
         self.settings.audio.system_audio = ui.get_system_audio() && ui.get_system_audio_enabled();
         let microphone_enabled = ui.get_microphone() && ui.get_mic_enabled();
         self.settings.audio.microphone = microphone_enabled;
@@ -371,6 +392,7 @@ impl Controller {
         ui.set_fps_text("0".into());
         ui.set_frames_text("0".into());
         ui.set_dropped_text("0".into());
+        ui.set_skipped_text("0".into());
         ui.set_output_file(plan.output_path.display().to_string().into());
         ui.set_error_text("".into());
         ui.set_last_saved(false);
@@ -403,10 +425,13 @@ impl Controller {
             hud.set_paused(status.state == SessionState::Paused);
             hud.set_state_text(Self::state_label(status.state).into());
             hud.set_elapsed_text(format_duration(status.duration_ms).into());
-            hud.set_can_pause(
-                !cfg!(target_os = "windows")
-                    && matches!(status.state, SessionState::Recording | SessionState::Paused),
-            );
+            hud.set_frames_text(status.frames_appended.to_string().into());
+            hud.set_dropped_text(status.frames_dropped.to_string().into());
+            hud.set_skipped_text(status.frames_skipped.to_string().into());
+            hud.set_can_pause(matches!(
+                status.state,
+                SessionState::Recording | SessionState::Paused
+            ));
             hud.set_can_stop(matches!(
                 status.state,
                 SessionState::Preparing | SessionState::Recording | SessionState::Paused
@@ -415,10 +440,10 @@ impl Controller {
 
         ui.set_recording(active);
         ui.set_paused(status.state == SessionState::Paused);
-        ui.set_can_pause(
-            !cfg!(target_os = "windows")
-                && matches!(status.state, SessionState::Recording | SessionState::Paused),
-        );
+        ui.set_can_pause(matches!(
+            status.state,
+            SessionState::Recording | SessionState::Paused
+        ));
         ui.set_can_stop(matches!(
             status.state,
             SessionState::Preparing | SessionState::Recording | SessionState::Paused
@@ -427,6 +452,7 @@ impl Controller {
         ui.set_elapsed_text(format_duration(status.duration_ms).into());
         ui.set_frames_text(status.frames_appended.to_string().into());
         ui.set_dropped_text(status.frames_dropped.to_string().into());
+        ui.set_skipped_text(status.frames_skipped.to_string().into());
         if let Some(path) = &status.path {
             ui.set_output_file(path.display().to_string().into());
         }
@@ -443,6 +469,9 @@ impl Controller {
             self.live_fps = 0.0;
         }
         ui.set_fps_text(format!("{:.0}", self.live_fps).into());
+        if active {
+            hud.set_fps_text(format!("{:.0}", self.live_fps).into());
+        }
 
         if status.state == SessionState::Completed && self.seen_state != SessionState::Completed {
             ui.set_last_saved(true);
@@ -459,6 +488,7 @@ impl Controller {
             ui.set_last_summary(self.completion_summary(&status).into());
             ui.set_error_text("".into());
             ui.set_notice_text(status.message.as_deref().unwrap_or("").to_string().into());
+            self.open_finished_recording(&status, ui);
         }
 
         if status.state == SessionState::Error && self.seen_state != SessionState::Error {
@@ -468,6 +498,20 @@ impl Controller {
         }
 
         self.seen_state = status.state;
+    }
+
+    /// Persist the privacy and post-recording preferences immediately. The
+    /// Dark mode switch also restyles the live window through Slint.
+    pub fn on_settings_changed(&mut self, ui: &MainWindow) {
+        self.settings.capture.hide_hud_from_capture = ui.get_hide_hud();
+        self.settings.ui.dark_mode = ui.get_dark_mode();
+        legend_platform_macos::apply_app_appearance(self.settings.ui.dark_mode);
+        self.settings.ui.open_video_on_finish = ui.get_open_video_on_finish();
+        self.settings.ui.reveal_in_finder_on_finish = ui.get_reveal_in_finder_on_finish();
+        *self.profile_store.active_mut() = self.settings.clone();
+        if let Err(error) = self.profile_store.save(&self.profile_path) {
+            ui.set_notice_text(format!("Settings could not be saved: {error}").into());
+        }
     }
 
     pub fn on_source_mode_changed(&mut self, ui: &MainWindow, mode: i32) {
@@ -516,23 +560,61 @@ impl Controller {
         self.refresh_preflight(ui);
     }
 
+    pub fn on_resolution_changed(&mut self, ui: &MainWindow, index: i32) {
+        let selected = self
+            .resolutions
+            .get(index.max(0) as usize)
+            .copied()
+            .unwrap_or(ResolutionPreset::Native);
+        let custom = matches!(selected, ResolutionPreset::Custom { .. });
+        ui.set_resolution_custom(custom);
+
+        if custom {
+            // Keep the values the user last entered instead of resetting them
+            // to the display size when they switch back from a preset.
+            let width = ui.get_custom_width().clamp(
+                MIN_RESOLUTION_DIMENSION as i32,
+                MAX_RESOLUTION_DIMENSION as i32,
+            ) as u32;
+            let height = ui.get_custom_height().clamp(
+                MIN_RESOLUTION_DIMENSION as i32,
+                MAX_RESOLUTION_DIMENSION as i32,
+            ) as u32;
+            ui.set_custom_width(width as i32);
+            ui.set_custom_height(height as i32);
+            self.settings.video.resolution = ResolutionPreset::Custom { width, height };
+        } else {
+            self.settings.video.resolution = selected;
+        }
+
+        ui.set_source_summary(self.source_summary(ui).into());
+        self.refresh_preflight(ui);
+    }
+
+    pub fn on_custom_resolution_changed(&mut self, ui: &MainWindow) {
+        let width = ui.get_custom_width().clamp(
+            MIN_RESOLUTION_DIMENSION as i32,
+            MAX_RESOLUTION_DIMENSION as i32,
+        ) as u32;
+        let height = ui.get_custom_height().clamp(
+            MIN_RESOLUTION_DIMENSION as i32,
+            MAX_RESOLUTION_DIMENSION as i32,
+        ) as u32;
+        ui.set_custom_width(width as i32);
+        ui.set_custom_height(height as i32);
+        self.settings.video.resolution = ResolutionPreset::Custom { width, height };
+        self.refresh_preflight(ui);
+    }
+
     /// Recompute the pre-start summary from the current UI choices.
     pub fn refresh_preflight(&self, ui: &MainWindow) {
         let size = self.selected_capture_size(ui);
-        let preset = self
-            .resolutions
-            .get(ui.get_selected_resolution().max(0) as usize)
-            .copied()
-            .unwrap_or(ResolutionPreset::Native);
+        let preset = self.selected_resolution(ui);
         let dimensions = size
             .map(|(width, height)| resolve_dimensions_for(width, height, preset))
             .map(|(width, height)| format!("{width}×{height}"))
             .unwrap_or_else(|| "—".into());
-        let fps = self
-            .frame_rates
-            .get(ui.get_selected_fps().max(0) as usize)
-            .copied()
-            .unwrap_or(60);
+        let fps = ui.get_fps_value().clamp(1, MAX_FPS as i32);
         let codec = self
             .codecs
             .get(ui.get_selected_codec().max(0) as usize)
@@ -566,8 +648,27 @@ impl Controller {
         );
     }
 
+    /// True while stopping would be valid (starting, recording, or paused).
+    /// Finalization is deliberately excluded: stop cannot be issued twice.
     pub fn is_recording(&self) -> bool {
-        self.session.state().is_active()
+        matches!(
+            self.session.state(),
+            SessionState::Preparing | SessionState::Recording | SessionState::Paused
+        )
+    }
+
+    pub fn is_finalizing(&self) -> bool {
+        self.session.state() == SessionState::Finalizing
+    }
+
+    /// Remember that the user closed the window so the event loop can exit
+    /// after the MP4 is safely finalized.
+    pub fn mark_closing(&mut self) {
+        self.closing = true;
+    }
+
+    pub fn should_exit(&self) -> bool {
+        self.closing && !self.session.state().is_active()
     }
 
     pub fn stop(&mut self) -> Result<(), String> {
@@ -605,24 +706,13 @@ impl Controller {
             self.apply_region_fields(ui, region);
         }
 
-        let previous_fps = self
-            .frame_rates
-            .get(ui.get_selected_fps().max(0) as usize)
-            .copied()
-            .unwrap_or(self.settings.video.fps);
-        self.frame_rates = Self::frame_rates_for(Some(&display));
-        ui.set_fps_options(Self::string_model(
-            self.frame_rates
-                .iter()
-                .map(|fps| format!("{fps} FPS"))
-                .collect(),
-        ));
-        let fps_index = self
-            .frame_rates
-            .iter()
-            .position(|fps| *fps == previous_fps)
-            .unwrap_or(0);
-        ui.set_selected_fps(fps_index as i32);
+        if !matches!(
+            self.settings.video.resolution,
+            ResolutionPreset::Custom { .. }
+        ) {
+            ui.set_custom_width(display.width.min(MAX_RESOLUTION_DIMENSION) as i32);
+            ui.set_custom_height(display.height.min(MAX_RESOLUTION_DIMENSION) as i32);
+        }
         ui.set_source_summary(self.source_summary(ui).into());
         self.refresh_preflight(ui);
     }
@@ -633,7 +723,6 @@ impl Controller {
         if let Ok(capabilities) = capabilities::detect() {
             granted = capabilities.screen_capture_permission.is_granted();
             self.capabilities = capabilities;
-            self.frame_rates = Self::frame_rates_for(self.capabilities.default_display());
             self.codecs = Self::codecs_for(&self.capabilities);
             self.populate_ui(ui);
         }
@@ -664,7 +753,6 @@ impl Controller {
         if let Ok(capabilities) = capabilities::detect() {
             granted = capabilities.screen_capture_permission.is_granted();
             self.capabilities = capabilities;
-            self.frame_rates = Self::frame_rates_for(self.capabilities.default_display());
             self.codecs = Self::codecs_for(&self.capabilities);
             self.populate_ui(ui);
         }
@@ -702,7 +790,6 @@ impl Controller {
 
         if let Ok(capabilities) = capabilities::detect() {
             self.capabilities = capabilities;
-            self.frame_rates = Self::frame_rates_for(self.capabilities.default_display());
             self.codecs = Self::codecs_for(&self.capabilities);
             self.populate_ui(ui);
             ui.set_notice_text("Screen Recording access is active. Capture is ready.".into());
@@ -729,7 +816,6 @@ impl Controller {
         match capabilities::detect() {
             Ok(capabilities) => {
                 self.capabilities = capabilities;
-                self.frame_rates = Self::frame_rates_for(self.capabilities.default_display());
                 self.codecs = Self::codecs_for(&self.capabilities);
                 self.populate_ui(ui);
                 ui.set_error_text("".into());
@@ -741,7 +827,35 @@ impl Controller {
         }
     }
 
-    pub fn open_output_folder(&self) -> Result<(), String> {
+    /// Open or reveal the most recently started/finished recording. The UI
+    /// only exposes these actions after a successful completion.
+    pub fn open_last_recording(&self, reveal: bool) -> Result<(), String> {
+        let path = self
+            .output_path
+            .as_ref()
+            .ok_or_else(|| "No recording has been saved yet.".to_string())?;
+        if !path.exists() {
+            return Err(format!(
+                "The recording no longer exists at {}.",
+                path.display()
+            ));
+        }
+
+        let mut command = Command::new("open");
+        if reveal {
+            command.arg("-R");
+        }
+        command
+            .arg(path)
+            .spawn()
+            .map_err(|error| format!("The recording could not be opened: {error}"))?;
+        Ok(())
+    }
+
+    pub fn open_output_folder(&mut self, ui: &MainWindow) -> Result<(), String> {
+        // Pick up edits made in the Output tab without requiring a recording
+        // to be started first.
+        self.settings.output.directory = ui.get_output_directory().trim().to_string();
         let directory = self
             .output_path
             .as_ref()
@@ -750,14 +864,7 @@ impl Controller {
 
         std::fs::create_dir_all(&directory)
             .map_err(|error| format!("Could not open the output folder: {error}"))?;
-        let opener = if cfg!(target_os = "linux") {
-            "xdg-open"
-        } else if cfg!(target_os = "windows") {
-            "explorer"
-        } else {
-            "open"
-        };
-        Command::new(opener)
+        Command::new("open")
             .arg(&directory)
             .spawn()
             .map_err(|error| format!("Could not open the output folder: {error}"))?;
@@ -806,14 +913,7 @@ impl Controller {
                 .capabilities
                 .windows
                 .get(ui.get_selected_window().max(0) as usize)
-                .map(|window| {
-                    format!(
-                        "Window · {} · {}×{}",
-                        window.label(),
-                        window.width,
-                        window.height
-                    )
-                })
+                .map(|window| format!("Window · {}", window.label()))
                 .unwrap_or_else(|| "Choose a window to record".into()),
             CaptureMode::Region => format!(
                 "Area · {}×{} at {},{} · {}",
@@ -905,24 +1005,65 @@ impl Controller {
     }
 
     fn resolution_index(&self) -> i32 {
+        if matches!(
+            self.settings.video.resolution,
+            ResolutionPreset::Custom { .. }
+        ) {
+            return self
+                .resolutions
+                .iter()
+                .position(|resolution| matches!(resolution, ResolutionPreset::Custom { .. }))
+                .unwrap_or(0) as i32;
+        }
         self.resolutions
             .iter()
             .position(|resolution| *resolution == self.settings.video.resolution)
             .unwrap_or(0) as i32
     }
 
-    fn fps_index(&self) -> i32 {
-        if let Some(index) = self
-            .frame_rates
-            .iter()
-            .position(|fps| *fps == self.settings.video.fps)
-        {
-            return index as i32;
+    /// Custom fields start from the saved custom size, or from the selected
+    /// display's native size when the user has only used presets so far.
+    fn custom_dimensions(&self) -> (u32, u32) {
+        match self.settings.video.resolution {
+            ResolutionPreset::Custom { width, height } => (
+                width.clamp(MIN_RESOLUTION_DIMENSION, MAX_RESOLUTION_DIMENSION),
+                height.clamp(MIN_RESOLUTION_DIMENSION, MAX_RESOLUTION_DIMENSION),
+            ),
+            _ => {
+                let (width, height) = self
+                    .capabilities
+                    .displays
+                    .get(self.display_index().max(0) as usize)
+                    .or_else(|| self.capabilities.default_display())
+                    .map(|display| (display.width, display.height))
+                    .unwrap_or((3840, 2160));
+                (
+                    width.clamp(MIN_RESOLUTION_DIMENSION, MAX_RESOLUTION_DIMENSION),
+                    height.clamp(MIN_RESOLUTION_DIMENSION, MAX_RESOLUTION_DIMENSION),
+                )
+            }
         }
-        self.frame_rates
-            .iter()
-            .position(|fps| *fps == 60)
-            .unwrap_or(0) as i32
+    }
+
+    fn selected_resolution(&self, ui: &MainWindow) -> ResolutionPreset {
+        let selected = self
+            .resolutions
+            .get(ui.get_selected_resolution().max(0) as usize)
+            .copied()
+            .unwrap_or(ResolutionPreset::Native);
+        match selected {
+            ResolutionPreset::Custom { .. } => ResolutionPreset::Custom {
+                width: ui.get_custom_width().clamp(
+                    MIN_RESOLUTION_DIMENSION as i32,
+                    MAX_RESOLUTION_DIMENSION as i32,
+                ) as u32,
+                height: ui.get_custom_height().clamp(
+                    MIN_RESOLUTION_DIMENSION as i32,
+                    MAX_RESOLUTION_DIMENSION as i32,
+                ) as u32,
+            },
+            preset => preset,
+        }
     }
 
     fn codec_index(&self) -> i32 {
@@ -958,6 +1099,9 @@ impl Controller {
         if self.capabilities.microphones.is_empty() {
             return "No microphone detected.".into();
         }
+        if self.capabilities.microphone_permission == legend_core::PermissionState::Unknown {
+            return "Microphone access could not be confirmed yet.".into();
+        }
         if !self.capabilities.microphone_permission.is_granted() {
             return "Microphone permission is not granted.".into();
         }
@@ -980,6 +1124,29 @@ impl Controller {
             return format!("Local only · {}", self.capabilities.capture_backend);
         }
         format!("Ready · {} · Local only", self.capabilities.capture_backend)
+    }
+
+    fn open_finished_recording(&self, status: &BackendStatus, ui: &MainWindow) {
+        let Some(path) = status.path.as_ref() else {
+            return;
+        };
+
+        let mut failures = Vec::new();
+        // Reveal first, then open the player, so the finished video is the
+        // frontmost window when both actions are enabled.
+        if self.settings.ui.reveal_in_finder_on_finish {
+            if let Err(error) = Command::new("open").arg("-R").arg(path).spawn() {
+                failures.push(format!("Finder could not show the file: {error}"));
+            }
+        }
+        if self.settings.ui.open_video_on_finish {
+            if let Err(error) = Command::new("open").arg(path).spawn() {
+                failures.push(format!("the video could not be opened: {error}"));
+            }
+        }
+        if !failures.is_empty() {
+            ui.set_notice_text(format!("Recording saved, but {}.", failures.join("; ")).into());
+        }
     }
 
     fn completion_summary(&self, status: &BackendStatus) -> String {
@@ -1019,21 +1186,6 @@ impl Controller {
             codecs.push(VideoCodec::H264);
         }
         codecs
-    }
-
-    fn frame_rates_for(display: Option<&DisplayInfo>) -> Vec<u32> {
-        let max = display
-            .map(|display| display.refresh_hz.ceil() as u32)
-            .unwrap_or(60)
-            .clamp(30, 240);
-        let mut rates: Vec<u32> = [30u32, 60, 120]
-            .into_iter()
-            .filter(|fps| *fps <= max)
-            .collect();
-        if rates.is_empty() {
-            rates.push(30);
-        }
-        rates
     }
 
     fn state_label(state: SessionState) -> &'static str {

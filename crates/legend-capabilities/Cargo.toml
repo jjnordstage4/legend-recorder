@@ -6,14 +6,6 @@ license.workspace = true
 
 [dependencies]
 legend-core = { path = "../legend-core" }
-thiserror.workspace = true
-
-[target.'cfg(target_os = "macos")'.dependencies]
 legend-platform-macos = { path = "../legend-platform-macos" }
 serde_json.workspace = true
-
-[target.'cfg(target_os = "linux")'.dependencies]
-legend-platform-linux = { path = "../legend-platform-linux" }
-
-[target.'cfg(target_os = "windows")'.dependencies]
-legend-platform-windows = { path = "../legend-platform-windows" }
+thiserror.workspace = true
