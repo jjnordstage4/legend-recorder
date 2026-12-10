@@ -32,7 +32,7 @@ pub fn open_screen_capture_settings() {
     legend_platform_macos::open_screen_capture_settings()
 }
 
-pub fn relaunch_app() {
+pub fn relaunch_app() -> bool {
     legend_platform_macos::relaunch_app()
 }
 

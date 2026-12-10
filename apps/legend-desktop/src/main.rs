@@ -82,8 +82,13 @@ fn main() -> anyhow::Result<()> {
 
     {
         let controller = controller.clone();
+        let weak = ui.as_weak();
         ui.on_relaunch_requested(move || {
-            controller.borrow().relaunch();
+            if controller.borrow().relaunch() {
+                let _ = slint::quit_event_loop();
+            } else if let Some(ui) = weak.upgrade() {
+                ui.set_notice_text("Could not relaunch Legend. Quit and reopen the app.".into());
+            }
         });
     }
 

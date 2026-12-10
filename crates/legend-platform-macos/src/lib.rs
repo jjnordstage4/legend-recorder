@@ -34,7 +34,7 @@ extern "C" {
     fn legend_request_screen_capture_permission() -> c_int;
     fn legend_repair_screen_capture_permission() -> c_int;
     fn legend_open_screen_capture_settings();
-    fn legend_relaunch_app();
+    fn legend_relaunch_app() -> c_int;
     fn legend_apply_app_appearance(dark: c_int);
     fn legend_request_microphone_permission() -> c_int;
 
@@ -104,8 +104,9 @@ pub fn open_screen_capture_settings() {
 }
 
 /// Restart Legend from its bundle so a freshly granted permission takes effect.
-pub fn relaunch_app() {
-    unsafe { legend_relaunch_app() }
+/// Returns true once the replacement instance has been handed to LaunchServices.
+pub fn relaunch_app() -> bool {
+    unsafe { legend_relaunch_app() != 0 }
 }
 
 /// Match the native window chrome to Legend's in-app theme. The interface can

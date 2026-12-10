@@ -767,8 +767,8 @@ impl Controller {
             );
         } else {
             ui.set_notice_text(
-                "Legend's permission record was reset. Turn on Legend in System Settings, then \
-                 choose Relaunch."
+                "Legend asked macOS to reset its permission record. Turn on Legend in System \
+                 Settings, then choose Relaunch."
                     .into(),
             );
             capabilities::open_screen_capture_settings();
@@ -796,8 +796,8 @@ impl Controller {
         }
     }
 
-    pub fn relaunch(&self) {
-        capabilities::relaunch_app();
+    pub fn relaunch(&self) -> bool {
+        capabilities::relaunch_app()
     }
 
     pub fn grant_microphone_permission(&mut self, ui: &MainWindow) {

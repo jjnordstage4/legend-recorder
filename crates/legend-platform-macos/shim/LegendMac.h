@@ -18,7 +18,9 @@ int legend_request_screen_capture_permission(void);
  * the permission state at call time. */
 int legend_repair_screen_capture_permission(void);
 void legend_open_screen_capture_settings(void);
-void legend_relaunch_app(void);
+/* Starts a fresh instance from the current bundle. Returns 1 after the new
+ * instance has been handed to LaunchServices; the caller should then quit. */
+int legend_relaunch_app(void);
 /* Applies Legend's in-app theme to the native window chrome so the title bar
  * does not diverge from the selected light or dark interface. */
 void legend_apply_app_appearance(int dark);

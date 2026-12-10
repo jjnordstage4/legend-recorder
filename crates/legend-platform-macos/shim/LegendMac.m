@@ -661,6 +661,8 @@ int legend_repair_screen_capture_permission(void) {
     NSTask *task = [[NSTask alloc] init];
     task.launchPath = @"/usr/bin/tccutil";
     task.arguments = @[@"reset", @"ScreenCapture", bundleID];
+    NSPipe *errorPipe = [NSPipe pipe];
+    task.standardError = errorPipe;
     @try {
         [task launch];
         [task waitUntilExit];
@@ -670,9 +672,18 @@ int legend_repair_screen_capture_permission(void) {
         return 0;
     }
 
+    if (task.terminationStatus != 0) {
+        NSData *errorData = [errorPipe.fileHandleForReading readDataToEndOfFile];
+        NSString *errorText = [[NSString alloc] initWithData:errorData
+                                                    encoding:NSUTF8StringEncoding];
+        fprintf(stderr, "legend: tccutil reset failed (%d): %s\n",
+                task.terminationStatus, (errorText ?: @"").UTF8String);
+        return 0;
+    }
+
     // The TCC daemon applies the reset asynchronously; give it a moment before
     // asking so the prompt is not swallowed by a cached denial.
-    usleep(400 * 1000);
+    usleep(600 * 1000);
     return CGRequestScreenCaptureAccess() ? 1 : 0;
 }
 
@@ -688,24 +699,39 @@ void legend_apply_app_appearance(int dark) {
     });
 }
 
-void legend_relaunch_app(void) {
+int legend_relaunch_app(void) {
     NSString *bundlePath = [[NSBundle mainBundle] bundlePath];
     if (bundlePath.length == 0) {
-        return;
+        return 0;
     }
 
     NSTask *task = [[NSTask alloc] init];
     task.launchPath = @"/usr/bin/open";
     task.arguments = @[@"-n", bundlePath];
+    NSPipe *errorPipe = [NSPipe pipe];
+    task.standardError = errorPipe;
     @try {
         [task launch];
+        [task waitUntilExit];
     } @catch (NSException *exception) {
         fprintf(stderr, "legend: could not relaunch: %s\n",
                 (exception.reason ?: @"unknown").UTF8String);
-        return;
+        return 0;
     }
 
-    exit(0);
+    if (task.terminationStatus != 0) {
+        NSData *errorData = [errorPipe.fileHandleForReading readDataToEndOfFile];
+        NSString *errorText = [[NSString alloc] initWithData:errorData
+                                                    encoding:NSUTF8StringEncoding];
+        fprintf(stderr, "legend: relaunch failed (%d): %s\n",
+                task.terminationStatus, (errorText ?: @"").UTF8String);
+        return 0;
+    }
+
+    // `open` has handed the launch to LaunchServices. Give the replacement
+    // instance a moment to come up before the caller quits this one.
+    usleep(300 * 1000);
+    return 1;
 }
 
 int legend_request_microphone_permission(void) {
