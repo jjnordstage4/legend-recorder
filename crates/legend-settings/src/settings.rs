@@ -195,6 +195,9 @@ pub struct UiSettings {
     pub open_video_on_finish: bool,
     /// Reveal the finished MP4 in Finder.
     pub reveal_in_finder_on_finish: bool,
+    /// Ask GitHub for the latest release when Legend opens. The check sends
+    /// no account, identifier, or recording data.
+    pub check_updates_on_launch: bool,
 }
 
 impl Default for UiSettings {
@@ -203,6 +206,7 @@ impl Default for UiSettings {
             dark_mode: false,
             open_video_on_finish: true,
             reveal_in_finder_on_finish: true,
+            check_updates_on_launch: true,
         }
     }
 }

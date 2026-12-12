@@ -267,6 +267,7 @@ impl Controller {
         ui.set_hide_hud(self.settings.capture.hide_hud_from_capture);
         ui.set_open_video_on_finish(self.settings.ui.open_video_on_finish);
         ui.set_reveal_in_finder_on_finish(self.settings.ui.reveal_in_finder_on_finish);
+        ui.set_check_updates(self.settings.ui.check_updates_on_launch);
         ui.set_status_line(self.status_line(permission_granted).into());
         self.refresh_preflight(ui);
 
@@ -508,6 +509,17 @@ impl Controller {
         legend_platform_macos::apply_app_appearance(self.settings.ui.dark_mode);
         self.settings.ui.open_video_on_finish = ui.get_open_video_on_finish();
         self.settings.ui.reveal_in_finder_on_finish = ui.get_reveal_in_finder_on_finish();
+        self.settings.ui.check_updates_on_launch = ui.get_check_updates();
+        *self.profile_store.active_mut() = self.settings.clone();
+        if let Err(error) = self.profile_store.save(&self.profile_path) {
+            ui.set_notice_text(format!("Settings could not be saved: {error}").into());
+        }
+    }
+
+    /// Persist the automatic update-check preference on its own so the
+    /// Settings switch takes effect immediately.
+    pub fn set_auto_update_check(&mut self, ui: &MainWindow, enabled: bool) {
+        self.settings.ui.check_updates_on_launch = enabled;
         *self.profile_store.active_mut() = self.settings.clone();
         if let Err(error) = self.profile_store.save(&self.profile_path) {
             ui.set_notice_text(format!("Settings could not be saved: {error}").into());

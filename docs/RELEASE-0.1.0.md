@@ -1,11 +1,16 @@
-# Legend 0.2.0 — customization release
+# Legend 0.1.0 — first public release
 
-Status: **release 0.2.0**. The versioned source tree, DMG, and GitHub release
-are built from the commit tagged `v0.2.0`.
+Status: **release 0.1.0**. The source tree, DMG, and GitHub release are built
+from the commit tagged `v0.1.0`.
 
 ## Highlights
 
-- **Light and dark modes.** A persisted switch in the new gear Settings panel
+- **In-app updates.** Settings → Updates checks the public GitHub release at
+  launch or on demand, shows the release notes, and offers a one-click download.
+  Legend downloads the DMG only when asked, verifies it against the published
+  SHA-256, and opens the installer only when the hash matches. Automatic checks
+  can be turned off, and the app never auto-installs.
+- **Light and dark modes.** A persisted switch in the gear Settings panel
   restyles the setup window and native combo boxes/spin boxes.
 - **Smaller windows.** The setup window is 300×400, down from 360×560. The
   floating recording HUD is 320×72, down from 356×76.
@@ -43,34 +48,38 @@ are built from the commit tagged `v0.2.0`.
 - macOS 12.3 or later.
 - The current build is x86_64, signed ad-hoc, and not notarized. Apple Silicon
   runs it under Rosetta 2.
-- The 0.2.0 DMG is built from the verified release binary and remains ad-hoc
+- The 0.1.0 DMG is built from the verified release binary and remains ad-hoc
   signed.
 
 ## Verification
 
-- `cargo test --workspace`: **51 passed, 0 failed, 1 ignored** (the manual pause
+- `cargo test --workspace`: **59 passed, 0 failed, 1 ignored** (the manual pause
   probe).
 - `cargo fmt --all -- --check`, workspace clippy with `-D warnings`,
   `cargo build -p legend-desktop -p legend-cli`, and `git diff --check` passed.
-- The built `Legend.app` was launched and every tab, the light and dark
-  layouts, and the 320×72 HUD were captured and visually inspected. The HUD's
-  cross-axis alignment was corrected after inspection; it was temporarily
-  shown at startup for the check, while normal startup keeps it hidden until a
-  recording is active. Native window chrome was verified to follow the in-app
-  theme in both directions while macOS stayed in Dark Mode.
-- A 2-second 720p60 CLI recording after the FFI/plan change produced a valid
-  2.043 s H.264 MP4 (1152×720, 108 frames), confirming the new privacy argument
-  did not disturb the native capture path.
-- Screen Recording was granted to the rebuilt ad-hoc app, then the Relaunch
-  button was exercised: the old process exited and a new process returned with
-  **Ready**. Start/Stop produced a valid MP4 under `~/Movies/Legend`; the test
-  recording was removed afterward.
+- The update checker was exercised against a live public release: it found the
+  newer version, showed its release notes and actions, and saved the DMG to
+  `~/Downloads` only after its published SHA-256 matched. After the 0.1.0
+  release was published, a live check from the same update code reported 0.1.0
+  as the latest version.
+- The app was launched from the mounted 0.1.0 DMG and showed **Ready**, with
+  the update notice on the setup screen. The Settings → Updates panel was
+  captured and visually inspected in the live app.
+- Every other tab, the light and dark layouts, and the 320×72 HUD were captured
+  and visually inspected during the compact-interface work. Native window
+  chrome was verified to follow the in-app theme in both directions while
+  macOS stayed in Dark Mode.
+- The recording engine and compact UI are the same code that produced a valid
+  MP4 in the 0.2.0 build. A 2-second CLI recording with the release binary
+  produced a valid 2.2 s H.264 MP4 (1152×720, 59 frames, 0 dropped, 0 skipped).
+  The 0.1.0 app also showed **Ready** from the DMG; a new app-driven recording
+  was not made during this packaging pass.
 
 ## Remaining limits
 
-- 8K and 120/240 FPS remain hardware-dependent. The 0.1.0 measured limits still
-  apply: this Intel Mac cannot sustain 8K real time, and 120 FPS varies around
-  85–115 FPS at 1080p.
-- The maximum-quality shortcut and the desktop completion hand-off were not
-  re-exercised at every resolution; the normal ScreenCaptureKit path and
-  filename handling are verified.
+- 8K and 120/240 FPS remain hardware-dependent. This Intel Mac cannot sustain
+  8K real time, and 120 FPS varies around 85–115 FPS at 1080p.
+- The update check needs internet access and uses GitHub's unauthenticated API
+  (60 requests per hour per IP). Legend does not install the update itself.
+- Ad-hoc signing is not notarization. A downloaded copy may need **Open
+  Anyway**, and a rebuilt app can need the in-app **Repair** action.

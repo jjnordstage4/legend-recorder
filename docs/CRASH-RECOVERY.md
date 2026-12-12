@@ -1,6 +1,6 @@
 # Crash recovery — design plan (not implemented)
 
-Status: **not implemented** in 0.2.0. A crash, forced quit, power loss, or an
+Status: **not implemented** in 0.1.0. A crash, forced quit, power loss, or an
 interrupted finalization can leave a partial MP4. Legend does not currently
 repair it or detect it on the next launch. This document is a P2 plan, not a
 description of current behavior.

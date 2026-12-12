@@ -76,6 +76,7 @@ component Switch inherits Rectangle {
 component IconButton inherits Rectangle {
     in property <image> icon;
     in property <string> accessible-name;
+    in property <bool> badge: false;
     callback clicked();
 
     width: 22px;
@@ -88,6 +89,17 @@ component IconButton inherits Rectangle {
         height: parent.height;
         source: root.icon;
         image-fit: contain;
+    }
+
+    if root.badge : Rectangle {
+        x: root.width - 7px;
+        y: -1px;
+        width: 7px;
+        height: 7px;
+        border-radius: 3.5px;
+        background: Theme.switch-on;
+        border-width: 1px;
+        border-color: Theme.bg;
     }
 
     accessible-role: button;
@@ -446,6 +458,17 @@ export component MainWindow inherits Window {
     in property <string> last-summary: "";
     in property <string> app-version: "";
 
+    in-out property <bool> check-updates: true;
+    in property <bool> update-busy: false;
+    in property <bool> update-available: false;
+    in property <string> update-version: "";
+    in property <string> update-status: "";
+    in property <string> update-notes: "";
+    in property <string> update-release-url: "";
+    in property <string> update-dmg-url: "";
+    in property <string> update-checksum-url: "";
+    in property <string> update-dmg-name: "";
+
     in-out property <int> tab: 0;
 
     callback start-requested();
@@ -470,6 +493,10 @@ export component MainWindow inherits Window {
     callback settings-changed();
     callback open-last-recording();
     callback reveal-last-recording();
+    callback check-updates-requested();
+    callback download-update();
+    callback open-release-notes();
+    callback update-auto-changed(bool);
 
     VerticalLayout {
         padding: 12px;
@@ -510,6 +537,7 @@ export component MainWindow inherits Window {
             IconButton {
                 icon: @image-url("../../../Resources/icons/gearshape.png");
                 accessible-name: "Settings";
+                badge: root.update-available;
                 clicked => { root.tab = root.tab == 5 ? 0 : 5; }
             }
         }
@@ -1261,6 +1289,101 @@ export component MainWindow inherits Window {
                                 }
                             }
                         }
+                    }
+
+                    SectionTitle { text: "Updates"; }
+
+                    Card {
+                        VerticalLayout {
+                            padding: 12px;
+                            spacing: 8px;
+
+                            HorizontalLayout {
+                                spacing: 6px;
+
+                                Text {
+                                    text: "Legend " + root.app-version;
+                                    color: Theme.text;
+                                    font-size: 11px;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 1;
+                                }
+
+                                ActionButton {
+                                    text: root.update-busy ? "Checking…" : "Check now";
+                                    width: 76px;
+                                    height: 24px;
+                                    text-size: 9px;
+                                    enabled: !root.update-busy;
+                                    clicked => { root.check-updates-requested(); }
+                                }
+                            }
+
+                            if root.update-status != "" : Text {
+                                text: root.update-status;
+                                color: Theme.text-muted;
+                                font-size: 9px;
+                                wrap: word-wrap;
+                                max-lines: 3;
+                                overflow: elide;
+                            }
+
+                            if root.update-available : VerticalLayout {
+                                spacing: 6px;
+
+                                if root.update-notes != "" : Text {
+                                    text: root.update-notes;
+                                    color: Theme.text-muted;
+                                    font-size: 9px;
+                                    wrap: word-wrap;
+                                    max-lines: 4;
+                                    overflow: elide;
+                                }
+
+                                HorizontalLayout {
+                                    spacing: 6px;
+
+                                    ActionButton {
+                                        text: "Download " + root.update-version;
+                                        primary: true;
+                                        width: 118px;
+                                        height: 26px;
+                                        text-size: 9px;
+                                        enabled: !root.update-busy;
+                                        clicked => { root.download-update(); }
+                                    }
+
+                                    ActionButton {
+                                        text: "Release notes";
+                                        width: 84px;
+                                        height: 26px;
+                                        text-size: 9px;
+                                        clicked => { root.open-release-notes(); }
+                                    }
+                                }
+                            }
+
+                            Divider { }
+
+                            SettingRow {
+                                title: "Check automatically";
+                                detail: "Look for a new release when Legend opens.";
+                                checked: root.check-updates;
+                                enabled: !root.update-busy;
+                                toggled(value) => {
+                                    root.check-updates = value;
+                                    root.update-auto-changed(value);
+                                }
+                            }
+                        }
+                    }
+
+                    Text {
+                        text: "Update checks ask github.com for the latest release. No account, identifier, or recording data is sent.";
+                        color: Theme.text-muted;
+                        font-size: 9px;
+                        wrap: word-wrap;
                     }
 
                     SectionTitle { text: "Quality"; }

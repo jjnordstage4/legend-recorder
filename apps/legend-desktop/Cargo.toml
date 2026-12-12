@@ -11,6 +11,7 @@ legend-capabilities = { path = "../../crates/legend-capabilities" }
 legend-core = { path = "../../crates/legend-core" }
 legend-platform-macos = { path = "../../crates/legend-platform-macos" }
 legend-settings = { path = "../../crates/legend-settings" }
+legend-update = { path = "../../crates/legend-update" }
 slint.workspace = true
 
 [build-dependencies]

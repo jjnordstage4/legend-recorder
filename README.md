@@ -2,16 +2,20 @@
 
 > **Record freely. Run lightly.**
 
-Legend is a local-first, capability-driven screen recorder for macOS. Version 0.2
-is the customization release: record an entire display, a single window, or a
+Legend is a local-first, capability-driven screen recorder for macOS. Version 0.1
+is the first public release: record an entire display, a single window, or a
 precise rectangular area, with system audio and a microphone, from a compact
 light/dark UI, a compact recording HUD, or the headless CLI.
 
 The recorder is free for local use: no account, watermark, recording-time limit,
 upload, or paid feature gate is built into this code.
 
-## What's new in 0.2
+## What's new in 0.1
 
+- **In-app updates.** Legend asks GitHub for the latest release at launch (or
+  on demand in Settings), shows the release notes, downloads the DMG only when
+  asked, verifies its SHA-256, and opens the installer. Automatic checks can be
+  turned off.
 - **Light and dark modes** with a persisted appearance switch in the new gear
   Settings panel.
 - **A smaller 300×400 setup window** and a smaller 320×72 recording HUD that now
@@ -48,6 +52,7 @@ upload, or paid feature gate is built into this code.
 | Pause / resume with timestamp correction | Implemented; verified by a manual probe, not headless CI |
 | Compact 300×400 Slint setup window | Working; light and dark themes |
 | Floating always-on-top recording HUD | Working at 320×72 with live frame stats; hidden from capture by default |
+| In-app update check | Working: GitHub release check, release notes, verified DMG download |
 | Headless CLI | Working on macOS |
 | Custom DMG installer | Working: branded 800×508 Finder window, app + Applications target, custom icons, checksum |
 | macOS CI (Intel + Apple Silicon) | Workflow added in this audit and YAML-validated locally; not executed on GitHub here, and it does not exercise TCC recording |
@@ -97,6 +102,10 @@ the macOS 12.0–12.2 compatibility path remain release work.
   frames, with pause/resume and stop so the setup window can stay out of the way.
 - A gear Settings panel with light/dark mode, HUD privacy, open-video and
   reveal-in-Finder switches, plus a one-click maximum-quality setup.
+- A Settings → Updates panel that checks GitHub at launch or on demand, shows
+  release notes, and downloads the DMG only on request. Automatic checks can be
+  turned off; downloads are checked against the published SHA-256 before the
+  installer opens.
 - Settings validated against the current machine before recording: permission,
   display presence, source window/area validity, codec availability, hardware
   support, audio availability, frame rate vs. refresh rate, output folder, free
@@ -167,7 +176,7 @@ cargo run -p legend-cli -- inspect ~/Movies/Legend/Recording.mp4
 # Build a double-clickable app bundle at dist/Legend.app
 scripts/build-app.sh
 
-# Build the branded installer at dist/Legend-Recorder-0.2.0.dmg
+# Build the branded installer at dist/Legend-Recorder-0.1.0.dmg
 scripts/build-dmg.sh
 ```
 
@@ -221,8 +230,8 @@ scripts/build-dmg.sh --inspect    # leave the writable image mounted for review
 
 Outputs:
 
-- `dist/Legend-Recorder-0.2.0.dmg`
-- `dist/Legend-Recorder-0.2.0.dmg.sha256`
+- `dist/Legend-Recorder-0.1.0.dmg`
+- `dist/Legend-Recorder-0.1.0.dmg.sha256`
 
 ## Versioning
 
@@ -238,9 +247,8 @@ scripts/bump-version.sh 0.1.7    # explicit version
 
 The script updates `Cargo.toml`, `Cargo.lock`, `packaging/macos/Info.plist`
 (including a monotonic `CFBundleVersion`), and the artifact names in this
-README. The current app version is **0.2.0**; no 0.2.0 artifact has been
-published yet, and the published release remains v0.1.0 until a new build is
-prepared and authorized.
+README. The current app version is **0.1.0**, and **v0.1.0** is the current
+public release.
 
 The DMG artwork source lives in `packaging/dmg/background.html`.
 `Resources/AppIcon-source.png` is the supplied 1254×1254 raster, and
@@ -272,8 +280,9 @@ relevant texts under `LICENSES/`. See `LICENSING.md` and
 
 `PRIVACY.md` documents the verified local-only data flow: screen pixels and
 optional audio are written to the chosen local MP4, settings live under
-`~/Library/Application Support/Legend`, and there is no telemetry, account,
-upload, or update client in this codebase.
+`~/Library/Application Support/Legend`, and there is no telemetry, account, or
+upload. The only network request is the optional update check to
+`api.github.com`; it sends no recording, account, or device data.
 
 ## Architecture
 
@@ -286,6 +295,7 @@ crates/
   legend-settings/        Typed settings, validation, versioned TOML profiles
   legend-capabilities/    Native report -> shared CapabilitySnapshot
   legend-platform-macos/  Safe Rust wrapper + Objective-C ScreenCaptureKit shim
+  legend-update/          GitHub release check, version compare, verified DMG download
 packaging/macos/          Info.plist and bundle metadata
 packaging/dmg/            Installer artwork sources and rendered Finder background
 Resources/                App icon source, rounded master, PNG, and compiled .icns
@@ -402,7 +412,7 @@ The pause probe is checked in as an ignored manual test:
   verified that 1.5 s of paused time was excluded (4.64 s wall clock produced a
   2.53 s MP4). It records the real display, so it is an ignored test rather than
   headless CI coverage.
-- The 0.2 compact setup window, Settings panel, light/dark themes, and smaller
+- The 0.1 compact setup window, Settings panel, light/dark themes, and smaller
   320×72 HUD were launched and visually inspected on this machine. The
   maximum-quality shortcut and the desktop completion hand-off were not
   exercised through a full desktop recording because the ad-hoc rebuild no
@@ -411,6 +421,9 @@ The pause probe is checked in as an ignored manual test:
 - Ad-hoc code signing only by default; Developer ID signing and notarization are
   separate release steps that `build-app.sh`/`build-dmg.sh` do not perform unless
   an identity is supplied. The DMG is not a notarized public download.
+- Update checks need internet access and use GitHub's unauthenticated API
+  (60 requests per hour per IP). Legend does not install an update by itself: it
+  downloads the DMG after a click, verifies the published SHA-256, and opens it.
 - Licensing needs owner confirmation: Legend's own code is MIT/Apache-2.0, but
   the Slint UI is tri-licensed and the distributed binary must comply with one
   of its licenses. See `LICENSING.md`; the About tab carries the Slint credit.
@@ -437,8 +450,7 @@ cargo test --workspace
 ```
 
 `legend-capabilities` has a native integration test that reads the real machine
-inventory; it does not prompt for permissions. The workspace currently has 46
-passing tests plus one ignored manual pause probe.
+inventory; it does not prompt for permissions. The workspace currently has 59 passing tests plus one ignored manual pause probe.
 
 ## Roadmap
 

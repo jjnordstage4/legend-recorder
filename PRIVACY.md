@@ -1,9 +1,10 @@
 # Privacy and data handling
 
 Legend Recorder is local-first. The codebase contains no account system,
-telemetry, analytics, crash uploader, cloud storage, or network client. This
-document describes what the current code actually does; it is not a marketing
-promise about future versions.
+telemetry, analytics, crash uploader, or cloud storage. The only network
+request is the update check described below. This document describes what the
+current code actually does; it is not a marketing promise about future
+versions.
 
 ## What is captured
 
@@ -25,8 +26,9 @@ capture records only the selected window.
   `~/Library/Application Support/Legend/profiles.toml`.
 
   It stores capture mode, display/window/area selection, codec, FPS, bitrate,
-  audio flags, microphone id, output folder, and filename template. It does not
-  store captured pixels, audio, or recording contents.
+  audio flags, microphone id, output folder, filename template, and whether to
+  check for updates at launch. It does not store captured pixels, audio, or
+  recording contents.
 - **Permissions:** macOS stores Screen Recording and Microphone decisions in
   TCC, outside Legend. The Repair action runs `tccutil reset ScreenCapture` for
   Legend's own bundle id and then asks macOS again.
@@ -35,8 +37,23 @@ capture records only the selected window.
 
 ## Network activity
 
-There is no HTTP, WebSocket, upload, or telemetry code in Legend's Rust or
-Objective-C sources. The app does not check for updates. If the user later
+Legend makes one kind of network request: an update check to
+`https://api.github.com/repos/jjnordstage4/legend-recorder/releases/latest`.
+
+- It runs at launch when **Settings → Updates → Check automatically** is on, and
+  whenever the user presses **Check now**.
+- The request carries the standard GitHub API headers and the app's version in
+  its user agent. It sends no account, device identifier, recording, settings,
+  or telemetry data.
+- The response is the public release metadata: version, release notes, and
+  download links. Legend shows this in Settings.
+- A download starts only after the user presses **Download**. Legend saves the
+  DMG to `~/Downloads`, checks it against the SHA-256 published with the
+  release, and opens it only if the hash matches.
+- Turning off automatic checks stops the launch request. A manual check still
+  contacts GitHub when the user asks for it.
+
+There is no WebSocket, upload, analytics, or tracking code. If the user later
 shares or syncs the output folder with another service, that is outside Legend.
 
 ## Permissions and control
@@ -64,6 +81,7 @@ redact content. Review the selected display/window/area before recording.
 
 ## Third parties
 
-The desktop UI uses Slint; the capture backend uses Apple frameworks. See
-`THIRD_PARTY_NOTICES.md` and `LICENSING.md`. No third-party SDK in this
-repository is configured for analytics or tracking.
+The desktop UI uses Slint; the capture backend uses Apple frameworks; update
+metadata and downloads come from GitHub. See `THIRD_PARTY_NOTICES.md` and
+`LICENSING.md`. No third-party SDK in this repository is configured for
+analytics or tracking.

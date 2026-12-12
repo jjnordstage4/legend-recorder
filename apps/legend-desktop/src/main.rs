@@ -5,6 +5,7 @@ use std::time::Duration;
 use slint::{CloseRequestResponse, ComponentHandle, Timer, TimerMode};
 
 mod controller;
+mod updates;
 
 slint::include_modules!();
 
@@ -263,6 +264,43 @@ fn main() -> anyhow::Result<()> {
     }
 
     {
+        let weak = ui.as_weak();
+        ui.on_check_updates_requested(move || {
+            if let Some(ui) = weak.upgrade() {
+                updates::spawn_check(&ui, env!("CARGO_PKG_VERSION"));
+            }
+        });
+    }
+
+    {
+        let weak = ui.as_weak();
+        ui.on_download_update(move || {
+            if let Some(ui) = weak.upgrade() {
+                updates::spawn_download(&ui);
+            }
+        });
+    }
+
+    {
+        let weak = ui.as_weak();
+        ui.on_open_release_notes(move || {
+            if let Some(ui) = weak.upgrade() {
+                updates::open_release_page(&ui);
+            }
+        });
+    }
+
+    {
+        let controller = controller.clone();
+        let weak = ui.as_weak();
+        ui.on_update_auto_changed(move |enabled| {
+            if let Some(ui) = weak.upgrade() {
+                controller.borrow_mut().set_auto_update_check(&ui, enabled);
+            }
+        });
+    }
+
+    {
         let controller = controller.clone();
         let weak = ui.as_weak();
         hud.on_stop_requested(move || {
@@ -355,6 +393,13 @@ fn main() -> anyhow::Result<()> {
                 let _ = slint::quit_event_loop();
             }
         });
+    }
+
+    // A non-blocking launch check keeps updates visible without delaying the
+    // window. The Settings switch turns it off and the request carries no
+    // account or recording data.
+    if ui.get_check_updates() {
+        updates::spawn_check(&ui, env!("CARGO_PKG_VERSION"));
     }
 
     // Apply the persisted theme once the native window exists, so its title
