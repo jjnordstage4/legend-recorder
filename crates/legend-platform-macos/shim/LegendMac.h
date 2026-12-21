@@ -137,6 +137,13 @@ int legend_recorder_set_stream_bitrate(void *recorder, uint32_t bitrate_bps);
  * frame rate outside 5-60 FPS. */
 int legend_recorder_set_stream_fps(void *recorder, uint32_t fps);
 
+/* Change the capture frame-rate cap while recording (Frame Guard). The new cap
+ * updates ScreenCaptureKit's minimumFrameInterval so the screen capture
+ * composites and delivers fewer frames at the source, slows the pacing timer
+ * in balanced mode, and caps incoming frames in low-impact mode. Returns 0 on
+ * success, -1 for a null handle, and -4 for a frame rate outside 1-240 FPS. */
+int legend_recorder_set_capture_fps(void *recorder, uint32_t fps);
+
 /* Stop and remove the configured live encoder. Returns 0 on success, -1 for a
  * null handle, or -2 while a recording is active. */
 int legend_recorder_clear_stream(void *recorder);
@@ -145,6 +152,16 @@ int legend_recorder_clear_stream(void *recorder);
  * recording continues at full quality; the next start configures live again.
  * Returns 0 on success or -1 for a null handle. */
 int legend_recorder_suspend_stream(void *recorder);
+
+/* Global recording hotkeys, registered with Carbon RegisterEventHotKey. They
+ * work while another app is frontmost and need no Accessibility permission.
+ * The handler runs on the main thread with action 1 = toggle recording
+ * (Option-Command-R) or 2 = pause/resume (Option-Command-P). The handler
+ * pointer must stay valid until legend_hotkeys_unregister is called.
+ * legend_hotkeys_register returns 0 when both hotkeys are active. */
+typedef void (*LegendHotkeyHandler)(uint32_t action);
+int legend_hotkeys_register(LegendHotkeyHandler handler);
+void legend_hotkeys_unregister(void);
 
 #ifdef __cplusplus
 }

@@ -92,8 +92,12 @@ extern "C" {
     fn legend_recorder_request_keyframe(recorder: *mut c_void);
     fn legend_recorder_set_stream_bitrate(recorder: *mut c_void, bitrate_bps: u32) -> c_int;
     fn legend_recorder_set_stream_fps(recorder: *mut c_void, fps: u32) -> c_int;
+    fn legend_recorder_set_capture_fps(recorder: *mut c_void, fps: u32) -> c_int;
     fn legend_recorder_clear_stream(recorder: *mut c_void) -> c_int;
     fn legend_recorder_suspend_stream(recorder: *mut c_void) -> c_int;
+
+    fn legend_hotkeys_register(handler: extern "C" fn(u32)) -> c_int;
+    fn legend_hotkeys_unregister();
 
     fn legend_keychain_set(
         service: *const c_char,
@@ -267,6 +271,20 @@ pub fn apply_app_appearance(dark: bool) {
 /// state at call time.
 pub fn request_microphone_permission() -> bool {
     unsafe { legend_request_microphone_permission() != 0 }
+}
+
+/// Register Legend's two global recording hotkeys: Option-Command-R toggles
+/// recording and Option-Command-P pauses or resumes. Carbon hotkeys work while
+/// another app is frontmost and need no Accessibility permission. The handler
+/// runs on the main thread with action 1 (record) or 2 (pause). Returns true
+/// when both hotkeys were registered.
+pub fn register_hotkeys(handler: extern "C" fn(u32)) -> bool {
+    unsafe { legend_hotkeys_register(handler) == 0 }
+}
+
+/// Release the global hotkeys registered by [`register_hotkeys`].
+pub fn unregister_hotkeys() {
+    unsafe { legend_hotkeys_unregister() }
 }
 
 #[derive(Debug, Deserialize)]
@@ -571,6 +589,12 @@ impl MacRecorder {
         Ok(())
     }
 
+    /// Change the capture frame-rate cap while recording (Frame Guard).
+    /// Returns true when the native recorder accepted the new rate.
+    pub fn set_capture_fps(&self, fps: u32) -> bool {
+        unsafe { legend_recorder_set_capture_fps(self.handle, fps) == 0 }
+    }
+
     pub fn status(&self) -> BackendStatus {
         let json = unsafe { take_string(legend_recorder_snapshot_json(self.handle)) };
         let Some(json) = json else {
@@ -661,6 +685,19 @@ mod tests {
         end_recording_activity();
         let snapshot = performance_snapshot().unwrap();
         assert_eq!(snapshot.recording_activity, "none");
+    }
+
+    extern "C" fn noop_hotkey(_action: u32) {}
+
+    #[test]
+    fn global_hotkeys_register_and_unregister_repeatedly() {
+        // Registering twice is idempotent, and unregistering twice is safe.
+        // This uses the process's Carbon application target; it does not press
+        // any key or need Accessibility permission.
+        assert!(register_hotkeys(noop_hotkey));
+        assert!(register_hotkeys(noop_hotkey));
+        unregister_hotkeys();
+        unregister_hotkeys();
     }
 
     #[test]

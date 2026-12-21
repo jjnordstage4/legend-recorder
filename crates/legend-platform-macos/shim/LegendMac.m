@@ -9,6 +9,7 @@
 #import <AVFoundation/AVFoundation.h>
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #import <VideoToolbox/VideoToolbox.h>
+#import <Carbon/Carbon.h>
 
 #import <math.h>
 #import <stdlib.h>
@@ -1902,6 +1903,13 @@ API_AVAILABLE(macos(12.3))
 @property (nonatomic, assign) BOOL includeCursor;
 @property (nonatomic, assign) BOOL excludeOwnWindows;
 @property (nonatomic, assign) BOOL lowImpact;
+/// Capture frame-rate cap set by Frame Guard at runtime. Zero means the
+/// requested session FPS. Lowering it makes ScreenCaptureKit composite and
+/// deliver fewer frames at the source and slows the pacing timer.
+@property (nonatomic, assign) uint32_t captureFps;
+/// The active stream configuration, kept so a runtime FPS cap can update
+/// minimumFrameInterval through updateConfiguration:completionHandler:.
+@property (nonatomic, strong) SCStreamConfiguration *streamConfiguration;
 @property (nonatomic, assign) int hardwareMode;
 @property (nonatomic, assign) BOOL paused;
 @property (nonatomic, assign) BOOL sessionStarted;
@@ -2026,6 +2034,8 @@ API_AVAILABLE(macos(12.3))
         self.outWidth = width & ~1u;
         self.outHeight = height & ~1u;
         self.fps = fps;
+        self.captureFps = 0;
+        self.streamConfiguration = nil;
         self.codec = codec;
         self.hardwareMode = hardwareMode;
         self.captureSystemAudio = systemAudio;
@@ -2312,6 +2322,7 @@ API_AVAILABLE(macos(12.3))
             return;
         }
 
+        self.streamConfiguration = configuration;
         self.stream = [[SCStream alloc] initWithFilter:filter configuration:configuration delegate:self];
         NSError *outputError = nil;
         if (![self.stream addStreamOutput:self
@@ -2455,6 +2466,16 @@ API_AVAILABLE(macos(12.3))
     return YES;
 }
 
+/// The capture rate in effect now: the requested FPS unless Frame Guard set a
+/// lower cap. A cap above the requested rate is ignored.
+- (uint32_t)effectiveCaptureFps {
+    uint32_t cap = self.captureFps;
+    if (cap == 0 || cap > self.fps) {
+        return self.fps;
+    }
+    return cap;
+}
+
 /// ScreenCaptureKit only emits idle samples when it thinks the screen is
 /// static, and the interval between them is not guaranteed to match the
 /// requested frame rate. A lightweight timer fills those gaps from the last
@@ -2462,7 +2483,7 @@ API_AVAILABLE(macos(12.3))
 /// to whatever rate SCK happens to deliver.
 - (void)startFramePacer {
     [self stopFramePacer];
-    uint32_t fps = self.fps;
+    uint32_t fps = [self effectiveCaptureFps];
     if (fps == 0 || self.lowImpact) {
         // Low-impact mode appends only frames ScreenCaptureKit reports when
         // the screen changes. Static screens do no duplicate encoding work,
@@ -2516,7 +2537,11 @@ API_AVAILABLE(macos(12.3))
             return;
         }
 
-        CMTime next = CMTimeAdd(self.lastVideoPts, CMTimeMake(1, (int32_t)self.fps));
+        uint32_t captureFps = [self effectiveCaptureFps];
+        if (captureFps == 0) {
+            return;
+        }
+        CMTime next = CMTimeAdd(self.lastVideoPts, CMTimeMake(1, (int32_t)captureFps));
         NSTimeInterval recorded = CMTimeGetSeconds(CMTimeSubtract(next, self.sessionStart));
         NSTimeInterval elapsed = [NSProcessInfo processInfo].systemUptime - self.startedUptime;
         elapsed -= self.totalPausedSeconds;
@@ -2603,12 +2628,17 @@ API_AVAILABLE(macos(12.3))
         CVPixelBufferRelease(self.lastPixelBuffer);
         self.lastPixelBuffer = samplePixelBuffer;
 
-        // Cap real content at the requested frame rate. ScreenCaptureKit can
+        // Cap real content at the current capture rate. ScreenCaptureKit can
         // deliver at display refresh (for example 60 Hz) while recording at
-        // 30 FPS; dropping near-duplicates keeps the MP4 cadence correct and
-        // avoids extra live-encoder work. The frame pacer fills idle gaps.
+        // 30 FPS, and Frame Guard can lower the cap to 75% steps while the Mac
+        // is busy; dropping near-duplicates keeps the MP4 cadence correct and
+        // avoids extra encoder work. The frame pacer fills idle gaps.
+        uint32_t captureFps = [self effectiveCaptureFps];
+        if (captureFps == 0) {
+            captureFps = self.fps;
+        }
         if (CMTIME_IS_VALID(self.lastVideoPts)) {
-            CMTime interval = CMTimeMake(1, (int32_t)self.fps);
+            CMTime interval = CMTimeMake(1, (int32_t)captureFps);
             CMTime minGap = CMTimeMultiplyByFloat64(interval, 0.72);
             CMTime earliest = CMTimeAdd(self.lastVideoPts, minGap);
             if (CMTimeCompare(adjusted, earliest) < 0) {
@@ -2983,6 +3013,7 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
         snapshot[@"frames_dropped"] = @(self.framesDropped);
         snapshot[@"frames_skipped"] = @(self.framesSkipped);
         snapshot[@"audio_frames"] = @(self.audioFrames);
+        snapshot[@"capture_fps"] = @([self effectiveCaptureFps]);
         snapshot[@"path"] = self.path ?: @"";
 
         NSTimeInterval duration = 0;
@@ -3133,6 +3164,44 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     return 0;
 }
 
+/// Change the capture frame-rate cap while recording (Frame Guard). Updating
+/// ScreenCaptureKit's configuration lowers the source capture rate itself, so
+/// less GPU compositing and CPU work happens while the Mac is busy. In
+/// balanced mode the pacing timer switches to the new cadence so the MP4
+/// timeline keeps real time. Returns 0 on success or -4 for a bad rate.
+- (int)applyCaptureFps:(uint32_t)fps {
+    if (fps < 1 || fps > 240) {
+        return -4;
+    }
+    SCStreamConfiguration *configuration = nil;
+    SCStream *stream = nil;
+    BOOL restartPacer = NO;
+    @synchronized(self) {
+        if (self.captureFps == fps) {
+            return 0;
+        }
+        self.captureFps = fps;
+        configuration = self.streamConfiguration;
+        stream = self.stream;
+        if (configuration) {
+            configuration.minimumFrameInterval = CMTimeMake(1, (int32_t)fps);
+        }
+        restartPacer = !self.lowImpact && self.state == LRStateRecording && self.paceTimer != nil;
+    }
+    if (stream && configuration) {
+        [stream updateConfiguration:configuration completionHandler:^(NSError *error) {
+            if (error && getenv("LEGEND_DEBUG")) {
+                fprintf(stderr, "legend: capture fps update failed: %s\n",
+                        (error.localizedDescription ?: @"unknown").UTF8String);
+            }
+        }];
+    }
+    if (restartPacer) {
+        [self startFramePacer];
+    }
+    return 0;
+}
+
 - (void)prepareForFree {
     legend_end_recording_activity();
     BOOL active = NO;
@@ -3147,6 +3216,8 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     [self.streamAudio invalidate];
     self.streamEncoder = nil;
     self.streamAudio = nil;
+    self.streamConfiguration = nil;
+    self.captureFps = 0;
 }
 
 @end
@@ -3311,4 +3382,107 @@ int legend_recorder_suspend_stream(void *handle) {
     }
     LegendRecorder *recorder = (__bridge LegendRecorder *)handle;
     return [recorder suspendStream];
+}
+
+int legend_recorder_set_capture_fps(void *handle, uint32_t fps) {
+    if (!handle) {
+        return -1;
+    }
+    LegendRecorder *recorder = (__bridge LegendRecorder *)handle;
+    return [recorder applyCaptureFps:fps];
+}
+
+#pragma mark - Global hotkeys
+
+static LegendHotkeyHandler LegendHotkeyCallback = NULL;
+static EventHotKeyRef LegendHotkeyRecord = NULL;
+static EventHotKeyRef LegendHotkeyPause = NULL;
+static EventHandlerRef LegendHotkeyHandlerRef = NULL;
+
+static OSStatus LegendHotkeyEvent(EventHandlerCallRef nextHandler, EventRef event, void *userData) {
+    (void)nextHandler;
+    (void)userData;
+    EventHotKeyID hotkeyID;
+    if (GetEventParameter(event,
+                          kEventParamDirectObject,
+                          typeEventHotKeyID,
+                          NULL,
+                          sizeof(hotkeyID),
+                          NULL,
+                          &hotkeyID) != noErr) {
+        return noErr;
+    }
+    LegendHotkeyHandler handler = LegendHotkeyCallback;
+    if (handler && (hotkeyID.id == 1 || hotkeyID.id == 2)) {
+        handler(hotkeyID.id);
+    }
+    return noErr;
+}
+
+int legend_hotkeys_register(LegendHotkeyHandler handler) {
+    if (!handler) {
+        return -1;
+    }
+    if (LegendHotkeyHandlerRef) {
+        LegendHotkeyCallback = handler;
+        return 0;
+    }
+    EventTypeSpec eventType = {kEventClassKeyboard, kEventHotKeyPressed};
+    OSStatus status = InstallApplicationEventHandler(&LegendHotkeyEvent,
+                                                     1,
+                                                     &eventType,
+                                                     NULL,
+                                                     &LegendHotkeyHandlerRef);
+    if (status != noErr) {
+        LegendHotkeyHandlerRef = NULL;
+        return -1;
+    }
+    EventHotKeyID recordID = {'Lgnd', 1};
+    EventHotKeyID pauseID = {'Lgnd', 2};
+    // Option-Command-R toggles recording; Option-Command-P pauses or resumes.
+    // Carbon hotkeys are system-wide and do not need Accessibility access.
+    status = RegisterEventHotKey(kVK_ANSI_R,
+                                 optionKey | cmdKey,
+                                 recordID,
+                                 GetApplicationEventTarget(),
+                                 0,
+                                 &LegendHotkeyRecord);
+    if (status != noErr) {
+        LegendHotkeyRecord = NULL;
+        RemoveEventHandler(LegendHotkeyHandlerRef);
+        LegendHotkeyHandlerRef = NULL;
+        return -1;
+    }
+    status = RegisterEventHotKey(kVK_ANSI_P,
+                                 optionKey | cmdKey,
+                                 pauseID,
+                                 GetApplicationEventTarget(),
+                                 0,
+                                 &LegendHotkeyPause);
+    if (status != noErr) {
+        LegendHotkeyPause = NULL;
+        UnregisterEventHotKey(LegendHotkeyRecord);
+        LegendHotkeyRecord = NULL;
+        RemoveEventHandler(LegendHotkeyHandlerRef);
+        LegendHotkeyHandlerRef = NULL;
+        return -1;
+    }
+    LegendHotkeyCallback = handler;
+    return 0;
+}
+
+void legend_hotkeys_unregister(void) {
+    if (LegendHotkeyRecord) {
+        UnregisterEventHotKey(LegendHotkeyRecord);
+        LegendHotkeyRecord = NULL;
+    }
+    if (LegendHotkeyPause) {
+        UnregisterEventHotKey(LegendHotkeyPause);
+        LegendHotkeyPause = NULL;
+    }
+    if (LegendHotkeyHandlerRef) {
+        RemoveEventHandler(LegendHotkeyHandlerRef);
+        LegendHotkeyHandlerRef = NULL;
+    }
+    LegendHotkeyCallback = NULL;
 }

@@ -32,6 +32,7 @@ fn main() {
         "AVFoundation",
         "VideoToolbox",
         "ScreenCaptureKit",
+        "Carbon",
     ] {
         println!("cargo:rustc-link-lib=framework={framework}");
     }

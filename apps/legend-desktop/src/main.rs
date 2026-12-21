@@ -1,5 +1,6 @@
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use slint::{CloseRequestResponse, ComponentHandle, Timer, TimerMode};
@@ -8,6 +9,23 @@ mod controller;
 mod updates;
 
 slint::include_modules!();
+
+/// Global hotkey actions set by the Carbon handler and collected by the UI
+/// timer. Bit 0 toggles recording, bit 1 pauses or resumes.
+const HOTKEY_RECORD: u32 = 1;
+const HOTKEY_PAUSE: u32 = 2;
+static HOTKEY_ACTIONS: AtomicU32 = AtomicU32::new(0);
+
+/// Runs on the main thread from the Carbon hotkey handler. It must stay tiny:
+/// record the action and let the UI timer perform it with the UI state.
+extern "C" fn on_hotkey(action: u32) {
+    let bit = match action {
+        1 => HOTKEY_RECORD,
+        2 => HOTKEY_PAUSE,
+        _ => return,
+    };
+    HOTKEY_ACTIONS.fetch_or(bit, Ordering::SeqCst);
+}
 
 fn main() -> anyhow::Result<()> {
     let ui = MainWindow::new()?;
@@ -441,6 +459,32 @@ fn main() -> anyhow::Result<()> {
                 controller.borrow_mut().poll_screen_permission(&ui);
             }
             controller.borrow_mut().tick(&ui, &hud);
+
+            // Global hotkeys (Option-Command-R and Option-Command-P) are
+            // drained here so they use the same validated start/stop paths as
+            // the buttons. The Carbon handler itself only sets a flag.
+            let actions = HOTKEY_ACTIONS.swap(0, Ordering::SeqCst);
+            if actions != 0 {
+                let mut ctl = controller.borrow_mut();
+                if actions & HOTKEY_RECORD != 0 {
+                    if ctl.is_recording() {
+                        if let Err(error) = ctl.stop() {
+                            ui.set_error_text(error.into());
+                        }
+                    } else if !ctl.is_finalizing() {
+                        if let Err(error) = ctl.start_from_ui(&ui) {
+                            ui.set_recording(false);
+                            ui.set_error_text(error.into());
+                        }
+                    }
+                }
+                if actions & HOTKEY_PAUSE != 0 && ctl.can_toggle_pause() {
+                    if let Err(error) = ctl.toggle_pause() {
+                        ui.set_error_text(error.into());
+                    }
+                }
+            }
+
             if controller.borrow().should_exit() {
                 let _ = slint::quit_event_loop();
             }
@@ -459,7 +503,15 @@ fn main() -> anyhow::Result<()> {
         legend_platform_macos::apply_app_appearance(false);
     })?;
 
+    // System-wide hotkeys work while another app is frontmost and need no
+    // Accessibility access. Option-Command-R toggles recording;
+    // Option-Command-P pauses or resumes.
+    if !legend_platform_macos::register_hotkeys(on_hotkey) {
+        eprintln!("legend: global hotkeys could not be registered");
+    }
+
     ui.run()?;
+    legend_platform_macos::unregister_hotkeys();
     drop(timer);
     Ok(())
 }

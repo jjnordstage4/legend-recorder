@@ -12,9 +12,10 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use legend_sysguard::LoadSampler;
+
 use crate::destination::StreamDestination;
 use crate::flv;
-use crate::load::CpuLoadSampler;
 use crate::queue::{MediaQueue, QueueLimits};
 use crate::rtmp::{RtmpError, RtmpPublisher, RtmpTimeouts};
 use crate::tap::{EncodedKind, EncodedSample, StreamTap};
@@ -336,6 +337,8 @@ pub struct LiveStatus {
     pub fps_changes: u64,
     /// Local CPU busy percentage from the latest load sample (0 when unknown).
     pub system_busy_percent: u32,
+    /// Local GPU busy percentage from the latest load sample (0 when unknown).
+    pub system_gpu_percent: u32,
     pub last_error: Option<String>,
 }
 
@@ -362,6 +365,7 @@ impl Default for LiveStatus {
             configured_fps: 0,
             fps_changes: 0,
             system_busy_percent: 0,
+            system_gpu_percent: 0,
             last_error: None,
         }
     }
@@ -598,10 +602,11 @@ fn run_worker(
     let mut governor = config
         .load_balance
         .map(|balance| LoadGovernor::new(balance, Instant::now()));
-    let mut load_sampler = governor.as_ref().map(|_| CpuLoadSampler::new());
+    let mut load_sampler = governor.as_ref().map(|_| LoadSampler::new());
     let mut bitrate_changes: u64 = 0;
     let mut fps_changes: u64 = 0;
     let mut last_busy_percent: u32 = 0;
+    let mut last_gpu_percent: u32 = 0;
     let mut last_load_dropped_video: u64 = 0;
     let mut pending_load_congestion = false;
     let mut next_load_check = Instant::now() + Duration::from_millis(500);
@@ -798,14 +803,23 @@ fn run_worker(
                 let now = Instant::now();
                 if now >= next_load_check {
                     next_load_check = now + Duration::from_millis(500);
-                    let busy = load_sampler.as_mut().and_then(CpuLoadSampler::sample);
-                    let busy_percent = busy
-                        .map(|fraction| (fraction * 100.0).round().clamp(0.0, 100.0) as u32)
-                        .unwrap_or(0);
-                    if busy_percent != last_busy_percent {
+                    // The C probe in legend-sysguard returns CPU and GPU busy
+                    // percentages. The governor yields to the higher of the
+                    // two, so a GPU-bound game slows the live encoder just as
+                    // a CPU-bound app does.
+                    let sample = load_sampler
+                        .as_mut()
+                        .map(LoadSampler::sample)
+                        .unwrap_or_default();
+                    let busy = sample.busy_fraction();
+                    let busy_percent = sample.cpu_whole().unwrap_or(0);
+                    let gpu_percent = sample.gpu_whole().unwrap_or(0);
+                    if busy_percent != last_busy_percent || gpu_percent != last_gpu_percent {
                         last_busy_percent = busy_percent;
+                        last_gpu_percent = gpu_percent;
                         update_status(&shared, |status| {
                             status.system_busy_percent = busy_percent;
+                            status.system_gpu_percent = gpu_percent;
                         });
                     }
                     let dropped_since = queue.dropped_video() > last_load_dropped_video;

@@ -23,6 +23,7 @@ use legend_settings::{
     LIVE_MIN_AUDIO_BITRATE_KBPS, LIVE_MIN_FPS as LIVE_SETTINGS_MIN_FPS,
     LIVE_MIN_KEYFRAME_INTERVAL_SECS, MAX_FPS, MAX_RESOLUTION_DIMENSION, MIN_RESOLUTION_DIMENSION,
 };
+use legend_sysguard::{FrameGuard, FrameGuardConfig, LoadSampler, ThermalState};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 use crate::{HudWindow, MainWindow};
@@ -33,6 +34,22 @@ const LIVE_KEYCHAIN_SERVICE: &str = "so.legend.recorder.live";
 
 fn live_keychain_account(profile: &str) -> String {
     format!("live-stream-key:{profile}")
+}
+
+/// Values shown by the load meters. Kept so the UI is written only when a
+/// value changes, never on every timer tick.
+#[derive(Default, PartialEq)]
+struct StatsView {
+    cpu_text: String,
+    gpu_text: String,
+    memory_text: String,
+    thermal_text: String,
+    cpu_level: f32,
+    gpu_level: f32,
+    memory_level: f32,
+    thermal_level: f32,
+    thermal_warn: bool,
+    status_text: String,
 }
 
 /// Encoded samples and the live frame channel, handed to `LiveSession` only
@@ -68,6 +85,14 @@ pub struct Controller {
     launch_notice: String,
     last_permission_poll: Instant,
     live_test: Option<Receiver<Result<(), String>>>,
+    load_sampler: LoadSampler,
+    frame_guard: Option<FrameGuard>,
+    last_stats_at: Instant,
+    last_stats_view: StatsView,
+    thermal_state: ThermalState,
+    low_power_mode: bool,
+    guard_text: String,
+    auto_stop_note: String,
 }
 
 impl Controller {
@@ -122,6 +147,17 @@ impl Controller {
             launch_notice: load_notice,
             last_permission_poll: Instant::now(),
             live_test: None,
+            load_sampler: LoadSampler::new(),
+            frame_guard: None,
+            // Forces the first tick to fill the meters right away.
+            last_stats_at: Instant::now()
+                .checked_sub(Duration::from_secs(5))
+                .unwrap_or_else(Instant::now),
+            last_stats_view: StatsView::default(),
+            thermal_state: ThermalState::Unknown,
+            low_power_mode: false,
+            guard_text: String::new(),
+            auto_stop_note: String::new(),
         })
     }
 
@@ -333,6 +369,11 @@ impl Controller {
         ui.set_live_test_busy(false);
         ui.set_live_active(false);
         ui.set_low_impact(self.settings.performance.low_impact);
+        ui.set_guard_enabled(self.settings.performance.guard_enabled);
+        ui.set_pinned(self.settings.ui.always_on_top);
+        ui.set_auto_stop_minutes(self.settings.output.auto_stop_minutes.min(1440) as i32);
+        ui.set_guard_active(false);
+        ui.set_guard_text("".into());
         self.live_test = None;
 
         ui.set_hardware_preferred(!matches!(
@@ -358,6 +399,7 @@ impl Controller {
         ui.set_check_updates(self.settings.ui.check_updates_on_launch);
         ui.set_status_line(self.status_line(permission_granted).into());
         self.refresh_preflight(ui);
+        self.refresh_system(ui, false, false, true);
 
         if !self.launch_notice.is_empty() {
             ui.set_notice_text(self.launch_notice.clone().into());
@@ -436,6 +478,9 @@ impl Controller {
             HardwarePreference::Auto
         };
         self.settings.performance.low_impact = ui.get_low_impact();
+        self.settings.performance.guard_enabled = ui.get_guard_enabled();
+        self.settings.ui.always_on_top = ui.get_pinned();
+        self.settings.output.auto_stop_minutes = ui.get_auto_stop_minutes().clamp(0, 1440) as u32;
         self.settings.live.enabled = ui.get_live_enabled();
         self.settings.live.server_url = ui.get_live_server_url().trim().to_string();
         self.settings.live.preset = Self::live_preset_from_index(ui.get_live_preset_index());
@@ -582,6 +627,20 @@ impl Controller {
             .start(plan.clone())
             .map_err(|error| format!("Recording could not start: {error}"))?;
 
+        // Frame Guard starts at the user's frame rate. The first overloaded
+        // sample steps the capture rate down; a calm stretch restores it.
+        self.frame_guard = if self.settings.performance.guard_enabled {
+            Some(FrameGuard::new(
+                FrameGuardConfig::for_target(plan.fps),
+                Instant::now(),
+            ))
+        } else {
+            None
+        };
+        self.auto_stop_note.clear();
+        ui.set_guard_active(false);
+        ui.set_guard_text("".into());
+
         if let Some(live_start) = live_start {
             let keyframe = self.session.backend().keyframe_handle();
             let bitrate = self.session.backend().keyframe_handle();
@@ -652,6 +711,16 @@ impl Controller {
 
     pub fn tick(&mut self, ui: &MainWindow, hud: &HudWindow) {
         self.poll_live_test(ui);
+
+        // An idle window whose session state has not changed needs no native
+        // status snapshot (ObjC + JSON). Refresh only the low-cost load
+        // meters, then return without touching Slint. This keeps an idle
+        // Legend close to zero work while it sits ready in the background.
+        if !self.session.state().is_active() && self.seen_state == self.session.state() {
+            self.refresh_system(ui, false, false, false);
+            return;
+        }
+
         let status = self.session.poll();
         let active = status.state.is_active();
 
@@ -664,12 +733,15 @@ impl Controller {
             self.hud_visible = active;
         }
 
-        // An idle window whose session state has not changed has nothing new
-        // to draw. Skipping the property writes keeps Slint from repainting
-        // on every timer tick while the app sits ready in the background.
         if !active && self.seen_state == status.state {
+            self.refresh_system(ui, false, false, false);
             return;
         }
+
+        // Load meters and Frame Guard. The guard steps the capture rate only
+        // while frames are actually being recorded; a paused session holds its
+        // current rate until recording resumes.
+        self.refresh_system(ui, active, status.state == SessionState::Recording, false);
 
         if active {
             hud.set_paused(status.state == SessionState::Paused);
@@ -733,6 +805,7 @@ impl Controller {
         }
 
         if status.state == SessionState::Completed && self.seen_state != SessionState::Completed {
+            self.frame_guard = None;
             ui.set_last_saved(true);
             ui.set_last_file(
                 status
@@ -760,9 +833,35 @@ impl Controller {
                 };
                 ui.set_notice_text(notice.into());
             }
+            if !self.auto_stop_note.is_empty() {
+                let note = std::mem::take(&mut self.auto_stop_note);
+                let existing = ui.get_notice_text().to_string();
+                let notice = if existing.is_empty() {
+                    note
+                } else {
+                    format!("{existing}   ·   {note}")
+                };
+                ui.set_notice_text(notice.into());
+            }
+        }
+
+        // Auto-stop: finish cleanly once the chosen duration is reached.
+        let auto_stop_minutes = self.settings.output.auto_stop_minutes.min(1440);
+        if status.state == SessionState::Recording
+            && auto_stop_minutes > 0
+            && status.duration_ms >= u64::from(auto_stop_minutes) * 60_000
+        {
+            match self.stop() {
+                Ok(()) => {
+                    self.auto_stop_note =
+                        format!("Auto-stop ended the recording after {auto_stop_minutes} min.");
+                }
+                Err(error) => ui.set_error_text(error.into()),
+            }
         }
 
         if status.state == SessionState::Error && self.seen_state != SessionState::Error {
+            self.frame_guard = None;
             if self.live.is_some() {
                 hud.set_live_text("".into());
                 self.finish_live(ui, false);
@@ -782,6 +881,8 @@ impl Controller {
         self.settings.ui.open_video_on_finish = ui.get_open_video_on_finish();
         self.settings.ui.reveal_in_finder_on_finish = ui.get_reveal_in_finder_on_finish();
         self.settings.ui.check_updates_on_launch = ui.get_check_updates();
+        self.settings.ui.always_on_top = ui.get_pinned();
+        self.settings.output.auto_stop_minutes = ui.get_auto_stop_minutes().clamp(0, 1440) as u32;
         *self.profile_store.active_mut() = self.settings.clone();
         if let Err(error) = self.profile_store.save(&self.profile_path) {
             ui.set_notice_text(format!("Settings could not be saved: {error}").into());
@@ -829,6 +930,7 @@ impl Controller {
     /// Save and apply the low-impact capture choice immediately.
     pub fn on_performance_changed(&mut self, ui: &MainWindow) {
         self.settings.performance.low_impact = ui.get_low_impact();
+        self.settings.performance.guard_enabled = ui.get_guard_enabled();
         *self.profile_store.active_mut() = self.settings.clone();
         if let Err(error) = self.profile_store.save(&self.profile_path) {
             ui.set_notice_text(format!("Settings could not be saved: {error}").into());
@@ -966,10 +1068,11 @@ impl Controller {
             "automatic encoder"
         };
 
-        let performance = if ui.get_low_impact() {
-            "low impact"
-        } else {
-            "balanced"
+        let performance = match (ui.get_low_impact(), ui.get_guard_enabled()) {
+            (true, true) => "low impact + guard",
+            (true, false) => "low impact",
+            (false, true) => "balanced + guard",
+            (false, false) => "balanced",
         };
 
         ui.set_preflight_summary(
@@ -1054,21 +1157,25 @@ impl Controller {
 
     fn performance_detail(&self, ui: &MainWindow) -> String {
         let low_impact = ui.get_low_impact();
+        let guard = ui.get_guard_enabled();
         let mut detail = if low_impact {
-            "Low impact is on: Legend records frames only when the screen changes, uses lower-priority capture queues, and keeps a shorter queue. Static screens do little work, so other apps stay responsive. The recording uses a variable frame rate."
+            "Low impact records only changed frames (variable frame rate), uses lower-priority capture queues, and keeps a short capture queue."
                 .to_string()
         } else {
-            "Balanced keeps a constant frame rate and a deeper capture queue for smooth motion. Choose Low impact to record only screen changes and use lower-priority queues."
+            "Balanced keeps a steady frame rate with a deeper capture queue for smooth motion."
                 .to_string()
         };
+        if guard {
+            detail.push_str(" Frame Guard lowers the capture rate in steps when CPU or GPU load stays at 80% or more, the Mac runs hot, or Low Power Mode is on, then restores it after 6 s of calm.");
+        } else {
+            detail.push_str(" Frame Guard is off, so capture stays at the frame rate you set.");
+        }
         if let Ok(snapshot) = legend_platform_macos::performance_snapshot() {
-            if !low_impact && snapshot.low_power_mode {
-                detail.push_str(" Low Power Mode is on, so Low impact may help.");
-            } else if !low_impact
-                && matches!(snapshot.thermal_state.as_str(), "serious" | "critical")
-            {
+            if snapshot.low_power_mode {
+                detail.push_str(" Low Power Mode is on.");
+            } else if matches!(snapshot.thermal_state.as_str(), "serious" | "critical") {
                 detail.push_str(&format!(
-                    " The Mac reports {} thermal pressure, so Low impact may help.",
+                    " The Mac reports {} thermal pressure.",
                     snapshot.thermal_state
                 ));
             }
@@ -1085,16 +1192,161 @@ impl Controller {
                     "display rate unknown".into()
                 };
                 format!(
-                    "Swift native layer · {} cores ({} active) · thermal {} · Low Power Mode {} · {}",
+                    "{} cores · {} · thermal {} · Low Power Mode {} · C + Swift probes",
                     snapshot.processor_count,
-                    snapshot.active_processor_count,
+                    refresh,
                     snapshot.thermal_state,
-                    if snapshot.low_power_mode { "on" } else { "off" },
-                    refresh
+                    if snapshot.low_power_mode { "on" } else { "off" }
                 )
             }
             Err(_) => "System status is not available.".into(),
         }
+    }
+
+    /// Refresh the CPU/GPU/memory/thermal meters and run the Frame Guard.
+    /// Sampling is rate-limited (1 s when idle, 500 ms while recording) and
+    /// Slint properties are written only when a displayed value changes.
+    fn refresh_system(&mut self, ui: &MainWindow, active: bool, step_guard: bool, force: bool) {
+        let interval = if active {
+            Duration::from_millis(500)
+        } else {
+            Duration::from_secs(1)
+        };
+        if !force && self.last_stats_at.elapsed() < interval {
+            return;
+        }
+        self.last_stats_at = Instant::now();
+
+        let sample = self.load_sampler.sample();
+        if let Ok(snapshot) = legend_platform_macos::performance_snapshot() {
+            self.thermal_state = ThermalState::from_label(&snapshot.thermal_state);
+            self.low_power_mode = snapshot.low_power_mode;
+        }
+
+        // Frame Guard policy: lower the capture FPS cap under sustained load,
+        // then raise it after a calm stretch. Only the live capture is
+        // touched; no part of the MP4 timeline changes.
+        let mut new_capture_fps = None;
+        if let Some(guard) = self.frame_guard.as_mut() {
+            if step_guard {
+                new_capture_fps = guard.observe(
+                    Instant::now(),
+                    &sample,
+                    self.thermal_state,
+                    self.low_power_mode,
+                );
+            }
+        }
+        if let Some(fps) = new_capture_fps {
+            if self.session.backend().set_capture_fps(fps) {
+                ui.set_guard_active(
+                    self.frame_guard
+                        .as_ref()
+                        .is_some_and(FrameGuard::is_yielding),
+                );
+            }
+        }
+
+        let cpu_whole = sample.cpu_whole();
+        let gpu_whole = sample.gpu_whole();
+        let memory_whole = sample.memory_whole();
+        let thermal_text = match self.thermal_state {
+            ThermalState::Nominal => "Nominal",
+            ThermalState::Fair => "Fair",
+            ThermalState::Serious => "Serious",
+            ThermalState::Critical => "Critical",
+            ThermalState::Unknown => "—",
+        };
+        let view = StatsView {
+            cpu_text: cpu_whole
+                .map(|v| format!("{v}%"))
+                .unwrap_or_else(|| "—".into()),
+            gpu_text: gpu_whole
+                .map(|v| format!("{v}%"))
+                .unwrap_or_else(|| "—".into()),
+            memory_text: memory_whole
+                .map(|v| format!("{v}%"))
+                .unwrap_or_else(|| "—".into()),
+            thermal_text: thermal_text.into(),
+            cpu_level: cpu_whole.unwrap_or(0) as f32 / 100.0,
+            gpu_level: gpu_whole.unwrap_or(0) as f32 / 100.0,
+            memory_level: memory_whole.unwrap_or(0) as f32 / 100.0,
+            thermal_level: match self.thermal_state {
+                ThermalState::Nominal => 0.15,
+                ThermalState::Fair => 0.45,
+                ThermalState::Serious => 0.8,
+                ThermalState::Critical => 1.0,
+                ThermalState::Unknown => 0.0,
+            },
+            thermal_warn: self.thermal_state.is_hot(),
+            status_text: self.system_status_text(),
+        };
+        if view != self.last_stats_view {
+            ui.set_cpu_text(view.cpu_text.clone().into());
+            ui.set_gpu_text(view.gpu_text.clone().into());
+            ui.set_memory_text(view.memory_text.clone().into());
+            ui.set_thermal_text(view.thermal_text.clone().into());
+            ui.set_cpu_level(view.cpu_level);
+            ui.set_gpu_level(view.gpu_level);
+            ui.set_memory_level(view.memory_level);
+            ui.set_thermal_level(view.thermal_level);
+            ui.set_thermal_warn(view.thermal_warn);
+            ui.set_system_status_text(view.status_text.clone().into());
+            self.last_stats_view = view;
+        }
+
+        // Recording dashboard line: shows the guard decision and the current
+        // CPU/GPU load. Cleared when no session is active.
+        let guard_text = if active {
+            let cpu = cpu_whole
+                .map(|v| format!("{v}% CPU"))
+                .unwrap_or_else(|| "CPU —".into());
+            let gpu = gpu_whole
+                .map(|v| format!("{v}% GPU"))
+                .unwrap_or_else(|| "GPU —".into());
+            match self.frame_guard.as_ref() {
+                Some(guard) => {
+                    let target = guard.config().target_fps;
+                    if guard.is_yielding() {
+                        format!(
+                            "Frame Guard yielding · {} of {} FPS · {} · {}",
+                            guard.current_fps(),
+                            target,
+                            cpu,
+                            gpu
+                        )
+                    } else {
+                        format!(
+                            "Frame Guard ready · {} FPS · {} · {}",
+                            guard.current_fps(),
+                            cpu,
+                            gpu
+                        )
+                    }
+                }
+                None => format!("Frame Guard off · {} · {}", cpu, gpu),
+            }
+        } else {
+            String::new()
+        };
+        let guard_yielding = active
+            && self
+                .frame_guard
+                .as_ref()
+                .is_some_and(FrameGuard::is_yielding);
+        if guard_text != self.guard_text || ui.get_guard_active() != guard_yielding {
+            self.guard_text = guard_text;
+            ui.set_guard_text(self.guard_text.clone().into());
+            ui.set_guard_active(guard_yielding);
+        }
+    }
+
+    /// True while pause or resume is a valid action.
+    pub fn can_toggle_pause(&self) -> bool {
+        matches!(
+            self.session.state(),
+            SessionState::Recording | SessionState::Paused
+        )
     }
 
     /// Check that the configured server answers without sending the stream key
@@ -1852,9 +2104,14 @@ fn format_live_status(status: &LiveStatus) -> String {
                 String::new()
             };
             let fps = if status.fps_cap > 0 && status.fps_cap < status.configured_fps {
+                let gpu = if status.system_gpu_percent > 0 {
+                    format!(" · {}% GPU", status.system_gpu_percent)
+                } else {
+                    String::new()
+                };
                 format!(
-                    " · auto {} FPS (Mac {}% busy)",
-                    status.fps_cap, status.system_busy_percent
+                    " · auto {} FPS (Mac {}% CPU{})",
+                    status.fps_cap, status.system_busy_percent, gpu
                 )
             } else {
                 String::new()

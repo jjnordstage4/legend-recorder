@@ -2483,6 +2483,7 @@ dependencies = [
  "legend-live",
  "legend-platform-macos",
  "legend-settings",
+ "legend-sysguard",
  "legend-update",
  "slint",
  "slint-build",
@@ -2492,6 +2493,7 @@ dependencies = [
 name = "legend-live"
 version = "0.1.0"
 dependencies = [
+ "legend-sysguard",
  "libc",
  "rcgen",
  "rustls",
@@ -2523,6 +2525,13 @@ dependencies = [
  "serde",
  "thiserror 2.0.21",
  "toml 0.8.23",
+]
+
+[[package]]
+name = "legend-sysguard"
+version = "0.1.0"
+dependencies = [
+ "cc",
 ]
 
 [[package]]

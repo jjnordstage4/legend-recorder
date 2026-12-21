@@ -180,13 +180,27 @@ impl Default for LiveSettings {
 
 /// Runtime choices that change how capture uses the machine. They never
 /// change the requested resolution, frame rate, or codec.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PerformanceSettings {
     /// Low-impact mode: record only when the screen changes (variable frame
     /// rate), use lower-priority capture queues, keep a shorter capture queue,
     /// and schedule encoding as background-friendly work.
     pub low_impact: bool,
+    /// Frame Guard: lower the capture frame-rate cap in steps while CPU or GPU
+    /// load stays high, thermal pressure is serious, or Low Power Mode is on,
+    /// then restore it after a calm stretch. The MP4 timeline stays intact.
+    /// On by default; old profiles without the field also get it on.
+    pub guard_enabled: bool,
+}
+
+impl Default for PerformanceSettings {
+    fn default() -> Self {
+        Self {
+            low_impact: false,
+            guard_enabled: true,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -332,6 +346,8 @@ impl Default for EncoderSettings {
 pub struct OutputSettings {
     pub directory: String,
     pub filename_template: String,
+    /// Stop an active recording after this many minutes. Zero means off.
+    pub auto_stop_minutes: u32,
 }
 
 impl Default for OutputSettings {
@@ -339,6 +355,7 @@ impl Default for OutputSettings {
         Self {
             directory: default_recordings_dir(),
             filename_template: DEFAULT_FILENAME_TEMPLATE.into(),
+            auto_stop_minutes: 0,
         }
     }
 }
@@ -354,6 +371,8 @@ pub struct UiSettings {
     /// Ask GitHub for the latest release when Legend opens. The check sends
     /// no account, identifier, or recording data.
     pub check_updates_on_launch: bool,
+    /// Keep the small Legend window above other windows.
+    pub always_on_top: bool,
 }
 
 impl Default for UiSettings {
@@ -362,6 +381,7 @@ impl Default for UiSettings {
             open_video_on_finish: true,
             reveal_in_finder_on_finish: true,
             check_updates_on_launch: true,
+            always_on_top: false,
         }
     }
 }

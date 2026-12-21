@@ -14,7 +14,6 @@ pub mod amf0;
 pub mod chunk;
 pub mod destination;
 pub mod flv;
-pub mod load;
 pub mod queue;
 pub mod rtmp;
 pub mod session;
