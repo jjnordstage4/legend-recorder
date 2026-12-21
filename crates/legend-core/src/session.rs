@@ -117,6 +117,12 @@ impl<B: RecordingBackend> SessionController<B> {
         &self.backend
     }
 
+    /// Mutable access to the backend for setup that must happen before
+    /// `start`, such as configuring the live stream encoder.
+    pub fn backend_mut(&mut self) -> &mut B {
+        &mut self.backend
+    }
+
     pub fn start(&mut self, plan: RecordingPlan) -> Result<(), SessionError> {
         match self.state {
             SessionState::Idle | SessionState::Completed | SessionState::Error => {}
@@ -300,6 +306,7 @@ mod tests {
             microphone_uid: None,
             include_cursor: true,
             exclude_legend_windows: true,
+            low_impact: false,
         }
     }
 

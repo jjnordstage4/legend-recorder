@@ -9,6 +9,7 @@ anyhow.workspace = true
 chrono.workspace = true
 legend-capabilities = { path = "../../crates/legend-capabilities" }
 legend-core = { path = "../../crates/legend-core" }
+legend-live = { path = "../../crates/legend-live" }
 legend-platform-macos = { path = "../../crates/legend-platform-macos" }
 legend-settings = { path = "../../crates/legend-settings" }
 serde_json.workspace = true

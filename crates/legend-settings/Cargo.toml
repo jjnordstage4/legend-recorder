@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 legend-core = { path = "../legend-core" }
+legend-live = { path = "../legend-live" }
 chrono.workspace = true
 fs2.workspace = true
 serde.workspace = true

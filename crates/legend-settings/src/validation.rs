@@ -6,14 +6,294 @@ use legend_core::{
     Availability, CapabilitySnapshot, CaptureSource, DisplayInfo, HardwarePreference,
     RecordingPlan, VideoCodec,
 };
+use legend_live::{DestinationError, StreamDestination};
+use thiserror::Error;
 
 use crate::settings::{
-    expand_path, CaptureMode, RecordingSettings, ResolutionPreset, MAX_FPS,
-    MAX_RESOLUTION_DIMENSION, MIN_RESOLUTION_DIMENSION,
+    expand_path, CaptureMode, LivePreset, LiveResolution, RecordingSettings, ResolutionPreset,
+    MAX_FPS, MAX_RESOLUTION_DIMENSION, MIN_RESOLUTION_DIMENSION,
 };
 
 pub const MIN_FREE_SPACE_BYTES: u64 = 1_073_741_824; // 1 GiB
 pub const WARN_FREE_SPACE_BYTES: u64 = 5_368_709_120; // 5 GiB
+
+pub const LIVE_DEFAULT_AUDIO_BITRATE_KBPS: u32 = 128;
+pub const LIVE_MIN_AUDIO_BITRATE_KBPS: u32 = 32;
+pub const LIVE_MAX_AUDIO_BITRATE_KBPS: u32 = 320;
+pub const LIVE_MAX_VIDEO_BITRATE_KBPS: u32 = 200_000;
+pub const LIVE_DEFAULT_KEYFRAME_INTERVAL_SECS: u32 = 2;
+pub const LIVE_MIN_KEYFRAME_INTERVAL_SECS: u32 = 1;
+pub const LIVE_MAX_KEYFRAME_INTERVAL_SECS: u32 = 10;
+pub const LIVE_DEFAULT_FPS: u32 = 30;
+pub const LIVE_MIN_FPS: u32 = 15;
+pub const LIVE_MAX_FPS: u32 = 60;
+/// Automatic live video bitrate bounds. The computed rate scales with the
+/// resolved live frame size and frame rate so a preset never sends recording
+/// bitrates such as 40 Mbps to a platform ingest.
+pub const LIVE_AUTO_MIN_BITRATE_KBPS: u32 = 1_500;
+pub const LIVE_AUTO_MAX_BITRATE_KBPS: u32 = 12_000;
+
+/// A validated live destination. The stream key stays inside `destination`,
+/// whose `Debug`/`Display` never print it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LivePlan {
+    pub destination: StreamDestination,
+    pub preset: LivePreset,
+    pub resolution: LiveResolution,
+    /// Frame-rate cap for the live encoder (the recording can run faster).
+    pub fps: u32,
+    /// Explicit bitrate override. `None` uses the preset rate or a safe
+    /// automatic rate for the resolved live size.
+    pub video_bitrate_kbps: Option<u32>,
+    pub audio_bitrate_kbps: u32,
+    pub keyframe_interval_secs: u32,
+    pub reconnect: bool,
+    pub adaptive_bitrate: bool,
+}
+
+/// The resolved live encoder target. The live encoder scales and caps frames
+/// to this size and rate, so a 4K or 120 FPS recording never forces the same
+/// load onto the stream.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LiveVideoTarget {
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+    pub bitrate_bps: u32,
+}
+
+impl LivePlan {
+    /// Resolve the live encoder target from the recording dimensions and FPS.
+    pub fn resolve_target(
+        &self,
+        source_width: u32,
+        source_height: u32,
+        source_fps: u32,
+    ) -> LiveVideoTarget {
+        let (width, height) = match self.resolution {
+            LiveResolution::P720 => fit_live_dimensions(source_width, source_height, 1280, 720),
+            LiveResolution::P1080 => fit_live_dimensions(source_width, source_height, 1920, 1080),
+            LiveResolution::MatchRecording => {
+                (even(source_width.max(2)), even(source_height.max(2)))
+            }
+        };
+        let fps = source_fps.clamp(1, MAX_FPS).min(self.fps.max(1)).max(1);
+        let bitrate_bps = match self.video_bitrate_kbps {
+            Some(kbps) => kbps.saturating_mul(1_000),
+            None => automatic_live_bitrate_bps(width, height, fps),
+        };
+        LiveVideoTarget {
+            width: width.clamp(16, MAX_RESOLUTION_DIMENSION),
+            height: height.clamp(16, MAX_RESOLUTION_DIMENSION),
+            fps,
+            bitrate_bps,
+        }
+    }
+
+    /// Human-readable live target summary for preflight and CLI output.
+    pub fn target_summary(&self, source_width: u32, source_height: u32, source_fps: u32) -> String {
+        let target = self.resolve_target(source_width, source_height, source_fps);
+        format!(
+            "{}×{} at {} FPS, {:.1} Mbps video",
+            target.width,
+            target.height,
+            target.fps,
+            target.bitrate_bps as f64 / 1_000_000.0
+        )
+    }
+}
+
+fn fit_live_dimensions(
+    source_width: u32,
+    source_height: u32,
+    max_width: u32,
+    max_height: u32,
+) -> (u32, u32) {
+    let source_width = source_width.max(2) as f64;
+    let source_height = source_height.max(2) as f64;
+    let scale = (max_width as f64 / source_width)
+        .min(max_height as f64 / source_height)
+        .min(1.0);
+    (
+        even((source_width * scale).round().max(2.0) as u32),
+        even((source_height * scale).round().max(2.0) as u32),
+    )
+}
+
+fn automatic_live_bitrate_bps(width: u32, height: u32, fps: u32) -> u32 {
+    // Similar to a camera H.264 rate: screen text stays readable at 0.12 bits
+    // per pixel while 720p30 lands near 3.3 Mbps and 1080p30 near 7.5 Mbps.
+    let raw_kbps = width as f64 * height as f64 * fps as f64 * 0.12 / 1_000.0;
+    let kbps =
+        (raw_kbps.round() as u32).clamp(LIVE_AUTO_MIN_BITRATE_KBPS, LIVE_AUTO_MAX_BITRATE_KBPS);
+    kbps.saturating_mul(1_000)
+}
+
+#[derive(Clone, Debug, Error, PartialEq, Eq)]
+pub enum LiveSettingsError {
+    #[error("Enter the RTMP or RTMPS server address, for example rtmps://host/live.")]
+    MissingServer,
+    #[error("Enter the stream key for live broadcasting.")]
+    MissingKey,
+    #[error("The live server address is not valid: {0}")]
+    ServerAddress(String),
+    #[error("The live destination is not valid: {0}")]
+    Destination(String),
+    #[error("Live video bitrate must be between 1 and {LIVE_MAX_VIDEO_BITRATE_KBPS} kbps.")]
+    InvalidVideoBitrate,
+    #[error(
+        "Live audio bitrate must be between {LIVE_MIN_AUDIO_BITRATE_KBPS} and {LIVE_MAX_AUDIO_BITRATE_KBPS} kbps."
+    )]
+    InvalidAudioBitrate,
+    #[error(
+        "Live keyframe interval must be between {LIVE_MIN_KEYFRAME_INTERVAL_SECS} and {LIVE_MAX_KEYFRAME_INTERVAL_SECS} seconds."
+    )]
+    InvalidKeyframeInterval,
+    #[error("Live frame rate must be between {LIVE_MIN_FPS} and {LIVE_MAX_FPS} FPS.")]
+    InvalidFps,
+}
+
+/// Validate saved live settings with a stream key supplied at start time. The
+/// key is never stored in settings; callers read it from the Keychain or a
+/// field the user just typed. Returns `Ok(None)` when live is off.
+///
+/// The server address must contain only the scheme, host, optional port, and
+/// one application path segment. A pasted full destination (with the key in
+/// it) is rejected so the key cannot end up saved in `profiles.toml`.
+pub fn validate_live(
+    settings: &RecordingSettings,
+    stream_key: Option<&str>,
+) -> Result<Option<LivePlan>, LiveSettingsError> {
+    if !settings.live.enabled {
+        return Ok(None);
+    }
+
+    let server = settings.live.server_url.trim();
+    if server.is_empty() {
+        return Err(LiveSettingsError::MissingServer);
+    }
+    if server.chars().any(|c| c.is_control()) {
+        return Err(LiveSettingsError::ServerAddress(
+            "The server address contains control characters.".into(),
+        ));
+    }
+    let Some((_, after_scheme)) = server.split_once("://") else {
+        return Err(LiveSettingsError::ServerAddress(
+            "Use rtmp:// or rtmps://, for example rtmps://ingest.example.com/live.".into(),
+        ));
+    };
+    let path = after_scheme
+        .split_once('/')
+        .map(|(_, path)| path)
+        .unwrap_or("");
+    let segments: Vec<&str> = path
+        .split('/')
+        .filter(|segment| !segment.is_empty())
+        .collect();
+    match segments.len() {
+        0 => {
+            return Err(LiveSettingsError::ServerAddress(
+                "Add the application path, for example rtmps://ingest.example.com/live, without the stream key."
+                    .into(),
+            ))
+        }
+        1 => {}
+        _ => {
+            return Err(LiveSettingsError::ServerAddress(
+                "The server address must not include the stream key. Enter the address and application only, then enter the stream key separately."
+                    .into(),
+            ))
+        }
+    }
+
+    // Probe the base address with a placeholder key so scheme, host, port,
+    // credentials, and app are validated before the real key is combined.
+    let probe = format!("{}/__legend_probe__", server.trim_end_matches('/'));
+    StreamDestination::parse(&probe)
+        .map_err(|error| LiveSettingsError::ServerAddress(live_address_message(error)))?;
+
+    if let Some(kbps) = settings.live.bitrate_kbps {
+        if kbps == 0 || kbps > LIVE_MAX_VIDEO_BITRATE_KBPS {
+            return Err(LiveSettingsError::InvalidVideoBitrate);
+        }
+    }
+    let audio_kbps = settings
+        .live
+        .audio_bitrate_kbps
+        .unwrap_or(LIVE_DEFAULT_AUDIO_BITRATE_KBPS);
+    if !(LIVE_MIN_AUDIO_BITRATE_KBPS..=LIVE_MAX_AUDIO_BITRATE_KBPS).contains(&audio_kbps) {
+        return Err(LiveSettingsError::InvalidAudioBitrate);
+    }
+    let keyframe_interval_secs = settings.live.keyframe_interval_secs;
+    if !(LIVE_MIN_KEYFRAME_INTERVAL_SECS..=LIVE_MAX_KEYFRAME_INTERVAL_SECS)
+        .contains(&keyframe_interval_secs)
+    {
+        return Err(LiveSettingsError::InvalidKeyframeInterval);
+    }
+
+    // Presets cap the live picture and rate; Custom uses the saved live size
+    // and frame-rate cap. An explicit bitrate always overrides the preset rate.
+    let (resolution, fps, preset_bitrate_kbps) = match settings.live.preset.target() {
+        Some((resolution, fps, bitrate_kbps)) => (resolution, fps, bitrate_kbps),
+        None => {
+            if !(LIVE_MIN_FPS..=LIVE_MAX_FPS).contains(&settings.live.fps) {
+                return Err(LiveSettingsError::InvalidFps);
+            }
+            (
+                settings.live.resolution,
+                settings.live.fps,
+                settings.live.bitrate_kbps,
+            )
+        }
+    };
+    let video_bitrate_kbps = settings.live.bitrate_kbps.or(preset_bitrate_kbps);
+
+    let key = stream_key
+        .map(str::trim)
+        .filter(|key| !key.is_empty())
+        .ok_or(LiveSettingsError::MissingKey)?;
+    if key.chars().any(|c| c.is_control()) {
+        return Err(LiveSettingsError::Destination(
+            "The stream key contains control characters.".into(),
+        ));
+    }
+    let combined = format!(
+        "{}/{}",
+        server.trim_end_matches('/'),
+        key.trim_start_matches('/')
+    );
+    let destination = StreamDestination::parse(&combined)
+        .map_err(|error| LiveSettingsError::Destination(live_address_message(error)))?;
+
+    Ok(Some(LivePlan {
+        destination,
+        preset: settings.live.preset,
+        resolution,
+        fps,
+        video_bitrate_kbps,
+        audio_bitrate_kbps: audio_kbps,
+        keyframe_interval_secs,
+        reconnect: settings.live.reconnect,
+        adaptive_bitrate: settings.live.adaptive_bitrate,
+    }))
+}
+
+fn live_address_message(error: DestinationError) -> String {
+    match error {
+        DestinationError::UnsupportedScheme => {
+            "Use rtmp:// or rtmps://, for example rtmps://ingest.example.com/live.".into()
+        }
+        DestinationError::MissingHost => "The server address needs a host name.".into(),
+        DestinationError::CredentialsInUrl => {
+            "Do not put a user name or password in the server address.".into()
+        }
+        DestinationError::MissingStreamKey => {
+            "Enter the server address and application without the stream key, then enter the stream key separately."
+                .into()
+        }
+        DestinationError::Malformed => "The server address or port is not valid.".into(),
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Severity {
@@ -492,6 +772,7 @@ pub fn validate(
                     microphone_uid,
                     include_cursor: settings.capture.include_cursor,
                     exclude_legend_windows: settings.capture.hide_hud_from_capture,
+                    low_impact: settings.performance.low_impact,
                 })
             }
             _ => None,
@@ -1082,5 +1363,250 @@ mod tests {
         let report = validate(&settings, &capabilities(), Local::now());
         assert!(report.has_errors());
         assert!(report.plan.is_none());
+    }
+
+    #[test]
+    fn live_is_off_by_default_and_ignores_missing_fields() {
+        let settings = RecordingSettings::default();
+        assert!(!settings.live.enabled);
+        assert_eq!(validate_live(&settings, None), Ok(None));
+    }
+
+    #[test]
+    fn live_requires_a_server_address_and_stream_key() {
+        let mut settings = RecordingSettings::default();
+        settings.live.enabled = true;
+        assert_eq!(
+            validate_live(&settings, Some("secret")),
+            Err(LiveSettingsError::MissingServer)
+        );
+        settings.live.server_url = "rtmps://ingest.example.com/live".into();
+        assert_eq!(
+            validate_live(&settings, None),
+            Err(LiveSettingsError::MissingKey)
+        );
+        assert_eq!(
+            validate_live(&settings, Some("   ")),
+            Err(LiveSettingsError::MissingKey)
+        );
+    }
+
+    #[test]
+    fn live_builds_a_redacted_destination_with_default_audio_bitrate() {
+        let mut settings = RecordingSettings::default();
+        settings.live.enabled = true;
+        settings.live.server_url = " rtmps://ingest.example.com/live/ ".into();
+        let plan = validate_live(&settings, Some(" super-secret-key "))
+            .expect("valid live plan")
+            .expect("live enabled");
+        assert_eq!(plan.destination.stream_key, "super-secret-key");
+        assert_eq!(plan.audio_bitrate_kbps, LIVE_DEFAULT_AUDIO_BITRATE_KBPS);
+        assert_eq!(plan.video_bitrate_kbps, None);
+        assert_eq!(plan.preset, LivePreset::Recommended);
+        assert_eq!(plan.resolution, LiveResolution::P720);
+        assert_eq!(plan.fps, 30);
+        assert!(plan.adaptive_bitrate);
+        assert_eq!(
+            plan.keyframe_interval_secs,
+            LIVE_DEFAULT_KEYFRAME_INTERVAL_SECS
+        );
+        assert!(plan.reconnect);
+        assert_eq!(
+            plan.destination.redacted(),
+            "rtmps://ingest.example.com:443/live/***"
+        );
+        assert!(!format!("{plan:?}").contains("super-secret-key"));
+    }
+
+    #[test]
+    fn live_presets_cap_video_separately_from_the_recording() {
+        let mut settings = RecordingSettings::default();
+        settings.live.enabled = true;
+        settings.live.server_url = "rtmps://ingest.example.com/live".into();
+
+        // 4K120 recording, recommended live target: scaled 720p30 with a
+        // platform-safe automatic bitrate.
+        let plan = validate_live(&settings, Some("key"))
+            .unwrap()
+            .expect("live plan");
+        let target = plan.resolve_target(3840, 2160, 120);
+        assert_eq!((target.width, target.height, target.fps), (1280, 720, 30));
+        assert!(
+            (3_200_000..=3_500_000).contains(&target.bitrate_bps),
+            "unexpected automatic 720p bitrate: {}",
+            target.bitrate_bps
+        );
+
+        settings.live.preset = LivePreset::YouTube1080p;
+        let plan = validate_live(&settings, Some("key"))
+            .unwrap()
+            .expect("live plan");
+        let target = plan.resolve_target(3840, 2160, 60);
+        assert_eq!((target.width, target.height, target.fps), (1920, 1080, 30));
+        assert!(
+            (7_300_000..=7_600_000).contains(&target.bitrate_bps),
+            "unexpected automatic 1080p bitrate: {}",
+            target.bitrate_bps
+        );
+
+        settings.live.preset = LivePreset::Instagram720p;
+        let plan = validate_live(&settings, Some("key"))
+            .unwrap()
+            .expect("live plan");
+        assert_eq!(plan.resolve_target(1920, 1080, 60).bitrate_bps, 3_500_000);
+        assert_eq!(plan.resolve_target(1920, 1080, 60).fps, 30);
+
+        settings.live.preset = LivePreset::TikTok720p;
+        let plan = validate_live(&settings, Some("key"))
+            .unwrap()
+            .expect("live plan");
+        assert_eq!(plan.resolve_target(1920, 1080, 60).bitrate_bps, 3_000_000);
+
+        // A manual bitrate overrides the preset rate.
+        settings.live.bitrate_kbps = Some(4_200);
+        let plan = validate_live(&settings, Some("key"))
+            .unwrap()
+            .expect("live plan");
+        assert_eq!(plan.resolve_target(1920, 1080, 60).bitrate_bps, 4_200_000);
+    }
+
+    #[test]
+    fn live_custom_preset_and_small_or_vertical_sources() {
+        let mut settings = RecordingSettings::default();
+        settings.live.enabled = true;
+        settings.live.server_url = "rtmps://ingest.example.com/live".into();
+        settings.live.preset = LivePreset::Custom;
+        settings.live.resolution = LiveResolution::MatchRecording;
+        settings.live.fps = 60;
+        settings.live.bitrate_kbps = Some(8_000);
+        settings.live.adaptive_bitrate = false;
+        let plan = validate_live(&settings, Some("key"))
+            .unwrap()
+            .expect("live plan");
+        let target = plan.resolve_target(2560, 1440, 120);
+        assert_eq!((target.width, target.height, target.fps), (2560, 1440, 60));
+        assert_eq!(target.bitrate_bps, 8_000_000);
+        assert!(!plan.adaptive_bitrate);
+
+        // Presets never upscale, and they fit wide or vertical sources inside
+        // the preset box while keeping the aspect ratio.
+        settings.live.preset = LivePreset::Recommended;
+        settings.live.bitrate_kbps = None;
+        let plan = validate_live(&settings, Some("key"))
+            .unwrap()
+            .expect("live plan");
+        assert_eq!(plan.resolve_target(960, 540, 30).width, 960);
+        assert_eq!(plan.resolve_target(960, 540, 30).height, 540);
+        assert_eq!(
+            (
+                plan.resolve_target(1080, 1920, 60).width,
+                plan.resolve_target(1080, 1920, 60).height
+            ),
+            (404, 720)
+        );
+        assert_eq!(
+            (
+                plan.resolve_target(3440, 1440, 60).width,
+                plan.resolve_target(3440, 1440, 60).height
+            ),
+            (1280, 536)
+        );
+        assert_eq!(plan.resolve_target(1440, 900, 60).height, 720);
+
+        settings.live.preset = LivePreset::Custom;
+        settings.live.fps = 10;
+        assert_eq!(
+            validate_live(&settings, Some("key")),
+            Err(LiveSettingsError::InvalidFps)
+        );
+        settings.live.preset = LivePreset::Recommended;
+        assert!(validate_live(&settings, Some("key")).unwrap().is_some());
+    }
+
+    #[test]
+    fn live_rejects_a_pasted_destination_with_key_and_bad_bitrates() {
+        let mut settings = RecordingSettings::default();
+        settings.live.enabled = true;
+        settings.live.server_url = "rtmps://ingest.example.com/live/super-secret-key".into();
+        match validate_live(&settings, Some("other-key")) {
+            Err(LiveSettingsError::ServerAddress(message)) => {
+                assert!(!message.contains("super-secret-key"), "{message}");
+            }
+            other => panic!("expected a server address error, got {other:?}"),
+        }
+
+        settings.live.server_url = "rtmp://127.0.0.1:1935/live".into();
+        assert!(validate_live(&settings, Some("key")).unwrap().is_some());
+
+        settings.live.bitrate_kbps = Some(0);
+        assert_eq!(
+            validate_live(&settings, Some("key")),
+            Err(LiveSettingsError::InvalidVideoBitrate)
+        );
+        settings.live.bitrate_kbps = Some(1_000);
+        settings.live.audio_bitrate_kbps = Some(16);
+        assert_eq!(
+            validate_live(&settings, Some("key")),
+            Err(LiveSettingsError::InvalidAudioBitrate)
+        );
+        settings.live.audio_bitrate_kbps = Some(320);
+        let plan = validate_live(&settings, Some("key")).unwrap().unwrap();
+        assert_eq!(plan.video_bitrate_kbps, Some(1_000));
+        assert_eq!(plan.audio_bitrate_kbps, 320);
+
+        settings.live.keyframe_interval_secs = 0;
+        assert_eq!(
+            validate_live(&settings, Some("key")),
+            Err(LiveSettingsError::InvalidKeyframeInterval)
+        );
+        settings.live.keyframe_interval_secs = 11;
+        assert_eq!(
+            validate_live(&settings, Some("key")),
+            Err(LiveSettingsError::InvalidKeyframeInterval)
+        );
+        settings.live.keyframe_interval_secs = 10;
+        settings.live.reconnect = false;
+        let plan = validate_live(&settings, Some("key")).unwrap().unwrap();
+        assert_eq!(plan.keyframe_interval_secs, 10);
+        assert!(!plan.reconnect);
+    }
+
+    #[test]
+    fn low_impact_mode_flows_into_the_recording_plan() {
+        let mut settings = settings_in("low-impact");
+        let report = validate(&settings, &capabilities(), Local::now());
+        assert!(!report.has_errors(), "{:?}", report.issues);
+        assert!(!report.plan.unwrap().low_impact);
+
+        settings.performance.low_impact = true;
+        let report = validate(&settings, &capabilities(), Local::now());
+        assert!(!report.has_errors(), "{:?}", report.issues);
+        assert!(report.plan.unwrap().low_impact);
+    }
+
+    #[test]
+    fn live_requires_an_application_path_and_safe_server_url() {
+        let mut settings = RecordingSettings::default();
+        settings.live.enabled = true;
+        settings.live.server_url = "rtmps://ingest.example.com".into();
+        assert!(matches!(
+            validate_live(&settings, Some("key")),
+            Err(LiveSettingsError::ServerAddress(_))
+        ));
+
+        settings.live.server_url = "rtmp://user:pass@ingest.example.com/live".into();
+        match validate_live(&settings, Some("key")) {
+            Err(LiveSettingsError::ServerAddress(message)) => {
+                assert!(message.contains("user name"), "{message}");
+                assert!(!message.contains("user:pass"), "{message}");
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+
+        settings.live.server_url = "http://ingest.example.com/live".into();
+        assert!(matches!(
+            validate_live(&settings, Some("key")),
+            Err(LiveSettingsError::ServerAddress(_))
+        ));
     }
 }

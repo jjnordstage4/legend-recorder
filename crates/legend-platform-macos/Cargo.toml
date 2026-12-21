@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 legend-core = { path = "../legend-core" }
+legend-live = { path = "../legend-live" }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

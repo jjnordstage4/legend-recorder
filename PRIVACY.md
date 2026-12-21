@@ -1,10 +1,9 @@
 # Privacy and data handling
 
 Legend Recorder is local-first. The codebase contains no account system,
-telemetry, analytics, crash uploader, or cloud storage. The only network
-request is the update check described below. This document describes what the
-current code actually does; it is not a marketing promise about future
-versions.
+telemetry, analytics, crash uploader, or cloud storage operated by Legend.
+This document describes what the current code actually does; it is not a
+marketing promise about future versions.
 
 ## What is captured
 
@@ -26,9 +25,20 @@ capture records only the selected window.
   `~/Library/Application Support/Legend/profiles.toml`.
 
   It stores capture mode, display/window/area selection, codec, FPS, bitrate,
-  audio flags, microphone id, output folder, filename template, and whether to
-  check for updates at launch. It does not store captured pixels, audio, or
-  recording contents.
+  audio flags, microphone id, output folder, filename template, interface
+  preferences, the low-impact performance choice, and live preferences
+  (whether live is on, the server address without the stream key, quality
+  preset, custom live size and frame-rate cap, automatic or manual live video
+  bitrate, adaptive-bitrate choice, audio bitrate, keyframe interval, and
+  reconnect choice). It does not store captured pixels, audio, recording
+  contents, stream keys, or Keychain data.
+- **Live stream keys (desktop app):** saved in the macOS login Keychain as
+  generic-password items with service `so.legend.recorder.live` and account
+  `live-stream-key:<profile>`. The Keychain calls are made by the Swift native
+  helper. A key is written only when you enter it in Output → Live
+  broadcasting and start a recording; the field is then cleared. **Forget saved
+  key** deletes the item for the active profile. Keys are never written to
+  `profiles.toml` or logs.
 - **Permissions:** macOS stores Screen Recording and Microphone decisions in
   TCC, outside Legend. The Repair action runs `tccutil reset ScreenCapture` for
   Legend's own bundle id and then asks macOS again.
@@ -37,7 +47,12 @@ capture records only the selected window.
 
 ## Network activity
 
-Legend makes one kind of network request: an update check to
+Legend has no telemetry, no account service, and no Legend-operated server.
+Two optional features use the network.
+
+### In-app updates
+
+An update check contacts
 `https://api.github.com/repos/jjnordstage4/legend-recorder/releases/latest`.
 
 - It runs at launch when **Settings → Updates → Check automatically** is on, and
@@ -53,8 +68,47 @@ Legend makes one kind of network request: an update check to
 - Turning off automatic checks stops the launch request. A manual check still
   contacts GitHub when the user asks for it.
 
-There is no WebSocket, upload, analytics, or tracking code. If the user later
-shares or syncs the output folder with another service, that is outside Legend.
+### Live streaming (Legend Live)
+
+Live streaming is off unless the user starts it. It is available in the
+desktop app under **Output → Live broadcasting** and in the CLI:
+`legend-cli record --rtmp URL`.
+
+- Legend connects directly to the ingest address supplied by the user: plain
+  RTMP (default port 1935) or RTMPS with TLS certificate and host name
+  validation (default port 443). Traffic does not pass through Legend.
+- Legend sends the encoded H.264 video stream and an AAC-LC 48 kHz stereo audio
+  track to that destination. The audio track mixes the system audio and
+  microphone inputs that are enabled for the recording; if neither is enabled,
+  live is video only. The destination operator's own privacy policy applies to
+  the data it receives.
+- **Test server** in the Output tab checks the server only: DNS lookup, TCP
+  connect, and for RTMPS the TLS handshake with certificate and host-name
+  verification. It sends no stream key, RTMP command, or media. The stream key
+  is sent only when you start a recording with live broadcasting on.
+- Desktop: the stream key is read from the macOS Keychain at start. If you type
+  a key in the live panel, it is saved to the Keychain when recording starts,
+  cleared from the field, and reused on later recordings while the field stays
+  blank. Legend does not write it to profiles, logs, status lines, or error
+  messages; status output shows `***` in its place, and server error text is
+  scrubbed of the key.
+- CLI: the stream key is read from the `--rtmp` address at run time. Legend
+  does not write it to profiles, logs, status lines, or error messages. Because
+  the key is a command-line argument, it can still appear in your shell history
+  or in the process list while Legend runs.
+- Legend performs no other live-related network request: no relay, no viewer
+  analytics, no archive service, and no telemetry.
+- If the network fails, Legend keeps recording locally and retries within a
+  bounded retry budget.
+
+## Local system load sampling
+
+When live broadcasting runs with adaptive quality (the default), Legend reads
+aggregate CPU tick counters from the macOS kernel so it can lower the live
+frame-rate cap when the Mac is busy. The busy fraction stays in memory for that
+live session. It is not written to disk, logged, or sent anywhere. The
+performance summary under **Output → Performance** is also computed locally and
+never leaves the Mac.
 
 ## Permissions and control
 
@@ -69,7 +123,12 @@ Legend does not delete recordings or settings automatically. To remove data:
 
 1. Delete the MP4 files in the output folder.
 2. Delete `profiles.toml` at the path above to reset settings.
-3. On macOS, remove Screen Recording/Microphone access in System Settings.
+3. Delete saved stream keys with **Forget saved key** in the Output tab, in
+   Keychain Access (items labelled "Legend Live stream key", service
+   `so.legend.recorder.live`), or run
+   `security delete-generic-password -s so.legend.recorder.live -a live-stream-key:default`
+   for the default profile.
+4. On macOS, remove Screen Recording/Microphone access in System Settings.
 
 Uninstalling the app does not remove recordings or profiles.
 
@@ -77,11 +136,16 @@ Uninstalling the app does not remove recordings or profiles.
 
 Screen recordings can contain passwords, messages, notifications, and other
 sensitive material. Legend records exactly the selected source and does not
-redact content. Review the selected display/window/area before recording.
+redact content. Live streaming sends the selected video and the enabled audio
+inputs (system audio and/or microphone, mixed into one track) to the ingest
+service you choose; check what is on screen and which audio inputs are enabled
+before you start. Review the selected display/window/area before recording.
 
 ## Third parties
 
-The desktop UI uses Slint; the capture backend uses Apple frameworks; update
-metadata and downloads come from GitHub. See `THIRD_PARTY_NOTICES.md` and
+The desktop UI uses Slint; the capture backend uses Apple frameworks and the
+system Swift runtime; update metadata and downloads come from GitHub; live
+streaming uses rustls with the Mozilla root store (webpki-roots) and connects
+only to the destination you choose. See `THIRD_PARTY_NOTICES.md` and
 `LICENSING.md`. No third-party SDK in this repository is configured for
 analytics or tracking.

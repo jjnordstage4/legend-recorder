@@ -240,6 +240,58 @@ fn main() -> anyhow::Result<()> {
     {
         let controller = controller.clone();
         let weak = ui.as_weak();
+        ui.on_live_settings_changed(move || {
+            if let Some(ui) = weak.upgrade() {
+                controller.borrow_mut().on_live_settings_changed(&ui);
+            }
+        });
+    }
+
+    {
+        let controller = controller.clone();
+        let weak = ui.as_weak();
+        ui.on_live_test_requested(move || {
+            if let Some(ui) = weak.upgrade() {
+                controller.borrow_mut().test_live_connection(&ui);
+            }
+        });
+    }
+
+    {
+        let controller = controller.clone();
+        let weak = ui.as_weak();
+        ui.on_live_forget_key_requested(move || {
+            if let Some(ui) = weak.upgrade() {
+                controller.borrow_mut().forget_live_key(&ui);
+            }
+        });
+    }
+
+    {
+        let controller = controller.clone();
+        let weak = ui.as_weak();
+        ui.on_stop_live_requested(move || {
+            if let Some(ui) = weak.upgrade() {
+                if let Err(error) = controller.borrow_mut().stop_live(&ui) {
+                    ui.set_error_text(error.into());
+                }
+            }
+        });
+    }
+
+    {
+        let controller = controller.clone();
+        let weak = ui.as_weak();
+        ui.on_performance_changed(move || {
+            if let Some(ui) = weak.upgrade() {
+                controller.borrow_mut().on_performance_changed(&ui);
+            }
+        });
+    }
+
+    {
+        let controller = controller.clone();
+        let weak = ui.as_weak();
         ui.on_open_last_recording(move || {
             let Some(ui) = weak.upgrade() else {
                 return;
@@ -402,13 +454,9 @@ fn main() -> anyhow::Result<()> {
         updates::spawn_check(&ui, env!("CARGO_PKG_VERSION"));
     }
 
-    // Apply the persisted theme once the native window exists, so its title
-    // bar matches the in-app appearance even when macOS uses the other mode.
-    let ui_weak = ui.as_weak();
+    // Keep the native title bar light, even when macOS uses dark mode.
     slint::invoke_from_event_loop(move || {
-        if let Some(ui) = ui_weak.upgrade() {
-            legend_platform_macos::apply_app_appearance(ui.get_dark_mode());
-        }
+        legend_platform_macos::apply_app_appearance(false);
     })?;
 
     ui.run()?;

@@ -5,9 +5,15 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::settings::{RecordingSettings, DEFAULT_FILENAME_TEMPLATE, LEGACY_FILENAME_TEMPLATE};
+use crate::settings::{
+    LivePreset, RecordingSettings, DEFAULT_FILENAME_TEMPLATE, LEGACY_FILENAME_TEMPLATE,
+};
 
-pub const SCHEMA_VERSION: u32 = 1;
+/// Schema 4 adds live presets with a separate low-load live size, frame-rate
+/// cap, adaptive bitrate, and the low-impact performance mode. Older files
+/// load with those defaults; older app builds refuse a newer schema instead
+/// of silently dropping saved settings.
+pub const SCHEMA_VERSION: u32 = 4;
 pub const DEFAULT_PROFILE: &str = "default";
 
 #[derive(Debug, Error)]
@@ -64,8 +70,11 @@ impl ProfileStore {
             });
         }
 
-        // Migration hook. v1 is the first schema, so a missing/older value is
-        // simply brought forward. Future migrations belong here.
+        // Migration hook. v2 added live settings; v3 added live keyframe and
+        // reconnect controls plus the low-impact mode; v4 adds live presets
+        // and adaptive bitrate. Serde defaults keep older profiles valid
+        // without rewriting saved values.
+        let from_schema = store.schema_version;
         if store.schema_version < SCHEMA_VERSION {
             store.schema_version = SCHEMA_VERSION;
         }
@@ -75,6 +84,11 @@ impl ProfileStore {
         for profile in store.profiles.values_mut() {
             if profile.output.filename_template == LEGACY_FILENAME_TEMPLATE {
                 profile.output.filename_template = DEFAULT_FILENAME_TEMPLATE.to_string();
+            }
+            // An older profile with an explicit live bitrate keeps that value
+            // in the Custom preset instead of having a new preset override it.
+            if from_schema < 4 && profile.live.bitrate_kbps.is_some() {
+                profile.live.preset = LivePreset::Custom;
             }
         }
 
@@ -201,6 +215,75 @@ mod tests {
         assert_eq!(loaded.schema_version, SCHEMA_VERSION);
         assert!(loaded.profiles.contains_key(DEFAULT_PROFILE));
         assert_eq!(loaded.active_profile, DEFAULT_PROFILE);
+        assert!(!loaded.active().live.enabled);
+
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn schema_one_profile_loads_with_live_off() {
+        let path = temp_path("v1-live");
+        fs::write(
+            &path,
+            "schema_version = 1\nactive_profile = \"default\"\n\n[profiles.default.video]\nfps = 30\n",
+        )
+        .unwrap();
+
+        let loaded = ProfileStore::load(&path).unwrap();
+        assert_eq!(loaded.schema_version, SCHEMA_VERSION);
+        assert_eq!(loaded.active().video.fps, 30);
+        assert!(!loaded.active().live.enabled);
+        assert_eq!(loaded.active().live.server_url, "");
+
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn schema_two_profile_keeps_live_and_defaults_new_fields() {
+        let path = temp_path("v2-live");
+        fs::write(
+            &path,
+            "schema_version = 2\nactive_profile = \"default\"\n\n[profiles.default.live]\nenabled = true\nserver_url = \"rtmps://ingest.example.com/live\"\nbitrate_kbps = 6000\naudio_bitrate_kbps = 192\n",
+        )
+        .unwrap();
+
+        let loaded = ProfileStore::load(&path).unwrap();
+        assert_eq!(loaded.schema_version, SCHEMA_VERSION);
+        assert!(loaded.active().live.enabled);
+        assert_eq!(
+            loaded.active().live.server_url,
+            "rtmps://ingest.example.com/live"
+        );
+        assert_eq!(loaded.active().live.bitrate_kbps, Some(6000));
+        assert_eq!(loaded.active().live.preset, LivePreset::Custom);
+        assert_eq!(loaded.active().live.resolution, crate::LiveResolution::P720);
+        assert_eq!(loaded.active().live.fps, 30);
+        assert!(loaded.active().live.adaptive_bitrate);
+        assert_eq!(loaded.active().live.audio_bitrate_kbps, Some(192));
+        assert_eq!(loaded.active().live.keyframe_interval_secs, 2);
+        assert!(loaded.active().live.reconnect);
+        assert!(!loaded.active().performance.low_impact);
+
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn schema_three_profile_without_a_bitrate_override_uses_the_recommended_preset() {
+        let path = temp_path("v3-live-preset");
+        fs::write(
+            &path,
+            "schema_version = 3\nactive_profile = \"default\"\n\n[profiles.default.live]\nenabled = true\nserver_url = \"rtmps://ingest.example.com/live\"\nkeyframe_interval_secs = 3\nreconnect = false\n",
+        )
+        .unwrap();
+
+        let loaded = ProfileStore::load(&path).unwrap();
+        assert_eq!(loaded.schema_version, SCHEMA_VERSION);
+        let live = &loaded.active().live;
+        assert_eq!(live.preset, LivePreset::Recommended);
+        assert_eq!(live.bitrate_kbps, None);
+        assert_eq!(live.keyframe_interval_secs, 3);
+        assert!(!live.reconnect);
+        assert!(live.adaptive_bitrate);
 
         let _ = fs::remove_file(path);
     }

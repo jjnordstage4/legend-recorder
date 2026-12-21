@@ -113,4 +113,7 @@ pub struct RecordingPlan {
     pub include_cursor: bool,
     /// Exclude Legend's own windows from display and area capture.
     pub exclude_legend_windows: bool,
+    /// Low-impact mode: capture only frames when the screen changes, use
+    /// lower-priority capture queues, and keep a shorter capture queue.
+    pub low_impact: bool,
 }

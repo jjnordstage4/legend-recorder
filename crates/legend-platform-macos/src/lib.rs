@@ -1,18 +1,22 @@
 //! macOS capture backend: ScreenCaptureKit video/audio capture, VideoToolbox
 //! hardware probing, AVFoundation MP4 encoding, and CoreAudio device inventory.
 //!
-//! All Objective-C ownership and C ABI boundary rules live here. The shared
-//! engine only sees [`legend_core`] types.
+//! All native ownership and C ABI boundary rules live here. The shared engine
+//! only sees [`legend_core`] types. Keychain access and system power/thermal
+//! state come from a Swift layer (`shim/LegendNative.swift`); capture and
+//! encoding stay in the Objective-C shim (`shim/LegendMac.m`).
 
 #![cfg(target_os = "macos")]
 
 use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_int, c_void};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use legend_core::{
     BackendStatus, CaptureSource, HardwarePreference, RecordingBackend, RecordingPlan, SessionState,
 };
+use legend_live::StreamTap;
 use serde::Deserialize;
 use thiserror::Error;
 
@@ -24,6 +28,10 @@ pub enum PlatformError {
     Start { code: i32, message: String },
     #[error("A value passed to the macOS backend contained a NUL byte: {0}")]
     Nul(#[from] std::ffi::NulError),
+    #[error("Live streaming could not be configured: {0}")]
+    StreamSetup(String),
+    #[error("Keychain: {0}")]
+    Keychain(String),
 }
 
 extern "C" {
@@ -37,6 +45,10 @@ extern "C" {
     fn legend_relaunch_app() -> c_int;
     fn legend_apply_app_appearance(dark: c_int);
     fn legend_request_microphone_permission() -> c_int;
+
+    fn legend_performance_json() -> *mut c_char;
+    fn legend_begin_recording_activity(low_impact: c_int) -> c_int;
+    fn legend_end_recording_activity();
 
     fn legend_recorder_create() -> *mut c_void;
     fn legend_recorder_start(
@@ -59,11 +71,41 @@ extern "C" {
         bitrate_bps: u32,
         include_cursor: c_int,
         exclude_legend_windows: c_int,
+        low_impact: c_int,
     ) -> c_int;
     fn legend_recorder_set_paused(recorder: *mut c_void, paused: c_int);
     fn legend_recorder_stop(recorder: *mut c_void);
     fn legend_recorder_free(recorder: *mut c_void);
     fn legend_recorder_snapshot_json(recorder: *mut c_void) -> *mut c_char;
+    fn legend_recorder_configure_stream(
+        recorder: *mut c_void,
+        width: u32,
+        height: u32,
+        fps: u32,
+        bitrate_bps: u32,
+        keyframe_interval_secs: u32,
+        hardware_mode: c_int,
+        audio_bitrate_bps: u32,
+        context: *mut c_void,
+        sink: unsafe extern "C" fn(*mut c_void, u32, *const u8, u32, i64, i64, c_int),
+    ) -> c_int;
+    fn legend_recorder_request_keyframe(recorder: *mut c_void);
+    fn legend_recorder_set_stream_bitrate(recorder: *mut c_void, bitrate_bps: u32) -> c_int;
+    fn legend_recorder_set_stream_fps(recorder: *mut c_void, fps: u32) -> c_int;
+    fn legend_recorder_clear_stream(recorder: *mut c_void) -> c_int;
+    fn legend_recorder_suspend_stream(recorder: *mut c_void) -> c_int;
+
+    fn legend_keychain_set(
+        service: *const c_char,
+        account: *const c_char,
+        secret: *const c_char,
+    ) -> c_int;
+    fn legend_keychain_get(
+        service: *const c_char,
+        account: *const c_char,
+        found: *mut c_int,
+    ) -> *mut c_char;
+    fn legend_keychain_delete(service: *const c_char, account: *const c_char) -> c_int;
 }
 
 unsafe fn take_string(value: *mut c_char) -> Option<String> {
@@ -75,11 +117,117 @@ unsafe fn take_string(value: *mut c_char) -> Option<String> {
     Some(string)
 }
 
+/// System power and performance state reported by the Swift native layer.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct PerformanceSnapshot {
+    pub native_layer: String,
+    pub thermal_state: String,
+    pub low_power_mode: bool,
+    pub processor_count: u32,
+    pub active_processor_count: u32,
+    pub physical_memory_bytes: u64,
+    pub display_pixel_width: u32,
+    pub display_pixel_height: u32,
+    pub display_refresh_hz: f64,
+    pub recording_activity: String,
+}
+
+impl Default for PerformanceSnapshot {
+    fn default() -> Self {
+        Self {
+            native_layer: "swift".into(),
+            thermal_state: "unknown".into(),
+            low_power_mode: false,
+            processor_count: 0,
+            active_processor_count: 0,
+            physical_memory_bytes: 0,
+            display_pixel_width: 0,
+            display_pixel_height: 0,
+            display_refresh_hz: 0.0,
+            recording_activity: "none".into(),
+        }
+    }
+}
+
+/// Read the Swift-native power and performance snapshot. This is local
+/// information only: thermal pressure, Low Power Mode, CPU count, memory,
+/// primary display refresh rate, and whether Legend holds a recording activity.
+pub fn performance_snapshot() -> Result<PerformanceSnapshot, PlatformError> {
+    let json = unsafe { take_string(legend_performance_json()) }.ok_or_else(|| {
+        PlatformError::Backend("the Swift performance probe returned no data".into())
+    })?;
+    serde_json::from_str(&json).map_err(|error| {
+        PlatformError::Backend(format!("could not read performance state: {error}"))
+    })
+}
+
+/// Tell macOS the process is doing active recording work so timers and capture
+/// keep running. `low_impact` uses background-friendly scheduling; balanced
+/// uses user-initiated scheduling. Returns true when the request was accepted.
+pub fn begin_recording_activity(low_impact: bool) -> bool {
+    unsafe { legend_begin_recording_activity(low_impact as c_int) == 0 }
+}
+
+/// Release the recording activity started by [`begin_recording_activity`].
+/// Safe to call when no activity is held.
+pub fn end_recording_activity() {
+    unsafe { legend_end_recording_activity() }
+}
+
 /// Return the native capability report as JSON. The capabilities crate maps it
 /// into the shared snapshot type.
 pub fn capabilities_json() -> Result<String, PlatformError> {
     let value = unsafe { take_string(legend_capabilities_json()) };
     value.ok_or_else(|| PlatformError::Backend("capability discovery returned no data".into()))
+}
+
+/// Store or replace a generic-password item in the user's login Keychain.
+/// Error text never includes the secret.
+pub fn keychain_set(service: &str, account: &str, secret: &str) -> Result<(), PlatformError> {
+    let service = CString::new(service)?;
+    let account = CString::new(account)?;
+    let secret = CString::new(secret)?;
+    let code = unsafe { legend_keychain_set(service.as_ptr(), account.as_ptr(), secret.as_ptr()) };
+    if code == 0 {
+        Ok(())
+    } else {
+        Err(PlatformError::Keychain(format!(
+            "macOS returned Keychain error {code}."
+        )))
+    }
+}
+
+/// Read a generic-password item from the login Keychain. Returns `Ok(None)`
+/// when no item exists for the service and account.
+pub fn keychain_get(service: &str, account: &str) -> Result<Option<String>, PlatformError> {
+    let service = CString::new(service)?;
+    let account = CString::new(account)?;
+    let mut found: c_int = 0;
+    let value = unsafe { legend_keychain_get(service.as_ptr(), account.as_ptr(), &mut found) };
+    if value.is_null() {
+        return Ok(None);
+    }
+    if found == 0 {
+        unsafe { legend_string_free(value) };
+        return Ok(None);
+    }
+    Ok(unsafe { take_string(value) })
+}
+
+/// Remove a generic-password item. Removing an item that does not exist is
+/// treated as success.
+pub fn keychain_delete(service: &str, account: &str) -> Result<(), PlatformError> {
+    let service = CString::new(service)?;
+    let account = CString::new(account)?;
+    let code = unsafe { legend_keychain_delete(service.as_ptr(), account.as_ptr()) };
+    if code == 0 {
+        Ok(())
+    } else {
+        Err(PlatformError::Keychain(format!(
+            "macOS returned Keychain error {code}."
+        )))
+    }
 }
 
 /// Whether Screen Recording access is active for this process right now.
@@ -109,8 +257,8 @@ pub fn relaunch_app() -> bool {
     unsafe { legend_relaunch_app() != 0 }
 }
 
-/// Match the native window chrome to Legend's in-app theme. The interface can
-/// differ from the system appearance, so the title bar must follow the app.
+/// Match the native window chrome to Legend's light interface, even when the
+/// system uses dark mode.
 pub fn apply_app_appearance(dark: bool) {
     unsafe { legend_apply_app_appearance(dark as c_int) }
 }
@@ -183,10 +331,58 @@ impl NativeSnapshot {
     }
 }
 
+/// Settings for the live H.264 stream encoder that runs beside the recorder.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StreamEncoderConfig {
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+    pub bitrate_bps: u32,
+    pub hardware: HardwarePreference,
+    /// Seconds between H.264 keyframes, 1-10.
+    pub keyframe_interval_secs: u32,
+    /// 0 sends video only. 32000-320000 adds a mixed AAC-LC 48 kHz stereo
+    /// program track built from the recording's enabled audio inputs.
+    pub audio_bitrate_bps: u32,
+}
+
+/// A raw recorder handle for keyframe requests from the live session thread.
+///
+/// The handle stays valid only while its [`MacRecorder`] is alive. Join the
+/// live session before dropping the recorder.
+#[derive(Clone, Copy)]
+pub struct KeyframeHandle {
+    handle: *mut c_void,
+}
+
+unsafe impl Send for KeyframeHandle {}
+
+impl KeyframeHandle {
+    pub fn request_keyframe(&self) {
+        unsafe { legend_recorder_request_keyframe(self.handle) }
+    }
+
+    /// Change the live H.264 average bitrate while encoding. Returns true when
+    /// the native encoder accepted the new rate; the MP4 encoder is untouched.
+    pub fn set_bitrate(&self, bitrate_bps: u32) -> bool {
+        unsafe { legend_recorder_set_stream_bitrate(self.handle, bitrate_bps) == 0 }
+    }
+
+    /// Change the live H.264 frame-rate cap while encoding (load balancing).
+    /// Returns true when the native encoder accepted the new cap; the MP4
+    /// encoder is untouched.
+    pub fn set_fps_cap(&self, fps: u32) -> bool {
+        unsafe { legend_recorder_set_stream_fps(self.handle, fps) == 0 }
+    }
+}
+
 /// Owns one native recorder object. Dropping the wrapper requests a safe stop;
 /// the Objective-C object stays alive until finalization completes.
 pub struct MacRecorder {
     handle: *mut c_void,
+    /// Keeps the live tap allocation alive while the native encoder holds its
+    /// raw pointer. Dropped only after the native object stops calling it.
+    stream_tap: Option<Arc<StreamTap>>,
 }
 
 // The native object guards its mutable state with @synchronized.
@@ -200,7 +396,101 @@ impl MacRecorder {
                 "the native recorder could not be created".into(),
             ));
         }
-        Ok(Self { handle })
+        Ok(Self {
+            handle,
+            stream_tap: None,
+        })
+    }
+
+    /// Attach the live stream encoder for the next recording. The native side
+    /// creates a separate VideoToolbox H.264 session and calls `tap` for each
+    /// encoded sample. Call while the recorder is idle.
+    pub fn configure_stream(
+        &mut self,
+        config: &StreamEncoderConfig,
+        tap: Arc<StreamTap>,
+    ) -> Result<(), PlatformError> {
+        let hardware_mode = match config.hardware {
+            HardwarePreference::Auto => 0,
+            HardwarePreference::PreferHardware => 1,
+            HardwarePreference::HardwareOnly => 2,
+        };
+        let context = Arc::as_ptr(&tap) as *mut c_void;
+        let code = unsafe {
+            legend_recorder_configure_stream(
+                self.handle,
+                config.width,
+                config.height,
+                config.fps,
+                config.bitrate_bps,
+                config.keyframe_interval_secs,
+                hardware_mode,
+                config.audio_bitrate_bps,
+                context,
+                StreamTap::emit,
+            )
+        };
+        if code == 0 {
+            self.stream_tap = Some(tap);
+            Ok(())
+        } else {
+            // Codes -2 (busy) and -4 (invalid settings) are returned before
+            // the native side discards a previous stream encoder. Keep that
+            // encoder's tap alive so its raw context stays valid. Codes -6
+            // and -7 invalidate the old encoder first, so it can be released.
+            if !matches!(code, -2 | -4) {
+                self.stream_tap = None;
+            }
+            let message = match code {
+                -2 => "a recording is already active".to_string(),
+                -4 => "the live encoder settings are not valid".to_string(),
+                -6 => "this Mac could not create an H.264 live encoder with these settings"
+                    .to_string(),
+                -7 => "this Mac could not create the AAC live audio encoder".to_string(),
+                other => format!("the native live encoder returned code {other}"),
+            };
+            Err(PlatformError::StreamSetup(message))
+        }
+    }
+
+    /// Remove any live stream encoder attached to the recorder. Call while
+    /// idle, before a recording that does not broadcast, so a previously
+    /// configured live encoder does not keep running for nothing.
+    pub fn clear_stream(&mut self) -> Result<(), PlatformError> {
+        let code = unsafe { legend_recorder_clear_stream(self.handle) };
+        if code == 0 {
+            self.stream_tap = None;
+            Ok(())
+        } else if code == -2 {
+            Err(PlatformError::StreamSetup(
+                "a recording is already active".into(),
+            ))
+        } else {
+            Err(PlatformError::StreamSetup(format!(
+                "the native live encoder returned code {code}"
+            )))
+        }
+    }
+
+    /// Stop the live encoders immediately while a local recording continues.
+    /// The tap is released only after the native side has invalidated its
+    /// encoders synchronously, so no sink call can run afterwards.
+    pub fn suspend_stream(&mut self) -> Result<(), PlatformError> {
+        let code = unsafe { legend_recorder_suspend_stream(self.handle) };
+        if code == 0 {
+            self.stream_tap = None;
+            Ok(())
+        } else {
+            Err(PlatformError::StreamSetup(format!(
+                "the native live encoder returned code {code}"
+            )))
+        }
+    }
+
+    pub fn keyframe_handle(&self) -> KeyframeHandle {
+        KeyframeHandle {
+            handle: self.handle,
+        }
     }
 
     pub fn start(&mut self, plan: &RecordingPlan) -> Result<(), PlatformError> {
@@ -253,6 +543,7 @@ impl MacRecorder {
                 plan.bitrate_bps,
                 plan.include_cursor as c_int,
                 plan.exclude_legend_windows as c_int,
+                plan.low_impact as c_int,
             )
         };
 
@@ -304,8 +595,11 @@ impl MacRecorder {
 impl Drop for MacRecorder {
     fn drop(&mut self) {
         if !self.handle.is_null() {
+            // Native free invalidates the stream encoder synchronously, so no
+            // sink call can run after it returns. Drop the tap afterwards.
             unsafe { legend_recorder_free(self.handle) };
         }
+        self.stream_tap = None;
     }
 }
 
@@ -326,5 +620,67 @@ impl RecordingBackend for MacRecorder {
 
     fn status(&self) -> BackendStatus {
         MacRecorder::status(self)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn swift_performance_snapshot_has_real_system_values() {
+        let snapshot = performance_snapshot().expect("Swift performance snapshot");
+        assert_eq!(snapshot.native_layer, "swift");
+        assert!(snapshot.processor_count >= 1);
+        assert!(snapshot.active_processor_count >= 1);
+        assert!(snapshot.physical_memory_bytes > 0);
+        assert!(
+            matches!(
+                snapshot.thermal_state.as_str(),
+                "nominal" | "fair" | "serious" | "critical" | "unknown"
+            ),
+            "unexpected thermal state: {}",
+            snapshot.thermal_state
+        );
+        assert!(
+            matches!(
+                snapshot.recording_activity.as_str(),
+                "none" | "balanced" | "low_impact"
+            ),
+            "unexpected recording activity: {}",
+            snapshot.recording_activity
+        );
+    }
+
+    #[test]
+    fn recording_activity_begin_and_end_are_safe_to_repeat() {
+        assert!(begin_recording_activity(true));
+        let snapshot = performance_snapshot().unwrap();
+        assert_eq!(snapshot.recording_activity, "low_impact");
+        end_recording_activity();
+        end_recording_activity();
+        let snapshot = performance_snapshot().unwrap();
+        assert_eq!(snapshot.recording_activity, "none");
+    }
+
+    #[test]
+    fn swift_keychain_round_trips_and_deletes_a_generic_password() {
+        let service = format!("so.legend.recorder.test.{}", std::process::id());
+        let account = "swift-keychain-round-trip";
+        let _ = keychain_delete(&service, account);
+
+        keychain_set(&service, account, "first-secret-value").unwrap();
+        assert_eq!(
+            keychain_get(&service, account).unwrap().as_deref(),
+            Some("first-secret-value")
+        );
+        keychain_set(&service, account, "second-secret-value").unwrap();
+        assert_eq!(
+            keychain_get(&service, account).unwrap().as_deref(),
+            Some("second-secret-value")
+        );
+        keychain_delete(&service, account).unwrap();
+        assert_eq!(keychain_get(&service, account).unwrap(), None);
+        keychain_delete(&service, account).unwrap();
     }
 }

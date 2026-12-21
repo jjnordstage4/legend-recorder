@@ -46,8 +46,31 @@ before distributing binaries or icons publicly.
 ## External tools
 
 Legend does not bundle a media encoder. The macOS build uses Apple's
-ScreenCaptureKit, AVFoundation, CoreAudio, and VideoToolbox frameworks, which
-are part of macOS and are not redistributed here.
+ScreenCaptureKit, AVFoundation, CoreAudio, AudioToolbox, VideoToolbox, and
+Security (Keychain) frameworks, which are part of macOS and are not
+redistributed here. The native helper also compiles Swift source
+(`LegendNative.swift`) against Apple's Swift standard library and system
+runtime; Legend does not bundle the Swift runtime itself.
+
+## Live streaming dependencies (unreleased)
+
+The Legend Live slice adds pure-Rust dependencies for RTMPS and testing:
+
+- `rustls` 0.23.49 — Apache-2.0 OR ISC OR MIT
+- `ring` 0.17.14 — Apache-2.0 AND ISC
+- `rustls-webpki` 0.103.17 and `untrusted` 0.9.0 — ISC
+- `webpki-roots` 1.0.12 — CDLA-Permissive-2.0 (embeds a root CA list)
+- `subtle` 2.6.1 — BSD-3-Clause
+- `zeroize` 1.9.2 — Apache-2.0 OR MIT
+- `rcgen` 0.13.2 — MIT OR Apache-2.0 (test-only certificate generation)
+
+Live audio (AVFoundation/AudioToolbox), the desktop live controls, and
+Keychain storage (Security.framework) add no third-party crates; these are
+macOS system APIs. Legend does not bundle FFmpeg, libav, librtmp, libsrt,
+OpenSSL, or a WebRTC stack in this slice. The full transitive list and versions
+are in `THIRD_PARTY_NOTICES.md`. Confirm notices, CDLA-Permissive-2.0 attribution, and
+codec patent considerations before distributing binaries that include Legend
+Live.
 
 ## What is not claimed
 

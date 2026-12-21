@@ -8,9 +8,14 @@ use anyhow::{bail, Context, Result};
 use chrono::Local;
 use legend_capabilities as capabilities;
 use legend_core::{Availability, HardwarePreference, SessionController, SessionState, VideoCodec};
-use legend_platform_macos::MacRecorder as Recorder;
+use legend_live::{
+    AdaptiveBitrateConfig, LiveConfig, LiveEncoderControl, LiveSession, LiveState,
+    LoadBalanceConfig, StreamDestination, StreamTap,
+};
+use legend_platform_macos::{MacRecorder as Recorder, StreamEncoderConfig};
 use legend_settings::{
-    validate, CaptureMode, RecordingSettings, RegionSettings, ResolutionPreset, Severity,
+    validate, validate_live, CaptureMode, LivePreset, LiveResolution, RecordingSettings,
+    RegionSettings, ResolutionPreset, Severity, LIVE_MAX_FPS, LIVE_MIN_FPS,
 };
 
 fn main() -> ExitCode {
@@ -60,9 +65,28 @@ fn print_help() {
            --system-audio     Capture the system output mix\n\
            --mic UID          Capture a microphone track by device uid / source name\n\
            --hardware-only    Fail instead of using a software encoder\n\
-           --out PATH         Output file path (default ~/Movies/Legend)\n\n\
+           --low-impact       Record only screen changes, use lower-priority queues\n\
+                              and a shorter capture queue to keep the Mac responsive\n\
+           --out PATH         Output file path (default ~/Movies/Legend)\n\
+           --rtmp URL         Also publish live to rtmp:// or rtmps:// while recording\n\
+           --rtmp-preset NAME  recommended (default), youtube, instagram, tiktok, or custom\n\
+           --rtmp-resolution SIZE  custom preset: 720p, 1080p, or source (match recording)\n\
+           --rtmp-fps N       Custom live frame-rate cap, 15-60 (default 30)\n\
+           --rtmp-bitrate MBPS  Live video bitrate override in Mbps (1-200)\n\
+           --rtmp-audio-bitrate KBPS  Live AAC audio bitrate, 32-320 (default 128)\n\
+           --rtmp-keyframe SECONDS  Live keyframe interval, 1-10 (default 2)\n\
+           --no-adaptive-bitrate  Keep a fixed live video bitrate and frame-rate cap\n\
+           --no-reconnect     Stop the live stream on the first network error\n\n\
          --window and --area are mutually exclusive. The recorder finalizes\n\
-         the MP4 on stop and waits for the file before exiting.\n\n\
+         the MP4 on stop and waits for the file before exiting.\n\
+         --rtmp publishes an H.264 video stream and keeps the local MP4 even if\n\
+         the network fails. Live video uses its own capped size, frame rate, and\n\
+         bitrate (default 720p30 for YouTube, Instagram, TikTok, and more), so\n\
+         the MP4 keeps full recording quality. Adaptive live mode lowers the\n\
+         live bitrate on a slow network and lowers the live frame-rate cap when\n\
+         the Mac is busy, then recovers when conditions improve. Live audio is\n\
+         sent when --system-audio or --mic is on, mixed into one AAC-LC 48 kHz\n\
+         stereo track.\n\n\
          INSPECT:\n\
            Prints the duration, video dimensions, and audio tracks of an MP4\n\
            without requiring ffprobe. Exits non-zero if the file cannot be\n\
@@ -234,6 +258,16 @@ fn command_record(args: &[String]) -> Result<()> {
     let mut microphone_uid: Option<String> = None;
     let mut hardware_only = false;
     let mut output: Option<PathBuf> = None;
+    let mut rtmp: Option<String> = None;
+    let mut rtmp_bitrate_mbps: Option<u32> = None;
+    let mut rtmp_audio_bitrate_kbps: u32 = 128;
+    let mut rtmp_keyframe_secs: u32 = 2;
+    let mut rtmp_reconnect = true;
+    let mut rtmp_preset = LivePreset::Recommended;
+    let mut rtmp_resolution = LiveResolution::P720;
+    let mut rtmp_fps: u32 = 30;
+    let mut rtmp_adaptive_bitrate = true;
+    let mut low_impact = false;
 
     let mut index = 0;
     while index < args.len() {
@@ -334,12 +368,105 @@ fn command_record(args: &[String]) -> Result<()> {
                 );
             }
             "--hardware-only" => hardware_only = true,
+            "--low-impact" => low_impact = true,
             "--out" => {
                 index += 1;
                 output = Some(PathBuf::from(
                     args.get(index).context("--out needs a path")?,
                 ));
             }
+            "--rtmp" => {
+                index += 1;
+                rtmp = Some(
+                    args.get(index)
+                        .context("--rtmp needs an rtmp:// or rtmps:// address")?
+                        .to_string(),
+                );
+            }
+            "--rtmp-bitrate" => {
+                index += 1;
+                let mbps: u32 = args
+                    .get(index)
+                    .context("--rtmp-bitrate needs a value")?
+                    .parse()
+                    .context("--rtmp-bitrate must be a number in Mbps")?;
+                if mbps == 0 || mbps > 200 {
+                    bail!("--rtmp-bitrate must be between 1 and 200 Mbps");
+                }
+                rtmp_bitrate_mbps = Some(mbps);
+            }
+            "--rtmp-audio-bitrate" => {
+                index += 1;
+                let kbps: u32 = args
+                    .get(index)
+                    .context("--rtmp-audio-bitrate needs a value")?
+                    .parse()
+                    .context("--rtmp-audio-bitrate must be a number in kbps")?;
+                if !(32..=320).contains(&kbps) {
+                    bail!("--rtmp-audio-bitrate must be between 32 and 320 kbps");
+                }
+                rtmp_audio_bitrate_kbps = kbps;
+            }
+            "--rtmp-keyframe" => {
+                index += 1;
+                let seconds: u32 = args
+                    .get(index)
+                    .context("--rtmp-keyframe needs a value")?
+                    .parse()
+                    .context("--rtmp-keyframe must be a number in seconds")?;
+                if !(1..=10).contains(&seconds) {
+                    bail!("--rtmp-keyframe must be between 1 and 10 seconds");
+                }
+                rtmp_keyframe_secs = seconds;
+            }
+            "--rtmp-preset" => {
+                index += 1;
+                let value = args
+                    .get(index)
+                    .context("--rtmp-preset needs a value")?
+                    .to_ascii_lowercase();
+                rtmp_preset = match value.as_str() {
+                    "recommended" | "auto" | "default" => LivePreset::Recommended,
+                    "youtube" | "youtube-1080p" | "youtube1080p" => LivePreset::YouTube1080p,
+                    "instagram" | "instagram-720p" | "instagram720p" => LivePreset::Instagram720p,
+                    "tiktok" | "tiktok-720p" | "tiktok720p" => LivePreset::TikTok720p,
+                    "custom" => LivePreset::Custom,
+                    other => bail!(
+                        "unsupported --rtmp-preset {other:?}; use recommended, youtube, instagram, tiktok, or custom"
+                    ),
+                };
+            }
+            "--rtmp-resolution" => {
+                index += 1;
+                let value = args
+                    .get(index)
+                    .context("--rtmp-resolution needs a value")?
+                    .to_ascii_lowercase();
+                rtmp_resolution = match value.as_str() {
+                    "720" | "720p" => LiveResolution::P720,
+                    "1080" | "1080p" => LiveResolution::P1080,
+                    "source" | "match" | "match-recording" | "native" => {
+                        LiveResolution::MatchRecording
+                    }
+                    other => {
+                        bail!("unsupported --rtmp-resolution {other:?}; use 720p, 1080p, or source")
+                    }
+                };
+            }
+            "--rtmp-fps" => {
+                index += 1;
+                let value: u32 = args
+                    .get(index)
+                    .context("--rtmp-fps needs a value")?
+                    .parse()
+                    .context("--rtmp-fps must be a number")?;
+                if !(LIVE_MIN_FPS..=LIVE_MAX_FPS).contains(&value) {
+                    bail!("--rtmp-fps must be between {LIVE_MIN_FPS} and {LIVE_MAX_FPS} FPS");
+                }
+                rtmp_fps = value;
+            }
+            "--no-adaptive-bitrate" => rtmp_adaptive_bitrate = false,
+            "--no-reconnect" => rtmp_reconnect = false,
             other => bail!("unknown record option '{other}'. Run `legend-cli help`."),
         }
         index += 1;
@@ -351,6 +478,28 @@ fn command_record(args: &[String]) -> Result<()> {
     if window_id.is_some() && area.is_some() {
         bail!("--window and --area cannot be combined");
     }
+    if rtmp_bitrate_mbps.is_some() && rtmp.is_none() {
+        bail!("--rtmp-bitrate requires --rtmp");
+    }
+    if args.iter().any(|arg| {
+        matches!(
+            arg.as_str(),
+            "--rtmp-preset"
+                | "--rtmp-resolution"
+                | "--rtmp-fps"
+                | "--rtmp-audio-bitrate"
+                | "--rtmp-keyframe"
+                | "--no-adaptive-bitrate"
+                | "--no-reconnect"
+        )
+    }) && rtmp.is_none()
+    {
+        bail!("--rtmp-preset, --rtmp-resolution, --rtmp-fps, --rtmp-audio-bitrate, --rtmp-keyframe, --no-adaptive-bitrate, and --no-reconnect require --rtmp");
+    }
+    let destination = match rtmp.as_deref() {
+        Some(url) => Some(StreamDestination::parse(url).context("invalid --rtmp address")?),
+        None => None,
+    };
     let capture_mode = if window_id.is_some() {
         CaptureMode::Window
     } else if area.is_some() {
@@ -380,6 +529,7 @@ fn command_record(args: &[String]) -> Result<()> {
     } else {
         HardwarePreference::PreferHardware
     };
+    settings.performance.low_impact = low_impact;
 
     if let Some(output) = &output {
         settings.output.directory = output_directory(output).display().to_string();
@@ -404,6 +554,45 @@ fn command_record(args: &[String]) -> Result<()> {
     }
     let plan = report.plan.context("no recording plan was produced")?;
 
+    // Resolve the live target separately from the recording. Presets cap the
+    // stream at 720p30 or 1080p30 with a platform-safe bitrate, even when the
+    // MP4 is recording 4K or 120 FPS.
+    let live_plan = if let Some(destination) = &destination {
+        let mut live_settings = settings.clone();
+        live_settings.live.enabled = true;
+        live_settings.live.server_url = format!(
+            "{}://{}/{}",
+            destination.scheme(),
+            destination.authority(),
+            destination.app
+        );
+        live_settings.live.preset = rtmp_preset;
+        live_settings.live.resolution = rtmp_resolution;
+        live_settings.live.fps = rtmp_fps;
+        live_settings.live.bitrate_kbps = rtmp_bitrate_mbps.map(|mbps| mbps.saturating_mul(1_000));
+        live_settings.live.audio_bitrate_kbps = Some(rtmp_audio_bitrate_kbps);
+        live_settings.live.keyframe_interval_secs = rtmp_keyframe_secs;
+        live_settings.live.reconnect = rtmp_reconnect;
+        live_settings.live.adaptive_bitrate = rtmp_adaptive_bitrate;
+        Some(
+            validate_live(&live_settings, Some(&destination.stream_key))
+                .map_err(|error| anyhow::anyhow!("invalid live settings: {error}"))?
+                .context("live settings did not produce a plan")?,
+        )
+    } else {
+        None
+    };
+    let live_target = live_plan
+        .as_ref()
+        .map(|live| live.resolve_target(plan.width, plan.height, plan.fps));
+    let live_audio_enabled =
+        live_plan.is_some() && (plan.capture_system_audio || plan.microphone_uid.is_some());
+    let stream_audio_bitrate_bps = if live_audio_enabled {
+        rtmp_audio_bitrate_kbps.saturating_mul(1_000)
+    } else {
+        0
+    };
+
     println!(
         "Recording {}×{} @ {} FPS, {} ({}) for {}s\n  source: {}\n  display: {} ({})\n  system audio: {}\n  microphone: {}\n  output: {}",
         plan.width,
@@ -419,11 +608,121 @@ fn command_record(args: &[String]) -> Result<()> {
         plan.microphone_uid.as_deref().unwrap_or("no"),
         plan.output_path.display(),
     );
+    if let (Some(destination), Some(live), Some(target)) = (&destination, &live_plan, live_target) {
+        let audio = if live_audio_enabled {
+            format!("AAC 48 kHz stereo, {} kbps", rtmp_audio_bitrate_kbps)
+        } else {
+            "H.264 video only".into()
+        };
+        println!(
+            "  live: {} ({} · {}×{} at {} FPS, {:.1} Mbps; keyframe every {}s; {}; adaptive bitrate {}; reconnect {})",
+            destination.redacted(),
+            live.preset.label(),
+            target.width,
+            target.height,
+            target.fps,
+            target.bitrate_bps as f64 / 1_000_000.0,
+            rtmp_keyframe_secs,
+            audio,
+            if live.adaptive_bitrate {
+                "on (adaptive bitrate + load balancing)"
+            } else {
+                "off"
+            },
+            if live.reconnect { "on" } else { "off" }
+        );
+        if live_audio_enabled {
+            let sources = match (plan.capture_system_audio, plan.microphone_uid.is_some()) {
+                (true, true) => "system audio + microphone",
+                (true, false) => "system audio",
+                _ => "microphone",
+            };
+            println!("  live audio sources: {sources} (mixed into one program track)");
+        }
+    }
 
-    let mut controller = SessionController::new(Recorder::new()?);
+    let mut recorder = Recorder::new()?;
+    let tap_feed = if let (Some(live), Some(target)) = (&live_plan, live_target) {
+        let (tap, frames) = StreamTap::channel(120);
+        let live_hardware = match plan.hardware {
+            HardwarePreference::HardwareOnly => HardwarePreference::HardwareOnly,
+            _ => HardwarePreference::PreferHardware,
+        };
+        recorder
+            .configure_stream(
+                &StreamEncoderConfig {
+                    width: target.width,
+                    height: target.height,
+                    fps: target.fps,
+                    bitrate_bps: target.bitrate_bps,
+                    hardware: live_hardware,
+                    keyframe_interval_secs: live.keyframe_interval_secs,
+                    audio_bitrate_bps: stream_audio_bitrate_bps,
+                },
+                tap.clone(),
+            )
+            .context("could not start the live H.264 encoder")?;
+        Some((tap, frames))
+    } else {
+        None
+    };
+    let keyframe_handle = live_plan.as_ref().map(|_| recorder.keyframe_handle());
+    let bitrate_handle = live_plan.as_ref().map(|_| recorder.keyframe_handle());
+    let fps_handle = live_plan.as_ref().map(|_| recorder.keyframe_handle());
+
+    let mut controller = SessionController::new(recorder);
     controller
         .start(plan.clone())
         .map_err(|error| anyhow::anyhow!("{error}"))?;
+
+    let mut live: Option<LiveSession> = match (live_plan, tap_feed) {
+        (Some(live_plan), Some((tap, frames))) => {
+            let keyframe = keyframe_handle.context("live encoder handle is missing")?;
+            let bitrate = bitrate_handle.context("live encoder handle is missing")?;
+            let fps_cap = fps_handle.context("live encoder handle is missing")?;
+            let mut config = LiveConfig::new(live_plan.destination.clone());
+            if !live_plan.reconnect {
+                config.reconnect.max_attempts = 0;
+            }
+            let adaptive = match (live_plan.adaptive_bitrate, live_target) {
+                (true, Some(target)) => Some(AdaptiveBitrateConfig {
+                    initial_bps: target.bitrate_bps,
+                    min_bps: (target.bitrate_bps / 4)
+                        .max(600_000)
+                        .min(target.bitrate_bps),
+                    max_bps: target.bitrate_bps,
+                }),
+                _ => None,
+            };
+            config.adaptive_bitrate = adaptive;
+            config.load_balance = match (live_plan.adaptive_bitrate, live_target) {
+                (true, Some(target)) => Some(LoadBalanceConfig {
+                    fps_cap: target.fps,
+                    min_fps: (target.fps / 2).max(15).min(target.fps),
+                }),
+                _ => None,
+            };
+            let set_bitrate = adaptive.map(|_| {
+                Box::new(move |bps: u32| {
+                    let _ = bitrate.set_bitrate(bps);
+                }) as Box<dyn Fn(u32) + Send>
+            });
+            let set_fps_cap = adaptive.map(|_| {
+                Box::new(move |fps: u32| {
+                    let _ = fps_cap.set_fps_cap(fps);
+                }) as Box<dyn Fn(u32) + Send>
+            });
+            let control = LiveEncoderControl {
+                request_keyframe: Box::new(move || keyframe.request_keyframe()),
+                set_bitrate,
+                set_fps_cap,
+            };
+            Some(LiveSession::start_with_control(
+                config, tap, frames, control,
+            ))
+        }
+        _ => None,
+    };
 
     let started = Instant::now();
     let deadline = Duration::from_secs(seconds.saturating_add(120));
@@ -442,11 +741,18 @@ fn command_record(args: &[String]) -> Result<()> {
         }
 
         if status.state == SessionState::Completed {
+            let live_error = finish_live(&mut live);
             print_completion(&status);
+            if let Some(error) = live_error {
+                bail!("recording saved, but the live stream failed: {error}");
+            }
             return Ok(());
         }
 
         if status.state == SessionState::Error {
+            if let Some(mut session) = live.take() {
+                session.stop();
+            }
             bail!(
                 "recording failed: {}",
                 status.message.as_deref().unwrap_or("unknown error")
@@ -464,9 +770,45 @@ fn command_record(args: &[String]) -> Result<()> {
                 status.frames_skipped,
                 status.encoder.as_deref().unwrap_or("encoder pending")
             );
+            if let Some(session) = &live {
+                let live_status = session.status();
+                let bitrate = if live_status.bitrate_kbps > 0 {
+                    format!(" · {:.1} Mbps", live_status.bitrate_kbps as f64 / 1000.0)
+                } else {
+                    String::new()
+                };
+                let fps_note = if live_status.fps_cap > 0
+                    && live_status.fps_cap < live_status.configured_fps
+                {
+                    format!(" · auto {} FPS cap", live_status.fps_cap)
+                } else {
+                    String::new()
+                };
+                eprintln!(
+                    "    live: {}{}{} · {} video · {} audio · {:.2} MB · {} reconnects · {} dropped{}",
+                    live_status.state.label(),
+                    bitrate,
+                    fps_note,
+                    live_status.frames_sent,
+                    live_status.audio_frames_sent,
+                    live_status.bytes_sent as f64 / 1_000_000.0,
+                    live_status.reconnects,
+                    live_status.dropped_video
+                        + live_status.dropped_audio
+                        + live_status.dropped_source,
+                    live_status
+                        .last_error
+                        .as_deref()
+                        .map(|error| format!(" · {error}"))
+                        .unwrap_or_default()
+                );
+            }
         }
 
         if started.elapsed() > deadline {
+            if let Some(mut session) = live.take() {
+                session.stop();
+            }
             bail!("recording did not finish within the timeout");
         }
 
@@ -544,6 +886,55 @@ fn output_directory(output: &Path) -> PathBuf {
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."))
         .to_path_buf()
+}
+
+/// Stop the live session and report its final state. Returns an error message
+/// when the stream ended in a failed state; the recording is unaffected.
+fn finish_live(live: &mut Option<LiveSession>) -> Option<String> {
+    let mut session = live.take()?;
+    session.stop();
+    let status = session.status();
+    println!("\nLive stream ended: {}", status.state.label());
+    println!(
+        "  destination: {}\n  {} video frames · {} audio frames · {:.2} MB sent · {} reconnects\n  dropped: {} video, {} audio, {} at source",
+        status.destination.as_deref().unwrap_or("(unknown)"),
+        status.frames_sent,
+        status.audio_frames_sent,
+        status.bytes_sent as f64 / 1_000_000.0,
+        status.reconnects,
+        status.dropped_video,
+        status.dropped_audio,
+        status.dropped_source,
+    );
+    if status.bitrate_kbps > 0 {
+        let fps = if status.fps_cap > 0 {
+            format!(
+                " · FPS cap {} ({} changes)",
+                status.fps_cap, status.fps_changes
+            )
+        } else {
+            String::new()
+        };
+        println!(
+            "  adaptive bitrate: {:.1} Mbps ({} changes){}",
+            status.bitrate_kbps as f64 / 1000.0,
+            status.bitrate_changes,
+            fps
+        );
+    }
+    if status.state == LiveState::Failed {
+        return status
+            .message
+            .clone()
+            .or_else(|| status.last_error.clone())
+            .or_else(|| Some("unknown live stream error".into()));
+    }
+    if status.connections == 0 {
+        if let Some(error) = status.last_error.clone() {
+            return Some(format!("the live stream never connected: {error}"));
+        }
+    }
+    None
 }
 
 fn print_completion(status: &legend_core::BackendStatus) {

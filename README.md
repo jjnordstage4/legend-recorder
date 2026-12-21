@@ -5,10 +5,94 @@
 Legend is a local-first, capability-driven screen recorder for macOS. Version 0.1
 is the first public release: record an entire display, a single window, or a
 precise rectangular area, with system audio and a microphone, from a compact
-light/dark UI, a compact recording HUD, or the headless CLI.
+light UI, a compact recording HUD, or the headless CLI.
 
 The recorder is free for local use: no account, watermark, recording-time limit,
 upload, or paid feature gate is built into this code.
+
+## Live streaming (Legend Live, unreleased)
+
+Legend Live adds opt-in live broadcasting from the same capture session:
+Legend saves the local MP4 and publishes H.264 video with an AAC-LC 48 kHz
+stereo audio track over RTMP or RTMPS at the same time. It is on `main` after
+the 0.1.0 release, available in the desktop app under **Output → Live
+broadcasting** and in `legend-cli record --rtmp`; it is not in the 0.1.0 DMG
+yet.
+
+- One capture pass feeds the unchanged AVFoundation MP4 writer, a separate
+  VideoToolbox H.264 live encoder, and native audio paths. Live video has its
+  own capped target so the MP4 keeps full recording quality: **Recommended**
+  (720p at up to 30 FPS, automatic bitrate), **YouTube** (1080p30), **Instagram**
+  (720p30, 3.5 Mbps), **TikTok** (720p30, 3.0 Mbps), or **Custom** (720p/1080p/
+  match recording, 15–60 FPS, optional manual bitrate). Live audio mixes the
+  enabled system audio and microphone inputs into one AAC-LC program track
+  (32–320 kbps, default 128). With no recording audio enabled, the live stream
+  is video only. A live failure never stops local recording.
+- The live encoder scales to the live target on its own utility-priority
+  serial queue, keeps only the newest frame, gates frames to the live FPS cap
+  before retaining them, and allows at most 2 in-flight VideoToolbox frames. A
+  scaling or encoding call never blocks the capture callback or MP4 writer.
+  Live audio resampling, mixing, and AAC encoding run off the capture audio
+  callbacks on a utility-priority queue. Runtime cap changes refresh the
+  encoder's keyframe interval, so keyframes keep the configured spacing.
+- Adaptive bitrate is on by default: when the send queue, a video drop, or a
+  slow send shows congestion, the live video bitrate steps down 25% (never
+  below a safe floor); after 10 seconds of healthy sending it steps up 12.5%
+  toward the target. The switch under Output → Live broadcasting can keep a
+  fixed bitrate instead. The MP4 is never affected.
+- A Rust load governor keeps livestreaming polite on a busy Mac. It samples
+  local CPU use from Mach tick counters (on this Mac only; never logged or
+  sent). When CPU stays at 80% or more for 1 s, or the live path drops video or
+  stalls a send, it lowers the live frame-rate cap by 20%, at most once every
+  1.5 s, down to `max(15, cap/2)`. After 8 s at or below 60% CPU it raises the
+  cap by 25% toward the configured live cap. Only the live encoder changes;
+  the MP4 keeps its settings. The same switch (`--no-adaptive-bitrate` on the
+  CLI) turns this and adaptive bitrate off.
+- RTMP and RTMPS with certificate and host name validation (rustls with the
+  webpki root store). There is no option to disable verification.
+- Bounded media queue (2 MB, 1.2 s, 120 units). Each RTMP message is sent as one
+  write with a 3 s write timeout and a 128 KiB socket send-buffer request;
+  server control messages are polled between sends without blocking the media
+  flow. Video congestion discards queued video and waits for a new keyframe;
+  audio keeps flowing while video waits for a keyframe, and drops oldest
+  packets only if audio alone exceeds the limits and reports dropped audio.
+  The stream never silently changes resolution, and only the live frame-rate
+  cap changes under load.
+- Automatic reconnect with exponential backoff and jitter, a retry budget, one
+  publisher at a time, and a fresh AVC sequence header + IDR keyframe + AAC
+  sequence header on every connection. After a published session drops there
+  is a 2 s minimum wait so the service can release the old stream; duplicate
+  publisher rejections are retried briefly after a successful publish.
+  Rejected keys, bad certificates, and protocol errors stop instead of
+  retrying forever.
+- In the desktop app the stream key is stored in the macOS login Keychain
+  (per profile) when recording starts and is never written to `profiles.toml`.
+  The Output tab live card has a quality preset, custom live size/FPS fields,
+  show/hide key switch, Forget saved key, Test server (DNS/TCP and RTMPS TLS
+  check without sending the key or media), automatic video bitrate or manual
+  Mbps, AAC bitrate, a 1–10 s keyframe interval, adaptive bitrate, an
+  auto-reconnect switch, and a Stop live stream button while recording. Live
+  preferences (profile schema 4) are saved in the versioned profile store.
+  Keys are redacted from status, logs, and errors. There is no Legend account,
+  relay, or telemetry.
+- Low-impact mode in **Output → Performance** trades the constant frame rate
+  for a lighter footprint: Legend records frames only when the screen changes,
+  uses utility-priority capture queues, keeps a shorter capture queue, and
+  asks macOS for background-friendly activity scheduling. Balanced mode keeps
+  the constant-frame-rate pacer. Neither mode changes the selected resolution,
+  frame rate cap, or codec.
+- The native layer uses Swift (`LegendNative.swift`) for Keychain access and
+  for macOS power, thermal, Low Power Mode, display refresh, and recording
+  activity APIs, alongside the Objective-C ScreenCaptureKit/VideoToolbox shim.
+  The live encoder hands VideoToolbox's block buffer to the tap without an
+  extra payload copy when it is contiguous. `scripts/build-app.sh` now builds
+  the release (thin LTO, stripped) app bundle by default.
+- The CLI takes the key in the destination URL (`--rtmp`), where it can appear
+  in shell history or the process list. Live preset and custom target flags are
+  `--rtmp-preset`, `--rtmp-resolution`, `--rtmp-fps`, `--rtmp-bitrate`, and
+  `--no-adaptive-bitrate`. See [`docs/LIVE.md`](docs/LIVE.md) for the exact
+  scope, test evidence, and open work (SRT, WHIP/WebRTC, non-macOS platforms,
+  public-ingest tests).
 
 ## What's new in 0.1
 
@@ -16,11 +100,13 @@ upload, or paid feature gate is built into this code.
   on demand in Settings), shows the release notes, downloads the DMG only when
   asked, verifies its SHA-256, and opens the installer. Automatic checks can be
   turned off.
-- **Light and dark modes** with a persisted appearance switch in the new gear
-  Settings panel.
-- **A smaller 300×400 setup window** and a smaller 320×72 recording HUD that now
-  shows elapsed time, state, FPS, frame count, dropped frames, and skipped
-  frames alongside pause/resume and stop.
+- **A light, clean interface.** A compact header with a status line, underline
+  tabs (Capture, Audio, Video, Output, About), grouped white panels with
+  hairline borders, and a fixed footer with the preflight summary and Start
+  button. The interface is light only; the dark mode switch was removed.
+- **A 460×740 setup window** and a light 360×72 recording HUD that shows
+  elapsed time, state, FPS, frame count, dropped frames, and skipped frames
+  alongside pause/resume and stop.
 - **HUD privacy control.** Legend hides its own setup window and recording HUD
   from display/area capture by default; the setting can be changed explicitly.
 - **Automatic hand-off after recording.** The finished MP4 is opened in the
@@ -31,10 +117,9 @@ upload, or paid feature gate is built into this code.
 - **Maximum-quality shortcut** in Settings: 8K, 120 FPS, automatic bitrate,
   hardware preferred, with the normal preflight warning if the machine cannot
   sustain it.
-- **Native interface pass.** SF Symbol toolbar controls, macOS system surfaces,
-  a segmented source picker, 30/60/120 FPS presets, accessible labels, and a
-  title bar that follows the in-app light/dark choice even when the system
-  uses the other appearance.
+- **Native interface pass.** System surfaces, a segmented source picker,
+  30/60/120 FPS presets, accessible labels, and a title bar that stays light
+  even when the system uses dark mode.
 - **Last-recording actions.** The Output tab can open the finished video or
   reveal it in Finder without another trip through the completion hand-off.
 
@@ -50,9 +135,11 @@ upload, or paid feature gate is built into this code.
 | Automatic (up to 600 Mbps) or manual bitrate | Working |
 | System audio + microphone tracks | Working on macOS 13+ |
 | Pause / resume with timestamp correction | Implemented; verified by a manual probe, not headless CI |
-| Compact 300×400 Slint setup window | Working; light and dark themes |
-| Floating always-on-top recording HUD | Working at 320×72 with live frame stats; hidden from capture by default |
+| 460×740 Slint setup window | Working; light interface |
+| Floating always-on-top recording HUD | Working at 360×72, light, with live frame stats; hidden from capture by default |
 | In-app update check | Working: GitHub release check, release notes, verified DMG download |
+| Live streaming (RTMP/RTMPS, H.264 + AAC, presets, adaptive bitrate, load governor) | Unreleased: desktop Output tab and CLI; tested against a local ingest server; desktop UI checked in screenshots, not clicked through with a pointer |
+| Low-impact performance mode + Swift native layer | Working: variable-frame-rate low-impact capture, background-friendly scheduling, Swift Keychain/power APIs; tests pass |
 | Headless CLI | Working on macOS |
 | Custom DMG installer | Working: branded 800×508 Finder window, app + Applications target, custom icons, checksum |
 | macOS CI (Intel + Apple Silicon) | Workflow added in this audit and YAML-validated locally; not executed on GitHub here, and it does not exercise TCC recording |
@@ -97,15 +184,33 @@ the macOS 12.0–12.2 compatibility path remain release work.
 - Hardware-preferred and hardware-required modes. Hardware-required fails
   instead of silently using software.
 - Independent system-audio and microphone AAC tracks.
-- A frameless, rounded, always-on-top 320×72 HUD that can be dragged anywhere
-  by its bar. It shows elapsed time, state, FPS, frames, dropped and skipped
-  frames, with pause/resume and stop so the setup window can stay out of the way.
-- A gear Settings panel with light/dark mode, HUD privacy, open-video and
-  reveal-in-Finder switches, plus a one-click maximum-quality setup.
+- A light, clean layout: a compact header with a status dot, underline tabs
+  (Capture, Audio, Video, Output, About), grouped white panels, and a fixed
+  footer with the preflight summary and Start button. While recording, a light
+  dashboard shows the timer, live status, FPS/frames/dropped/skipped counters,
+  and a bottom bar with Pause and Stop. Dark mode was removed.
+- A frameless, rounded, always-on-top 360×72 light HUD that can be dragged
+  anywhere by its bar. It shows elapsed time, state, FPS, frames, dropped and
+  skipped frames, with pause/resume and stop so the setup window can stay out of
+  the way.
+- A gear Settings panel with HUD privacy, open-video and reveal-in-Finder
+  switches, updates, plus a one-click maximum-quality setup.
 - A Settings → Updates panel that checks GitHub at launch or on demand, shows
   release notes, and downloads the DMG only on request. Automatic checks can be
   turned off; downloads are checked against the published SHA-256 before the
   installer opens.
+- **Live streaming (unreleased):** the desktop **Output → Live broadcasting**
+  panel or `legend-cli record --rtmp URL` records the MP4 and publishes H.264
+  video plus a mixed AAC-LC 48 kHz stereo program track over RTMP or RTMPS,
+  with platform presets or a custom live size/FPS/bitrate, adaptive bitrate,
+  keyframe interval, reconnect control, and a Stop live stream action. Live
+  encoding runs on a utility-priority queue with at most 2 in-flight frames
+  and its own capped target. A load governor lowers the live frame-rate cap
+  when the Mac is busy or the stream falls behind, then restores it after the
+  load clears; the MP4 is never changed. It reconnects with bounded backoff,
+  keeps recording locally when the stream fails, saves desktop stream keys in
+  the macOS Keychain, and never logs the key. SRT, WHIP/WebRTC, and non-macOS
+  platforms are not implemented yet.
 - Settings validated against the current machine before recording: permission,
   display presence, source window/area validity, codec availability, hardware
   support, audio availability, frame rate vs. refresh rate, output folder, free
@@ -125,6 +230,10 @@ the macOS 12.0–12.2 compatibility path remain release work.
   writer session is ended at the frozen wall-clock time, so the MP4 duration
   still covers the whole recording instead of stopping at the last encoded
   frame.
+- **Low-impact mode** (Output tab) skips the duplicate-frame pacer and appends
+  only frames ScreenCaptureKit reports when the screen changes, so a static
+  screen does almost no encode work. The MP4 and stream then use a variable
+  frame rate; Balanced keeps the steady cadence described below.
 - A frame pacer duplicates the last complete image when ScreenCaptureKit
   coalesces idle samples, so a static screen keeps the requested cadence up to
   the rate the encoder can sustain instead of dropping to whatever SCK happens
@@ -170,10 +279,29 @@ cargo run -p legend-cli -- record --seconds 10 --height 1440 --fps 120 \
 cargo run -p legend-cli -- record --seconds 10 --system-audio \
   --mic "AppleHDAEngineInput:1B,0,1,0:1"
 
+# Live test: start a local ingest server in one terminal...
+cargo run -p legend-live --example rtmp_ingest -- \
+  --port 19350 --out /tmp/legend-ingest.flv --seconds 30
+
+# ...then record 10 s and publish H.264 + AAC audio at the same time
+cargo run -p legend-cli -- record --seconds 10 --height 720 --fps 30 \
+  --bitrate 4 --system-audio --rtmp-audio-bitrate 128 \
+  --rtmp rtmp://127.0.0.1:19350/live/test --out /tmp/clip.mp4
+
+# Publish to a real RTMP/RTMPS ingest. Live defaults to Recommended (720p30,
+# automatic bitrate); --rtmp-preset youtube|instagram|tiktok|custom changes it.
+# --rtmp-resolution 720p|1080p|source, --rtmp-fps 15-60, and
+# --rtmp-bitrate MBPS (override) apply to the stream; --no-adaptive-bitrate
+# keeps it fixed. The MP4 keeps the recording flags above.
+cargo run -p legend-cli -- record --seconds 30 --height 1080 --fps 60 \
+  --rtmp-preset youtube --system-audio --rtmp-audio-bitrate 128 \
+  --rtmp "rtmps://ingest.example.com:443/live/YOUR_STREAM_KEY"
+
 # Verify a finished MP4's duration, video size, and audio tracks (no ffprobe)
 cargo run -p legend-cli -- inspect ~/Movies/Legend/Recording.mp4
 
-# Build a double-clickable app bundle at dist/Legend.app
+# Build a double-clickable release app bundle at dist/Legend.app
+# (use scripts/build-app.sh debug for an unoptimized build)
 scripts/build-app.sh
 
 # Build the branded installer at dist/Legend-Recorder-0.1.0.dmg
@@ -257,10 +385,12 @@ black outer frame removed. `scripts/make-circle-icon.swift` crops that export
 to its opaque content and applies a true circular mask, producing
 `Resources/AppIcon-circle.png`; `scripts/make-brand-assets.sh` derives the
 checked-in 1024 px icon and `.icns` from it, and renders the Finder background
-with headless Chrome. Rendered assets are checked in, so Chrome and Swift are
-only needed when regenerating the brand artwork. The Finder layout step needs a
-logged-in macOS GUI session with Finder automation; it is not a headless-CI
-step.
+with headless Chrome. Rendered assets are checked in, so Chrome is only needed
+when regenerating the Finder artwork. Building the app uses the Swift compiler
+from the Xcode Command Line Tools for the native helper (`LegendNative.swift`);
+the first build warms a Swift module cache under `target/`. The Finder layout
+step needs a logged-in macOS GUI session with Finder automation; it is not a
+headless-CI step.
 
 The installer is ad-hoc signed, not Developer ID signed or notarized. A copy
 downloaded onto another Mac may need to be opened via **System Settings →
@@ -278,11 +408,14 @@ displays Slint's required `AboutSlint` credit and the repository includes the
 relevant texts under `LICENSES/`. See `LICENSING.md` and
 `THIRD_PARTY_NOTICES.md` before redistributing.
 
-`PRIVACY.md` documents the verified local-only data flow: screen pixels and
-optional audio are written to the chosen local MP4, settings live under
+`PRIVACY.md` documents the data flow: screen pixels and optional audio are
+written to the chosen local MP4, settings live under
 `~/Library/Application Support/Legend`, and there is no telemetry, account, or
-upload. The only network request is the optional update check to
-`api.github.com`; it sends no recording, account, or device data.
+Legend-operated server. Network activity is limited to the optional update
+check to `api.github.com` and, when the user starts a live stream, the direct
+RTMP/RTMPS connection to the destination the user supplies. The stream key is
+not written to profiles, logs, or status output; the desktop app keeps it in
+the macOS Keychain, while the CLI takes it as a command-line argument.
 
 ## Architecture
 
@@ -294,8 +427,9 @@ crates/
   legend-core/            Capability model, capture source, recording plan, session state machine
   legend-settings/        Typed settings, validation, versioned TOML profiles
   legend-capabilities/    Native report -> shared CapabilitySnapshot
-  legend-platform-macos/  Safe Rust wrapper + Objective-C ScreenCaptureKit shim
+  legend-platform-macos/  Safe Rust wrapper + Objective-C capture shim + Swift Keychain/power helper
   legend-update/          GitHub release check, version compare, verified DMG download
+  legend-live/            RTMP/RTMPS client, FLV tags, bounded queue, reconnect session, test ingest server
 packaging/macos/          Info.plist and bundle metadata
 packaging/dmg/            Installer artwork sources and rendered Finder background
 Resources/                App icon source, rounded master, PNG, and compiled .icns
@@ -311,7 +445,15 @@ LICENSES/                  Slint and Inter license texts
 The engine never imports Slint. The UI sends a validated `RecordingPlan` to the
 session controller and polls bounded status. The Objective-C shim owns native
 surface lifetimes, ScreenCaptureKit callbacks, AVAssetWriter inputs, audio
-tracks, and pause timestamp correction.
+tracks, low-impact scheduling, and pause timestamp correction. The Swift helper
+(`shim/LegendNative.swift`) owns Keychain access and the ProcessInfo/CoreGraphics
+power, thermal, display refresh, and recording-activity APIs. When live
+streaming is enabled, the shim also owns a second VideoToolbox H.264 encoder
+and the live AAC mixer/encoder whose output goes to a non-blocking Rust tap;
+`legend-live` owns the network connection, queue, and reconnect loop. A live
+failure cannot reach the MP4 writer. The desktop controller reads the stream
+key from the login Keychain and wires the live session; the CLI takes the key
+in `--rtmp`.
 
 ### Capture path
 
@@ -321,11 +463,58 @@ ScreenCaptureKit display/window/area + optional system audio
         ├── CMSampleBuffer (IOSurface-backed BGRA, host timestamps)
         │     └── image-less samples reuse the last complete frame
         ▼
-AVAssetWriter (MP4)
-        ├── video input  → VideoToolbox H.264/HEVC
-        ├── system audio → AAC track
-        └── microphone   → AAC track
+   ┌───────────────────────────────────────────────┐
+   │                                               │
+   ▼                                               ▼
+AVAssetWriter (MP4)                       LegendStreamEncoder (live, H.264)
+   ├── video input  → VideoToolbox H.264/HEVC        │  non-blocking tap
+   ├── system audio → AAC track                      │
+   └── microphone   → AAC track                      │
+                                                      ▼
+system audio + microphone ──► LegendStreamAudio → StreamTap (bounded)
+   (same callbacks)      mix → AAC-LC 48 kHz stereo    │
+                                                       ▼
+                                            legend-live: bounded queue
+                                              → RTMP/RTMPS publisher
+                                              → reconnect controller
 ```
+
+### Live streaming (`legend-live`)
+
+- `legend-cli record --rtmp URL` and the desktop **Output → Live broadcasting**
+  panel configure the native live encoders before the recording starts, then
+  start a `LiveSession` beside the recorder. The desktop panel also tests the
+  server, manages the saved key, controls bitrates, keyframe interval, and
+  reconnect, and can stop the live stream while recording continues.
+- Live audio mixes the enabled system audio and microphone inputs into one
+  AAC-LC 48 kHz stereo track (32–320 kbps, default 128 kbps; CLI
+  `--rtmp-audio-bitrate KBPS`), sent as an AAC sequence header plus raw frames.
+  It follows the recording's audio switches: no audio inputs means no live audio.
+- RTMP/RTMPS is implemented in Rust with rustls certificate and host name
+  validation; the stream key is redacted from every status and error message.
+  The desktop app stores the key in the macOS Keychain (service
+  `so.legend.recorder.live`, account `live-stream-key:<profile>`); the CLI
+  passes it in `--rtmp`. Saved live preferences live in the schema-4 profile
+  store, without the key.
+- Each publish connection sends the AVC sequence header and an IDR keyframe
+  first, sends the AAC sequence header before audio frames, restarts timestamps
+  at zero, and requests a keyframe from VideoToolbox. Reconnects drop the old
+  connection before opening a new one.
+- Queues are bounded by bytes, media duration, and item count. Overflow drops
+  queued video as a whole and waits for the next keyframe; audio keeps flowing
+  while video waits for a keyframe, and drops oldest packets only if audio
+  alone exceeds the limits.
+- `LoadGovernor` (in `legend-live`) samples local CPU busy fractions from Mach
+  tick counters. CPU at 80% or more for 1 s, a dropped live frame, or a stalled
+  send lowers the live encoder frame-rate cap by 20% (at most once every
+  1.5 s, floor `max(15, cap/2)`) through `legend_recorder_set_stream_fps`,
+  which also updates the encoder keyframe interval. After 8 s at or below 60%
+  CPU the cap rises by 25% toward the configured live cap. The MP4 encoder and
+  all recording settings are unchanged.
+- The desktop recording view and HUD show live state (`LIVE`, reconnecting,
+  failure), video/audio frame counts, bytes sent, and reconnects. A live failure
+  is reported after the MP4 is saved and never cancels the recording.
+- See [`docs/LIVE.md`](docs/LIVE.md) for scope, test evidence, and open work.
 
 Window capture uses the independent-window filter, which follows the window
 while it moves and resizes.
@@ -342,7 +531,7 @@ display, ScreenCaptureKit, H.264 hardware encoder available.
 | Area, 320×240 at (40,30), 10 FPS, 2 s | 22 frames, 0 dropped, 0 skipped in the final rerun, 2.3 s, 33 KB |
 | Full display + system audio, 10 FPS, 2 s | 22 frames, 104,640 audio samples, 0.6 MB; finalized successfully (track layout was not ffprobe-checked) |
 | Full display + built-in microphone, 10 FPS, 1 s | 10 frames, 44,544 audio samples, 0.2 MB; finalized successfully (track layout was not ffprobe-checked) |
-| Core/settings/capability/backend tests | 51 passed with `cargo test --workspace` (plus one ignored macOS pause probe) |
+| Workspace tests | 120 passed, 1 ignored (manual pause probe) with `cargo test --workspace`; `cargo clippy --workspace --all-targets -- -D warnings` passed |
 | Window + area CLI paths | Exercised end-to-end against the live machine, including native area crop and independent-window capture |
 | Custom DMG installer | Built and `hdiutil verify` passed; see the release notes for the current artifact hash |
 | 1080p60 with frame pacer, 3 s | 182 frames in 3.15 s, 0 dropped; 58 FPS effective |
@@ -350,6 +539,31 @@ display, ScreenCaptureKit, H.264 hardware encoder available.
 | 4K60 (3456×2160), 2 s | 102–117 frames across runs (~48–58 FPS), 0 dropped |
 | 8K30 (7680×4320), 2 s | 12 frames, 32 dropped, full 2.00 s MP4; the Intel encoder cannot sustain 8K real time |
 | 8K60 / 8K120, 1 s | 14 / 27 frames, full-duration MP4; encoder-limited, not real time |
+
+Live streaming (measured 2026-12-18 and 2026-12-20 on the same Intel Mac, debug
+CLI build, local ingest server, and a static FFmpeg 6.1.1 build used only for
+verification):
+
+| Case | Result |
+| --- | --- |
+| RTMP publish, 720p30, 4 Mbps H.264 + system audio, 128 kbps AAC, 3 s | 88 video tags (2 keyframes, 1 AVC sequence header) and 144 audio tags; `ffprobe`: H.264 High 1152×720 + AAC LC 48 kHz stereo; FLV decode exit 0; 5 audio frames dropped while awaiting the first keyframe; local MP4: H.264 + AAC 48 kHz stereo; stream key absent from output |
+| RTMP publish with system audio + built-in microphone mixed, 720p30, 4 Mbps H.264 + 160 kbps AAC, 3 s | 94 video tags and 145 audio tags; plan printed "system audio + microphone (mixed into one program track)"; FLV H.264 High + AAC LC 48 kHz stereo; decoded 3.072 s of audio (peak 7,812, RMS 559.4); local MP4 kept two separate AAC tracks; stream key absent |
+| Video-only RTMP publish, 720p30, 4 Mbps, 5 s (earlier debug run) | 153 video tags (1 AVC sequence header, 3 IDR keyframes at 0 / 1.75 / 3.5 s), 152 frames sent, 0 drops; `ffprobe`: H.264 High, level 3.1, 1152×720, yuv420p, 5.02 s; FLV decoded with exit 0; local MP4 5.08 s, 153 frames |
+| Reconnect during recording, video-only, 720p30, 4 Mbps, 8 s (earlier debug run) | Ingest dropped connection 1 after 25 tags. One reconnect; connection 2 began with AVC sequence header + IDR at timestamp 0; 226 video tags across 2 connections; at most 1 publisher active; 15 frames dropped while awaiting the new keyframe; local MP4 8.1 s, 240 frames |
+| RTMP publish with no server, 720p30, 2 s (earlier run) | Local MP4 saved (57 frames, 2.2 s); CLI reported that the live stream never connected and exited with code 1; the stream key did not appear in any output |
+| Release CLI build, video-only, 720p30, 4 Mbps | 5 s run: 171 video tags (1 sequence header, 3 keyframes), 170 frames sent, 0 drops, 1.64 MB; local MP4 5.2 s, 171 frames. 8 s reconnect run: 1 reconnect, 16 dropped, 198 frames sent, 200 tags across 2 connections (2 sequence headers, 4 keyframes), FLV decoded to 198 frames, local MP4 8.1 s, 215 frames; stream key absent from both logs |
+| Low-impact RTMP publish, 720p30, 4 Mbps H.264 + system audio, 128 kbps AAC, keyframe 1 s, 3 s (debug CLI) | 70 video tags (3 keyframes, 1 AVC sequence header) and 158 audio tags across 1 connection, 0 dropped at source; `legend-cli inspect`: 3.383 s MP4, H.264 1152×720, 70 frames, AAC 48 kHz stereo, 160 packets; ingest log confirms 3 keyframes at the 1 s interval; FFmpeg was not available in this pass |
+| RTMPS trust checks | Local test certificate authority in `legend-live` tests: trusted certificate accepted, untrusted certificate and wrong host rejected |
+| `legend-live` tests | 47 passed, including local RTMP/RTMPS server, certificate and wrong-host checks, rejected stream key, retry limit, bounded queue, audio flowing while video waits for a keyframe, load-governor step-down and recovery, CPU tick sampling, reconnect without overlapping publishers, AAC publish ordering, AAC config resend after reconnect, server probe without publishing, and no-reconnect failure after one attempt |
+| Swift native tests | 3 passed: performance snapshot has real CPU/memory values, recording activity begin/end is idempotent, Keychain round trip saves, updates, reads, and deletes an item in the login Keychain |
+| Workspace tests and lint | `cargo test --workspace`: 120 passed, 1 ignored (manual pause probe); `cargo clippy --workspace --all-targets -- -D warnings`: passed; `cargo fmt --all` and `git diff --check` clean |
+| Live load governor, 24 s, debug CLI + full CPU stress (2026-12-20) | Live cap lowered 30 → 24 → 19 → 15 FPS under load, recovered to 19 FPS after calm (4 changes), 0 dropped, 0 reconnects; FLV audio started at 0 ms (1,134 audio frames), 439 video tags with 11 keyframes about 2 s apart even at 15 FPS; MP4 24.2 s, 1,322 frames, 0 dropped, 18 skipped, 1,161,600 audio samples; ingest saw 439 video tags and 1,135 audio tags |
+| Light UI, debug build (2026-12-20) | Capture, Audio, Video, Output (top and scrolled), About, Settings (top and bottom), static recording dashboard preview, and light HUD inspected in screenshots; controls not clicked through with a pointer |
+| Desktop build | Debug build passed; release app bundle rebuilt (optimized, ad-hoc signed, `codesign --verify --deep --strict` passed) and launched. The light ready screen, permission banner, and footer were inspected in a screenshot; controls were not clicked through with a pointer |
+
+RTMPS was verified against a local test certificate authority, not a public
+streaming service. Live audio was verified with the debug CLI build against the
+local ingest server; a release-build audio run and public ingest remain open.
 
 The earlier 17.6 FPS / 47-dropped display run was caused by cropping instead of
 scaling the display to the requested output size and by dropping repeated idle
@@ -380,8 +594,47 @@ The pause probe is checked in as an ignored manual test:
 
 ## Current limitations (honest list)
 
+- **Live streaming is unreleased.** It is on `main` after 0.1.0 and not in the
+  0.1.0 DMG. The desktop UI compiles and its validation/Keychain paths are
+  covered by crate tests, but no automated test drives the desktop live flow
+  end to end; a public RTMP/RTMPS ingest, release-build audio, and long sessions
+  were not tested.
+- **Live encoding costs extra work.** Streaming runs a second H.264 encoder
+  beside the recording encoder plus a native AAC mixer/encoder. Live video and
+  audio work now run off the capture callbacks on separate serial queues, and
+  the default live target is capped at 720p30 (1080p30 for the YouTube preset)
+  even when the MP4 records 4K or 120 FPS. On the Intel test Mac, 1080p60 MP4
+  recording plus a 720p30 stream was compared against the same recording alone
+  with background load; release-build long-run CPU/thermal measurements, 60/120
+  FPS live targets, and software-only live encoding were not benchmarked.
+- **Low-impact mode is variable frame rate.** It skips duplicate frames on a
+  static screen, so the MP4 duration is extended to the wall clock at stop and
+  a live stream sends no new video frames while the screen is still (audio
+  keeps going). Use Balanced with a live server that requires constant video
+  frames. Low-impact speed and CPU savings were not benchmarked with a power
+  meter or Activity Monitor in this pass.
+- **Stream key storage differs by surface.** The desktop app stores keys in the
+  macOS login Keychain per profile and clears the key field after saving; an
+  unsigned or ad-hoc rebuilt app can make macOS ask for Keychain access again.
+  Use **Forget saved key** in the Output tab to remove the key for the active
+  profile. The CLI still takes the key in `--rtmp`, so it can appear in shell
+  history or the process list.
+- **Live reconnect limits.** Each connection is a fresh publish session with
+  timestamps starting at zero and fresh AVC/AAC headers; destinations that
+  reject a duplicate stream key may need time to release the old session.
+  Pausing stalls the live stream. A dropped connection loses the queued video
+  and waits for the next keyframe (up to the configured 1–10 s interval,
+  default 2 s). Audio keeps flowing while video waits for a keyframe.
+- **No extra protocols yet.** Adaptive bitrate is implemented (AIMD step-down
+  and recovery, on by default), but behavior under real sustained congestion
+  and slow uplinks was verified only by unit tests, not a throttled network
+  run. SRT and WHIP/WebRTC are not implemented; RTMPS was verified against a
+  local test certificate authority only. There are no long-run soak tests,
+  fuzzers, or hardware-matrix benchmarks yet.
 - Camera capture, screenshots, the screenshot editor, global hotkeys, crash
-  recovery, and streamed/split recording are not implemented yet.
+  recovery, and split recording are not implemented yet.
+- Window capture on other platforms, Windows 7, and Linux capture do not exist
+  because Legend is macOS-only today.
 - MP4 only. No MKV/WebM/MOV selection yet.
 - 8K and 120 FPS are supported settings, not a promise that every Mac can
   encode them in real time. On this Intel Mac, 8K30 produced a valid full-length
@@ -412,12 +665,14 @@ The pause probe is checked in as an ignored manual test:
   verified that 1.5 s of paused time was excluded (4.64 s wall clock produced a
   2.53 s MP4). It records the real display, so it is an ignored test rather than
   headless CI coverage.
-- The 0.1 compact setup window, Settings panel, light/dark themes, and smaller
-  320×72 HUD were launched and visually inspected on this machine. The
-  maximum-quality shortcut and the desktop completion hand-off were not
-  exercised through a full desktop recording because the ad-hoc rebuild no
-  longer held Screen Recording permission; the native recording path itself
-  was verified through the CLI after the FFI change.
+- The light 460×740 setup window, all tabs, the Settings panel, and the light
+  360×72 HUD were launched and visually inspected on this machine in a debug
+  build. The recording dashboard was inspected in a static preview, not through
+  a real recording. The rebuilt release bundle was launched and showed the
+  light ready screen with the permission banner, because the ad-hoc rebuild no
+  longer held Screen Recording permission. The maximum-quality shortcut and
+  the desktop completion hand-off were not exercised through a full desktop
+  recording; the native recording path itself was verified through the CLI.
 - Ad-hoc code signing only by default; Developer ID signing and notarization are
   separate release steps that `build-app.sh`/`build-dmg.sh` do not perform unless
   an identity is supplied. The DMG is not a notarized public download.
@@ -450,15 +705,23 @@ cargo test --workspace
 ```
 
 `legend-capabilities` has a native integration test that reads the real machine
-inventory; it does not prompt for permissions. The workspace currently has 59 passing tests plus one ignored manual pause probe.
+inventory; it does not prompt for permissions. The workspace currently has 102
+passing tests (37 in `legend-live`, 38 in `legend-settings`) plus one ignored
+manual pause probe. `cargo clippy --workspace --all-targets -- -D warnings`
+and `cargo fmt --all -- --check` pass on 2026-12-18.
 
 ## Roadmap
 
-1. Screenshots and a lightweight annotation editor built on the same source
+1. Live follow-up: verify the desktop live flow and a public RTMP/RTMPS ingest,
+   repeat the audio runs with a release build, add a delete-saved-key action,
+   and harden reconnects with long-running tests. See `docs/LIVE.md`.
+2. Screenshots and a lightweight annotation editor built on the same source
    picker.
-2. Global hotkeys and a draggable HUD with start/stop controls.
-3. Profile management UI backed by the existing versioned store.
-4. Camera capture and picture-in-picture layout.
-5. Crash-recovery journaling/checkpoints and fragmented MP4 or MKV output.
-6. macOS 12.0–12.2 compatibility, native arm64/universal builds, Developer ID
+3. Global hotkeys and a draggable HUD with start/stop controls.
+4. Profile management UI backed by the existing versioned store.
+5. Camera capture and picture-in-picture layout.
+6. Crash-recovery journaling/checkpoints and fragmented MP4 or MKV output.
+7. macOS 12.0–12.2 compatibility, native arm64/universal builds, Developer ID
    signing, and notarization.
+8. SRT (caller mode first), then WHIP/WebRTC, after live is hardened;
+   Windows/Linux capture adapters after that.

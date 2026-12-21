@@ -1,7 +1,7 @@
 # Third-party notices
 
 Legend Recorder depends on the Rust crates listed below. This file was generated from
-Cargo metadata on 2026-12-01; regenerate it after changing Cargo.lock.
+Cargo metadata on 2026-12-18; regenerate it after changing Cargo.lock.
 
 The Legend application source is offered under MIT OR Apache-2.0. Third-party code
 remains under its own license. The Slint UI toolkit is not MIT/Apache licensed; see
@@ -50,6 +50,7 @@ remains under its own license. The Slint UI toolkit is not MIT/Apache licensed; 
 | `atspi-common` | 0.13.0 | Apache-2.0 OR MIT | https://github.com/odilia-app/atspi |
 | `atspi-proxies` | 0.13.0 | Apache-2.0 OR MIT | https://github.com/odilia-app/atspi |
 | `autocfg` | 1.5.1 | Apache-2.0 OR MIT | https://github.com/cuviper/autocfg |
+| `base64` | 0.22.1 | MIT OR Apache-2.0 | https://github.com/marshallpierce/rust-base64 |
 | `base64` | 0.23.1 | MIT OR Apache-2.0 | https://github.com/marshallpierce/rust-base64 |
 | `bincode` | 2.0.1 | MIT | https://github.com/bincode-org/bincode |
 | `bindgen` | 0.73.2 | BSD-3-Clause | https://github.com/rust-lang/rust-bindgen |
@@ -103,6 +104,7 @@ remains under its own license. The Slint UI toolkit is not MIT/Apache licensed; 
 | `ctor` | 0.10.1 | Apache-2.0 OR MIT | https://github.com/mmastrac/rust-ctor |
 | `cursor-icon` | 1.2.0 | MIT OR Apache-2.0 OR Zlib | https://github.com/rust-windowing/cursor-icon |
 | `data-url` | 0.3.2 | MIT OR Apache-2.0 | https://github.com/servo/rust-url |
+| `deranged` | 0.5.9 | MIT OR Apache-2.0 | https://github.com/jhpratt/deranged |
 | `derive_more` | 2.1.1 | MIT | https://github.com/JelteF/derive_more |
 | `derive_more-impl` | 2.1.1 | MIT | https://github.com/JelteF/derive_more |
 | `dispatch` | 0.2.0 | MIT | http://github.com/SSheldon/rust-dispatch |
@@ -159,6 +161,7 @@ remains under its own license. The Slint UI toolkit is not MIT/Apache licensed; 
 | `gbm` | 0.18.0 | MIT | https://github.com/Smithay/gbm.rs |
 | `gbm-sys` | 0.4.0 | MIT | https://github.com/Drakulix/gbm.rs/tree/master/gbm-sys |
 | `gethostname` | 1.1.0 | Apache-2.0 | https://codeberg.org/swsnr/gethostname.rs.git |
+| `getrandom` | 0.2.17 | MIT OR Apache-2.0 | https://github.com/rust-random/getrandom |
 | `getrandom` | 0.4.3 | MIT OR Apache-2.0 | https://github.com/rust-random/getrandom |
 | `gif` | 0.14.2 | MIT OR Apache-2.0 | https://github.com/image-rs/image-gif |
 | `gl_generator` | 0.14.0 | Apache-2.0 | https://github.com/brendanzab/gl-rs/ |
@@ -267,6 +270,7 @@ remains under its own license. The Slint UI toolkit is not MIT/Apache licensed; 
 | `ndk-sys` | 0.6.0+11769913 | MIT OR Apache-2.0 | https://github.com/rust-mobile/ndk |
 | `nix` | 0.31.4 | MIT | https://github.com/nix-rust/nix |
 | `nom` | 7.1.3 | MIT | https://github.com/Geal/nom |
+| `num-conv` | 0.2.2 | MIT OR Apache-2.0 | https://github.com/jhpratt/num-conv |
 | `num-traits` | 0.2.19 | MIT OR Apache-2.0 | https://github.com/rust-num/num-traits |
 | `num_enum` | 0.7.6 | BSD-3-Clause OR MIT OR Apache-2.0 | https://github.com/illicitonion/num_enum |
 | `num_enum_derive` | 0.7.6 | BSD-3-Clause OR MIT OR Apache-2.0 | https://github.com/illicitonion/num_enum |
@@ -311,6 +315,7 @@ remains under its own license. The Slint UI toolkit is not MIT/Apache licensed; 
 | `parley_emoji` | 0.12.0 | MIT | https://github.com/linebender/parley |
 | `parley_engine` | 0.12.0 | Apache-2.0 OR MIT | https://github.com/linebender/parley |
 | `pastey` | 0.2.3 | MIT OR Apache-2.0 | https://github.com/as1100k/pastey |
+| `pem` | 3.0.6 | MIT | https://github.com/jcreekmore/pem-rs.git |
 | `percent-encoding` | 2.3.2 | MIT OR Apache-2.0 | https://github.com/servo/rust-url/ |
 | `phf` | 0.14.0 | MIT | https://github.com/rust-phf/rust-phf |
 | `phf_generator` | 0.14.0 | MIT | https://github.com/rust-phf/rust-phf |
@@ -331,6 +336,7 @@ remains under its own license. The Slint UI toolkit is not MIT/Apache licensed; 
 | `portable-atomic` | 1.15.0 | Apache-2.0 OR MIT | https://github.com/taiki-e/portable-atomic |
 | `portable-atomic-util` | 0.2.8 | Apache-2.0 OR MIT | https://github.com/taiki-e/portable-atomic-util |
 | `potential_utf` | 0.1.6 | Unicode-3.0 | https://github.com/unicode-org/icu4x |
+| `powerfmt` | 0.2.1 | MIT OR Apache-2.0 | https://github.com/jhpratt/powerfmt |
 | `presser` | 0.3.1 | MIT OR Apache-2.0 | https://github.com/EmbarkStudios/presser |
 | `prettyplease` | 0.3.0 | MIT OR Apache-2.0 | https://github.com/dtolnay/prettyplease |
 | `proc-macro-crate` | 3.5.0 | MIT OR Apache-2.0 | https://github.com/bkchr/proc-macro-crate |
@@ -347,6 +353,7 @@ remains under its own license. The Slint UI toolkit is not MIT/Apache licensed; 
 | `raw-window-metal` | 1.1.0 | MIT OR Apache-2.0 | https://github.com/rust-windowing/raw-window-metal |
 | `rayon` | 1.12.0 | MIT OR Apache-2.0 | https://github.com/rayon-rs/rayon |
 | `rayon-core` | 1.13.0 | MIT OR Apache-2.0 | https://github.com/rayon-rs/rayon |
+| `rcgen` | 0.13.2 | MIT OR Apache-2.0 | https://github.com/rustls/rcgen |
 | `read-fonts` | 0.41.0 | MIT OR Apache-2.0 | https://github.com/googlefonts/fontations |
 | `redox_syscall` | 0.4.1 | MIT | https://gitlab.redox-os.org/redox-os/syscall |
 | `redox_syscall` | 0.5.18 | MIT | https://gitlab.redox-os.org/redox-os/syscall |
@@ -357,6 +364,7 @@ remains under its own license. The Slint UI toolkit is not MIT/Apache licensed; 
 | `renderdoc-sys` | 1.1.0 | MIT OR Apache-2.0 | https://github.com/ebkalderon/renderdoc-rs |
 | `resvg` | 0.49.0 | Apache-2.0 OR MIT | https://github.com/linebender/resvg |
 | `rgb` | 0.8.53 | MIT | https://github.com/kornelski/rust-rgb |
+| `ring` | 0.17.14 | Apache-2.0 AND ISC | https://github.com/briansmith/ring |
 | `rowan` | 0.17.0 | MIT OR Apache-2.0 | https://github.com/rust-analyzer/rowan |
 | `roxmltree` | 0.21.2 | MIT OR Apache-2.0 | https://github.com/RazrFalcon/roxmltree |
 | `rspolib` | 0.1.2 | MIT | https://github.com/mondeja/rspolib |
@@ -365,6 +373,9 @@ remains under its own license. The Slint UI toolkit is not MIT/Apache licensed; 
 | `rustc_version` | 0.4.1 | MIT OR Apache-2.0 | https://github.com/djc/rustc-version-rs |
 | `rustix` | 0.38.44 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | https://github.com/bytecodealliance/rustix |
 | `rustix` | 1.1.6 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | https://github.com/bytecodealliance/rustix |
+| `rustls` | 0.23.49 | Apache-2.0 OR ISC OR MIT | https://github.com/rustls/rustls |
+| `rustls-pki-types` | 1.16.0 | MIT OR Apache-2.0 | https://github.com/rustls/pki-types |
+| `rustls-webpki` | 0.103.17 | ISC | https://github.com/rustls/webpki |
 | `rustversion` | 1.0.23 | MIT OR Apache-2.0 | https://github.com/dtolnay/rustversion |
 | `same-file` | 1.0.6 | Unlicense/MIT | https://github.com/BurntSushi/same-file |
 | `scoped-tls` | 1.0.1 | MIT/Apache-2.0 | https://github.com/alexcrichton/scoped-tls |
@@ -410,6 +421,7 @@ remains under its own license. The Slint UI toolkit is not MIT/Apache licensed; 
 | `strict-num` | 0.1.1 | MIT | https://github.com/RazrFalcon/strict-num |
 | `strum` | 0.28.0 | MIT | https://github.com/Peternator7/strum |
 | `strum_macros` | 0.28.0 | MIT | https://github.com/Peternator7/strum |
+| `subtle` | 2.6.1 | BSD-3-Clause | https://github.com/dalek-cryptography/subtle |
 | `svgtypes` | 0.16.2 | Apache-2.0 OR MIT | https://github.com/linebender/svgtypes |
 | `swash` | 0.2.10 | Apache-2.0 OR MIT | https://github.com/dfrg/swash |
 | `syn` | 2.0.119 | MIT OR Apache-2.0 | https://github.com/dtolnay/syn |
@@ -425,6 +437,8 @@ remains under its own license. The Slint UI toolkit is not MIT/Apache licensed; 
 | `thiserror` | 2.0.21 | MIT OR Apache-2.0 | https://github.com/dtolnay/thiserror |
 | `thiserror-impl` | 1.0.69 | MIT OR Apache-2.0 | https://github.com/dtolnay/thiserror |
 | `thiserror-impl` | 2.0.21 | MIT OR Apache-2.0 | https://github.com/dtolnay/thiserror |
+| `time` | 0.3.55 | MIT OR Apache-2.0 | https://github.com/time-rs/time |
+| `time-core` | 0.1.9 | MIT OR Apache-2.0 | https://github.com/time-rs/time |
 | `tiny-skia` | 0.11.4 | BSD-3-Clause | https://github.com/RazrFalcon/tiny-skia |
 | `tiny-skia` | 0.12.0 | BSD-3-Clause | https://github.com/linebender/tiny-skia |
 | `tiny-skia-path` | 0.11.4 | BSD-3-Clause | https://github.com/RazrFalcon/tiny-skia/tree/master/path |
@@ -458,6 +472,7 @@ remains under its own license. The Slint UI toolkit is not MIT/Apache licensed; 
 | `unicode-vo` | 0.1.0 | MIT/Apache-2.0 | https://github.com/RazrFalcon/unicode-vo |
 | `unicode-width` | 0.2.3 | MIT OR Apache-2.0 | https://github.com/unicode-rs/unicode-width |
 | `unicode-xid` | 0.2.6 | MIT OR Apache-2.0 | https://github.com/unicode-rs/unicode-xid |
+| `untrusted` | 0.9.0 | ISC | https://github.com/briansmith/untrusted |
 | `unty` | 0.0.4 | MIT OR Apache-2.0 | https://github.com/bincode-org/unty |
 | `url` | 2.5.9 | MIT OR Apache-2.0 | https://github.com/servo/rust-url |
 | `usvg` | 0.49.0 | Apache-2.0 OR MIT | https://github.com/linebender/resvg |
@@ -468,6 +483,7 @@ remains under its own license. The Slint UI toolkit is not MIT/Apache licensed; 
 | `vtable` | 0.5.1 | MIT OR Apache-2.0 | https://github.com/slint-ui/slint |
 | `vtable-macro` | 0.5.1 | MIT OR Apache-2.0 | https://github.com/slint-ui/slint |
 | `walkdir` | 2.5.1 | Unlicense/MIT | https://github.com/BurntSushi/walkdir |
+| `wasi` | 0.11.1+wasi-snapshot-preview1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | https://github.com/bytecodealliance/wasi |
 | `wasm-bindgen` | 0.2.130 | MIT OR Apache-2.0 | https://github.com/wasm-bindgen/wasm-bindgen |
 | `wasm-bindgen-futures` | 0.4.80 | MIT OR Apache-2.0 | https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/futures |
 | `wasm-bindgen-macro` | 0.2.130 | MIT OR Apache-2.0 | https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/macro |
@@ -487,6 +503,7 @@ remains under its own license. The Slint UI toolkit is not MIT/Apache licensed; 
 | `web-sys` | 0.3.107 | MIT OR Apache-2.0 | https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/web-sys |
 | `web-time` | 1.1.0 | MIT OR Apache-2.0 | https://github.com/daxpedda/web-time |
 | `webbrowser` | 1.2.7 | MIT OR Apache-2.0 | https://github.com/amodm/webbrowser-rs |
+| `webpki-roots` | 1.0.12 | CDLA-Permissive-2.0 | https://github.com/rustls/webpki-roots |
 | `weezl` | 0.1.12 | MIT OR Apache-2.0 | https://github.com/image-rs/weezl |
 | `wgpu` | 30.0.2 | MIT OR Apache-2.0 | https://github.com/gfx-rs/wgpu |
 | `wgpu-core` | 30.0.2 | MIT OR Apache-2.0 | https://github.com/gfx-rs/wgpu |
@@ -546,6 +563,7 @@ remains under its own license. The Slint UI toolkit is not MIT/Apache licensed; 
 | `xkeysym` | 0.2.1 | MIT OR Apache-2.0 OR Zlib | https://github.com/notgull/xkeysym |
 | `xml-rs` | 0.8.29 | MIT | https://github.com/kornelski/xml-rs |
 | `xmlwriter` | 0.1.0 | MIT | https://github.com/RazrFalcon/xmlwriter |
+| `yasna` | 0.5.2 | MIT OR Apache-2.0 | https://github.com/qnighy/yasna.rs |
 | `yazi` | 0.2.2 | Apache-2.0 OR MIT | https://github.com/dfrg/yazi |
 | `yeslogic-fontconfig-sys` | 6.0.2 | MIT | https://github.com/yeslogic/fontconfig-rs |
 | `yoke` | 0.8.4 | Unicode-3.0 | https://github.com/unicode-org/icu4x |
@@ -562,6 +580,7 @@ remains under its own license. The Slint UI toolkit is not MIT/Apache licensed; 
 | `zerocopy-derive` | 0.8.66 | BSD-2-Clause OR Apache-2.0 OR MIT | https://github.com/google/zerocopy |
 | `zerofrom` | 0.1.8 | Unicode-3.0 | https://github.com/unicode-org/icu4x |
 | `zerofrom-derive` | 0.1.8 | Unicode-3.0 | https://github.com/unicode-org/icu4x |
+| `zeroize` | 1.9.2 | Apache-2.0 OR MIT | https://github.com/RustCrypto/utils |
 | `zerotrie` | 0.2.5 | Unicode-3.0 | https://github.com/unicode-org/icu4x |
 | `zerovec` | 0.11.9 | Unicode-3.0 | https://github.com/unicode-org/icu4x |
 | `zerovec-derive` | 0.11.7 | Unicode-3.0 | https://github.com/unicode-org/icu4x |

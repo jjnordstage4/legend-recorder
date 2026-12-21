@@ -1,5 +1,7 @@
 use std::path::PathBuf;
 use std::process::Command;
+use std::sync::mpsc::{Receiver, TryRecvError};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use chrono::Local;
@@ -8,21 +10,50 @@ use legend_core::{
     Availability, BackendStatus, CapabilitySnapshot, HardwarePreference, RecordingPlan,
     SessionController, SessionState, VideoCodec,
 };
-use legend_platform_macos::MacRecorder as Recorder;
+use legend_live::{
+    AdaptiveBitrateConfig, EncodedSample, LiveConfig, LiveEncoderControl, LiveSession, LiveState,
+    LiveStatus, LoadBalanceConfig, StreamDestination, StreamTap,
+};
+use legend_platform_macos::{MacRecorder as Recorder, StreamEncoderConfig};
 use legend_settings::{
-    default_profile_path, expand_path, resolve_dimensions_for, validate, CaptureMode, ProfileStore,
-    RecordingSettings, RegionSettings, ResolutionPreset, MAX_FPS, MAX_RESOLUTION_DIMENSION,
-    MIN_RESOLUTION_DIMENSION,
+    default_profile_path, expand_path, resolve_dimensions_for, validate, validate_live,
+    CaptureMode, LivePreset, LiveResolution, ProfileStore, RecordingSettings, RegionSettings,
+    ResolutionPreset, LIVE_DEFAULT_AUDIO_BITRATE_KBPS, LIVE_MAX_AUDIO_BITRATE_KBPS,
+    LIVE_MAX_FPS as LIVE_SETTINGS_MAX_FPS, LIVE_MAX_KEYFRAME_INTERVAL_SECS,
+    LIVE_MIN_AUDIO_BITRATE_KBPS, LIVE_MIN_FPS as LIVE_SETTINGS_MIN_FPS,
+    LIVE_MIN_KEYFRAME_INTERVAL_SECS, MAX_FPS, MAX_RESOLUTION_DIMENSION, MIN_RESOLUTION_DIMENSION,
 };
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 use crate::{HudWindow, MainWindow};
+
+/// Keychain service for live stream keys. The account is per profile, so each
+/// profile has its own stream key and no key is written to profiles.toml.
+const LIVE_KEYCHAIN_SERVICE: &str = "so.legend.recorder.live";
+
+fn live_keychain_account(profile: &str) -> String {
+    format!("live-stream-key:{profile}")
+}
+
+/// Encoded samples and the live frame channel, handed to `LiveSession` only
+/// after the recording session has started.
+struct LiveStart {
+    destination: StreamDestination,
+    tap: Arc<StreamTap>,
+    frames: Receiver<EncodedSample>,
+    reconnect: bool,
+    adaptive: Option<AdaptiveBitrateConfig>,
+    fps_cap: u32,
+}
 
 pub struct Controller {
     capabilities: CapabilitySnapshot,
     settings: RecordingSettings,
     profile_store: ProfileStore,
     profile_path: PathBuf,
+    // Declared before `session` so the live thread joins before the recorder,
+    // and its keyframe handle, is freed when the controller is dropped.
+    live: Option<LiveSession>,
     session: SessionController<Recorder>,
     resolutions: Vec<ResolutionPreset>,
     codecs: Vec<VideoCodec>,
@@ -36,6 +67,7 @@ pub struct Controller {
     closing: bool,
     launch_notice: String,
     last_permission_poll: Instant,
+    live_test: Option<Receiver<Result<(), String>>>,
 }
 
 impl Controller {
@@ -75,6 +107,7 @@ impl Controller {
             settings,
             profile_store,
             profile_path,
+            live: None,
             session,
             resolutions,
             codecs,
@@ -88,6 +121,7 @@ impl Controller {
             closing: false,
             launch_notice: load_notice,
             last_permission_poll: Instant::now(),
+            live_test: None,
         })
     }
 
@@ -247,6 +281,60 @@ impl Controller {
         );
         ui.set_mic_detail(self.mic_detail().into());
 
+        ui.set_live_preset_options(Self::string_model(
+            LivePreset::ALL
+                .iter()
+                .map(|preset| preset.label().to_string())
+                .collect(),
+        ));
+        ui.set_live_preset_index(Self::live_preset_index(self.settings.live.preset));
+        ui.set_live_resolution_options(Self::string_model(
+            LiveResolution::ALL
+                .iter()
+                .map(|resolution| resolution.label().to_string())
+                .collect(),
+        ));
+        ui.set_live_resolution_index(Self::live_resolution_index(self.settings.live.resolution));
+        ui.set_live_fps(
+            self.settings
+                .live
+                .fps
+                .clamp(LIVE_SETTINGS_MIN_FPS, LIVE_SETTINGS_MAX_FPS) as i32,
+        );
+        ui.set_live_adaptive_bitrate(self.settings.live.adaptive_bitrate);
+        ui.set_live_enabled(self.settings.live.enabled);
+        ui.set_live_server_url(self.settings.live.server_url.clone().into());
+        ui.set_live_stream_key("".into());
+        ui.set_live_key_note("".into());
+        ui.set_live_status_text("".into());
+        ui.set_live_bitrate_auto(self.settings.live.bitrate_kbps.is_none());
+        ui.set_live_bitrate_mbps(
+            self.settings
+                .live
+                .bitrate_kbps
+                .map(|kbps| ((kbps + 500) / 1_000).clamp(1, 200))
+                .unwrap_or(6) as i32,
+        );
+        ui.set_live_audio_bitrate_kbps(
+            self.settings
+                .live
+                .audio_bitrate_kbps
+                .unwrap_or(LIVE_DEFAULT_AUDIO_BITRATE_KBPS)
+                .clamp(LIVE_MIN_AUDIO_BITRATE_KBPS, LIVE_MAX_AUDIO_BITRATE_KBPS) as i32,
+        );
+        ui.set_live_keyframe_seconds(self.settings.live.keyframe_interval_secs.clamp(
+            LIVE_MIN_KEYFRAME_INTERVAL_SECS,
+            LIVE_MAX_KEYFRAME_INTERVAL_SECS,
+        ) as i32);
+        ui.set_live_reconnect(self.settings.live.reconnect);
+        ui.set_live_key_visible(false);
+        ui.set_live_test_text("".into());
+        ui.set_live_test_ok(false);
+        ui.set_live_test_busy(false);
+        ui.set_live_active(false);
+        ui.set_low_impact(self.settings.performance.low_impact);
+        self.live_test = None;
+
         ui.set_hardware_preferred(!matches!(
             self.settings.encoder.hardware,
             HardwarePreference::Auto
@@ -262,8 +350,8 @@ impl Controller {
         ui.set_capture_enabled(!self.capabilities.displays.is_empty());
         ui.set_output_directory(self.settings.output.directory.clone().into());
         ui.set_filename_template(self.settings.output.filename_template.clone().into());
-        ui.set_dark_mode(self.settings.ui.dark_mode);
-        legend_platform_macos::apply_app_appearance(self.settings.ui.dark_mode);
+        // Legend has one light interface; keep the title bar light as well.
+        legend_platform_macos::apply_app_appearance(false);
         ui.set_hide_hud(self.settings.capture.hide_hud_from_capture);
         ui.set_open_video_on_finish(self.settings.ui.open_video_on_finish);
         ui.set_reveal_in_finder_on_finish(self.settings.ui.reveal_in_finder_on_finish);
@@ -326,7 +414,6 @@ impl Controller {
         };
         self.settings.capture.include_cursor = ui.get_include_cursor();
         self.settings.capture.hide_hud_from_capture = ui.get_hide_hud();
-        self.settings.ui.dark_mode = ui.get_dark_mode();
         self.settings.ui.open_video_on_finish = ui.get_open_video_on_finish();
         self.settings.ui.reveal_in_finder_on_finish = ui.get_reveal_in_finder_on_finish();
         self.settings.output.directory = ui.get_output_directory().trim().to_string();
@@ -348,6 +435,31 @@ impl Controller {
         } else {
             HardwarePreference::Auto
         };
+        self.settings.performance.low_impact = ui.get_low_impact();
+        self.settings.live.enabled = ui.get_live_enabled();
+        self.settings.live.server_url = ui.get_live_server_url().trim().to_string();
+        self.settings.live.preset = Self::live_preset_from_index(ui.get_live_preset_index());
+        self.settings.live.resolution =
+            Self::live_resolution_from_index(ui.get_live_resolution_index());
+        self.settings.live.fps = ui
+            .get_live_fps()
+            .clamp(LIVE_SETTINGS_MIN_FPS as i32, LIVE_SETTINGS_MAX_FPS as i32)
+            as u32;
+        self.settings.live.bitrate_kbps = if ui.get_live_bitrate_auto() {
+            None
+        } else {
+            Some((ui.get_live_bitrate_mbps().clamp(1, 200) as u32).saturating_mul(1_000))
+        };
+        self.settings.live.audio_bitrate_kbps = Some(ui.get_live_audio_bitrate_kbps().clamp(
+            LIVE_MIN_AUDIO_BITRATE_KBPS as i32,
+            LIVE_MAX_AUDIO_BITRATE_KBPS as i32,
+        ) as u32);
+        self.settings.live.keyframe_interval_secs = ui.get_live_keyframe_seconds().clamp(
+            LIVE_MIN_KEYFRAME_INTERVAL_SECS as i32,
+            LIVE_MAX_KEYFRAME_INTERVAL_SECS as i32,
+        ) as u32;
+        self.settings.live.reconnect = ui.get_live_reconnect();
+        self.settings.live.adaptive_bitrate = ui.get_live_adaptive_bitrate();
 
         *self.profile_store.active_mut() = self.settings.clone();
         let save_warning = self
@@ -369,9 +481,143 @@ impl Controller {
             .plan
             .ok_or_else(|| "No valid recording configuration was produced.".to_string())?;
 
+        // Any live thread from an earlier recording has already been stopped
+        // when that recording completed; make sure before touching the encoder.
+        if let Some(mut previous) = self.live.take() {
+            previous.stop();
+        }
+        ui.set_live_status_text("".into());
+
+        // Prepare live broadcasting only after the recording plan is valid.
+        // The stream key is read from the field the user just filled or from
+        // the login Keychain; it is never written to profiles.toml.
+        let account = live_keychain_account(&self.profile_store.active_profile);
+        let mut live_start: Option<LiveStart> = None;
+        if self.settings.live.enabled {
+            let typed_key = ui.get_live_stream_key().trim().to_string();
+            let (key, typed) = if typed_key.is_empty() {
+                let stored = legend_platform_macos::keychain_get(LIVE_KEYCHAIN_SERVICE, &account)
+                    .map_err(|error| {
+                    format!(
+                        "The saved stream key could not be read from the macOS Keychain: {error}"
+                    )
+                })?;
+                let Some(key) = stored.filter(|key| !key.trim().is_empty()) else {
+                    return Err("Live broadcasting is on, but no stream key is saved. Enter the stream key under Output → Live broadcasting.".into());
+                };
+                (key, false)
+            } else {
+                (typed_key, true)
+            };
+            let live_plan = validate_live(&self.settings, Some(&key))
+                .map_err(|error| error.to_string())?
+                .ok_or_else(|| "Live broadcasting is enabled but not configured.".to_string())?;
+            if typed {
+                legend_platform_macos::keychain_set(LIVE_KEYCHAIN_SERVICE, &account, &key)
+                    .map_err(|error| {
+                        format!("The stream key could not be saved to the macOS Keychain: {error}")
+                    })?;
+                ui.set_live_stream_key("".into());
+                ui.set_live_key_note("Stream key saved in the macOS Keychain.".into());
+            } else {
+                ui.set_live_key_note("Using the stream key saved in the macOS Keychain.".into());
+            }
+
+            let audio_enabled = plan.capture_system_audio || plan.microphone_uid.is_some();
+            let audio_bitrate_bps = if audio_enabled {
+                live_plan.audio_bitrate_kbps.saturating_mul(1_000)
+            } else {
+                0
+            };
+            // Live video runs on its own capped target. A 4K or 120 FPS MP4
+            // recording therefore does not force the same load onto the
+            // stream or the uplink.
+            let live_target = live_plan.resolve_target(plan.width, plan.height, plan.fps);
+            let live_hardware = match plan.hardware {
+                HardwarePreference::HardwareOnly => HardwarePreference::HardwareOnly,
+                _ => HardwarePreference::PreferHardware,
+            };
+            let adaptive = live_plan.adaptive_bitrate.then(|| AdaptiveBitrateConfig {
+                initial_bps: live_target.bitrate_bps,
+                min_bps: (live_target.bitrate_bps / 4)
+                    .max(600_000)
+                    .min(live_target.bitrate_bps),
+                max_bps: live_target.bitrate_bps,
+            });
+            let (tap, frames) = StreamTap::channel(120);
+            self.session
+                .backend_mut()
+                .configure_stream(
+                    &StreamEncoderConfig {
+                        width: live_target.width,
+                        height: live_target.height,
+                        fps: live_target.fps,
+                        bitrate_bps: live_target.bitrate_bps,
+                        hardware: live_hardware,
+                        keyframe_interval_secs: live_plan.keyframe_interval_secs,
+                        audio_bitrate_bps,
+                    },
+                    tap.clone(),
+                )
+                .map_err(|error| format!("Live broadcasting could not start: {error}"))?;
+            live_start = Some(LiveStart {
+                destination: live_plan.destination,
+                tap,
+                frames,
+                reconnect: live_plan.reconnect,
+                adaptive,
+                fps_cap: live_target.fps,
+            });
+        } else {
+            // Remove a live encoder left over from an earlier live recording so
+            // a local-only recording does not keep encoding a stream for nothing.
+            self.session
+                .backend_mut()
+                .clear_stream()
+                .map_err(|error| format!("Live broadcasting could not be reset: {error}"))?;
+            ui.set_live_key_note("".into());
+        }
+
         self.session
             .start(plan.clone())
             .map_err(|error| format!("Recording could not start: {error}"))?;
+
+        if let Some(live_start) = live_start {
+            let keyframe = self.session.backend().keyframe_handle();
+            let bitrate = self.session.backend().keyframe_handle();
+            let fps_cap = self.session.backend().keyframe_handle();
+            let mut config = LiveConfig::new(live_start.destination);
+            if !live_start.reconnect {
+                config.reconnect.max_attempts = 0;
+            }
+            let adaptive = live_start.adaptive;
+            config.adaptive_bitrate = adaptive;
+            config.load_balance = adaptive.map(|_| LoadBalanceConfig {
+                fps_cap: live_start.fps_cap,
+                min_fps: (live_start.fps_cap / 2).max(15).min(live_start.fps_cap),
+            });
+            let set_bitrate = adaptive.map(|_| {
+                Box::new(move |bps: u32| {
+                    let _ = bitrate.set_bitrate(bps);
+                }) as Box<dyn Fn(u32) + Send>
+            });
+            let set_fps_cap = adaptive.map(|_| {
+                Box::new(move |fps: u32| {
+                    let _ = fps_cap.set_fps_cap(fps);
+                }) as Box<dyn Fn(u32) + Send>
+            });
+            let session = LiveSession::start_with_control(
+                config,
+                live_start.tap,
+                live_start.frames,
+                LiveEncoderControl {
+                    request_keyframe: Box::new(move || keyframe.request_keyframe()),
+                    set_bitrate,
+                    set_fps_cap,
+                },
+            );
+            self.live = Some(session);
+        }
 
         self.output_path = Some(plan.output_path.clone());
         self.current_plan = Some(plan.clone());
@@ -397,12 +643,15 @@ impl Controller {
         ui.set_output_file(plan.output_path.display().to_string().into());
         ui.set_error_text("".into());
         ui.set_last_saved(false);
+        ui.set_live_status_text("".into());
+        ui.set_live_active(false);
         ui.set_notice_text(warnings.join("   ·   ").into());
 
         Ok(())
     }
 
     pub fn tick(&mut self, ui: &MainWindow, hud: &HudWindow) {
+        self.poll_live_test(ui);
         let status = self.session.poll();
         let active = status.state.is_active();
 
@@ -437,6 +686,15 @@ impl Controller {
                 status.state,
                 SessionState::Preparing | SessionState::Recording | SessionState::Paused
             ));
+            if let Some(live_session) = &self.live {
+                let live = live_session.status();
+                ui.set_live_active(live.state.is_active());
+                ui.set_live_status_text(format_live_status(&live).into());
+                hud.set_live_text(live_hud_label(live.state).into());
+            } else {
+                ui.set_live_active(false);
+                hud.set_live_text("".into());
+            }
         }
 
         ui.set_recording(active);
@@ -488,11 +746,27 @@ impl Controller {
             );
             ui.set_last_summary(self.completion_summary(&status).into());
             ui.set_error_text("".into());
+            ui.set_live_status_text("".into());
+            hud.set_live_text("".into());
+            let live_warning = self.finish_live(ui, true);
             ui.set_notice_text(status.message.as_deref().unwrap_or("").to_string().into());
             self.open_finished_recording(&status, ui);
+            if let Some(warning) = live_warning {
+                let existing = ui.get_notice_text().to_string();
+                let notice = if existing.is_empty() {
+                    warning
+                } else {
+                    format!("{existing}   ·   {warning}")
+                };
+                ui.set_notice_text(notice.into());
+            }
         }
 
         if status.state == SessionState::Error && self.seen_state != SessionState::Error {
+            if self.live.is_some() {
+                hud.set_live_text("".into());
+                self.finish_live(ui, false);
+            }
             if let Some(message) = &status.message {
                 ui.set_error_text(message.clone().into());
             }
@@ -501,12 +775,10 @@ impl Controller {
         self.seen_state = status.state;
     }
 
-    /// Persist the privacy and post-recording preferences immediately. The
-    /// Dark mode switch also restyles the live window through Slint.
+    /// Persist the privacy and post-recording preferences immediately.
     pub fn on_settings_changed(&mut self, ui: &MainWindow) {
         self.settings.capture.hide_hud_from_capture = ui.get_hide_hud();
-        self.settings.ui.dark_mode = ui.get_dark_mode();
-        legend_platform_macos::apply_app_appearance(self.settings.ui.dark_mode);
+        legend_platform_macos::apply_app_appearance(false);
         self.settings.ui.open_video_on_finish = ui.get_open_video_on_finish();
         self.settings.ui.reveal_in_finder_on_finish = ui.get_reveal_in_finder_on_finish();
         self.settings.ui.check_updates_on_launch = ui.get_check_updates();
@@ -514,6 +786,54 @@ impl Controller {
         if let Err(error) = self.profile_store.save(&self.profile_path) {
             ui.set_notice_text(format!("Settings could not be saved: {error}").into());
         }
+    }
+
+    /// Save live destination preferences as they are edited. The stream key is
+    /// deliberately absent from this path.
+    pub fn on_live_settings_changed(&mut self, ui: &MainWindow) {
+        self.settings.live.enabled = ui.get_live_enabled();
+        self.settings.live.server_url = ui.get_live_server_url().trim().to_string();
+        self.settings.live.preset = Self::live_preset_from_index(ui.get_live_preset_index());
+        self.settings.live.resolution =
+            Self::live_resolution_from_index(ui.get_live_resolution_index());
+        self.settings.live.fps = ui
+            .get_live_fps()
+            .clamp(LIVE_SETTINGS_MIN_FPS as i32, LIVE_SETTINGS_MAX_FPS as i32)
+            as u32;
+        self.settings.live.bitrate_kbps = if ui.get_live_bitrate_auto() {
+            None
+        } else {
+            Some((ui.get_live_bitrate_mbps().clamp(1, 200) as u32).saturating_mul(1_000))
+        };
+        self.settings.live.audio_bitrate_kbps = Some(ui.get_live_audio_bitrate_kbps().clamp(
+            LIVE_MIN_AUDIO_BITRATE_KBPS as i32,
+            LIVE_MAX_AUDIO_BITRATE_KBPS as i32,
+        ) as u32);
+        self.settings.live.keyframe_interval_secs = ui.get_live_keyframe_seconds().clamp(
+            LIVE_MIN_KEYFRAME_INTERVAL_SECS as i32,
+            LIVE_MAX_KEYFRAME_INTERVAL_SECS as i32,
+        ) as u32;
+        self.settings.live.reconnect = ui.get_live_reconnect();
+        self.settings.live.adaptive_bitrate = ui.get_live_adaptive_bitrate();
+        self.live_test = None;
+        ui.set_live_test_busy(false);
+        ui.set_live_test_ok(false);
+        ui.set_live_test_text("".into());
+        *self.profile_store.active_mut() = self.settings.clone();
+        if let Err(error) = self.profile_store.save(&self.profile_path) {
+            ui.set_notice_text(format!("Settings could not be saved: {error}").into());
+        }
+        self.refresh_preflight(ui);
+    }
+
+    /// Save and apply the low-impact capture choice immediately.
+    pub fn on_performance_changed(&mut self, ui: &MainWindow) {
+        self.settings.performance.low_impact = ui.get_low_impact();
+        *self.profile_store.active_mut() = self.settings.clone();
+        if let Err(error) = self.profile_store.save(&self.profile_path) {
+            ui.set_notice_text(format!("Settings could not be saved: {error}").into());
+        }
+        self.refresh_preflight(ui);
     }
 
     /// Persist the automatic update-check preference on its own so the
@@ -646,18 +966,251 @@ impl Controller {
             "automatic encoder"
         };
 
+        let performance = if ui.get_low_impact() {
+            "low impact"
+        } else {
+            "balanced"
+        };
+
         ui.set_preflight_summary(
             format!(
-                "{}  ·  {}  ·  {} FPS  ·  {}  ·  {}  ·  {}",
+                "{}  ·  {}  ·  {} FPS  ·  {}  ·  {}  ·  {}  ·  {}",
                 self.source_summary(ui),
                 dimensions,
                 fps,
                 codec.label(),
                 hardware,
-                audio
+                audio,
+                performance
             )
             .into(),
         );
+        ui.set_live_preset_detail(
+            Self::live_preset_from_index(ui.get_live_preset_index())
+                .detail()
+                .into(),
+        );
+        ui.set_live_preflight_text(self.live_preflight_detail(ui).into());
+        ui.set_performance_detail(self.performance_detail(ui).into());
+        ui.set_system_status_text(self.system_status_text().into());
+    }
+
+    /// Text shown under the live fields. It validates the destination shape
+    /// with a placeholder key so drawing the UI never reads the Keychain.
+    fn live_preflight_detail(&self, ui: &MainWindow) -> String {
+        let mut settings = self.settings.clone();
+        settings.live.enabled = ui.get_live_enabled();
+        settings.live.server_url = ui.get_live_server_url().trim().to_string();
+        settings.live.preset = Self::live_preset_from_index(ui.get_live_preset_index());
+        settings.live.resolution = Self::live_resolution_from_index(ui.get_live_resolution_index());
+        settings.live.fps = ui
+            .get_live_fps()
+            .clamp(LIVE_SETTINGS_MIN_FPS as i32, LIVE_SETTINGS_MAX_FPS as i32)
+            as u32;
+        settings.live.bitrate_kbps = if ui.get_live_bitrate_auto() {
+            None
+        } else {
+            Some((ui.get_live_bitrate_mbps().clamp(1, 200) as u32).saturating_mul(1_000))
+        };
+        settings.live.adaptive_bitrate = ui.get_live_adaptive_bitrate();
+        if !settings.live.enabled {
+            return String::new();
+        }
+        let source_size = {
+            let size = self.selected_capture_size(ui);
+            let preset = self.selected_resolution(ui);
+            size.map(|(width, height)| resolve_dimensions_for(width, height, preset))
+                .unwrap_or((1920, 1080))
+        };
+        let source_fps = ui.get_fps_value().clamp(1, MAX_FPS as i32) as u32;
+        let audio_enabled = (ui.get_system_audio() && ui.get_system_audio_enabled())
+            || (ui.get_microphone() && ui.get_mic_enabled());
+        match validate_live(&settings, Some("preview-key")) {
+            Ok(Some(plan)) => {
+                let video = plan.target_summary(source_size.0, source_size.1, source_fps);
+                let audio = if audio_enabled {
+                    format!("{} kbps AAC 48 kHz stereo audio", plan.audio_bitrate_kbps)
+                } else {
+                    "no live audio".into()
+                };
+                format!(
+                    "Live: {} · {} · {} · {} · keyframe every {}s · reconnect {}. The MP4 keeps your recording settings. The stream key stays in the macOS Keychain.",
+                    plan.destination.redacted(),
+                    video,
+                    audio,
+                    if plan.adaptive_bitrate {
+                        "adaptive bitrate + load balancing on"
+                    } else {
+                        "adaptive bitrate off"
+                    },
+                    plan.keyframe_interval_secs,
+                    if plan.reconnect { "on" } else { "off" }
+                )
+            }
+            Ok(None) => String::new(),
+            Err(error) => format!("Live: {error}"),
+        }
+    }
+
+    fn performance_detail(&self, ui: &MainWindow) -> String {
+        let low_impact = ui.get_low_impact();
+        let mut detail = if low_impact {
+            "Low impact is on: Legend records frames only when the screen changes, uses lower-priority capture queues, and keeps a shorter queue. Static screens do little work, so other apps stay responsive. The recording uses a variable frame rate."
+                .to_string()
+        } else {
+            "Balanced keeps a constant frame rate and a deeper capture queue for smooth motion. Choose Low impact to record only screen changes and use lower-priority queues."
+                .to_string()
+        };
+        if let Ok(snapshot) = legend_platform_macos::performance_snapshot() {
+            if !low_impact && snapshot.low_power_mode {
+                detail.push_str(" Low Power Mode is on, so Low impact may help.");
+            } else if !low_impact
+                && matches!(snapshot.thermal_state.as_str(), "serious" | "critical")
+            {
+                detail.push_str(&format!(
+                    " The Mac reports {} thermal pressure, so Low impact may help.",
+                    snapshot.thermal_state
+                ));
+            }
+        }
+        detail
+    }
+
+    fn system_status_text(&self) -> String {
+        match legend_platform_macos::performance_snapshot() {
+            Ok(snapshot) => {
+                let refresh = if snapshot.display_refresh_hz > 0.0 {
+                    format!("{:.0} Hz display", snapshot.display_refresh_hz)
+                } else {
+                    "display rate unknown".into()
+                };
+                format!(
+                    "Swift native layer · {} cores ({} active) · thermal {} · Low Power Mode {} · {}",
+                    snapshot.processor_count,
+                    snapshot.active_processor_count,
+                    snapshot.thermal_state,
+                    if snapshot.low_power_mode { "on" } else { "off" },
+                    refresh
+                )
+            }
+            Err(_) => "System status is not available.".into(),
+        }
+    }
+
+    /// Check that the configured server answers without sending the stream key
+    /// or any media. The result is collected by `tick` on the UI thread.
+    pub fn test_live_connection(&mut self, ui: &MainWindow) {
+        let mut settings = self.settings.clone();
+        settings.live.enabled = true;
+        settings.live.server_url = ui.get_live_server_url().trim().to_string();
+        let plan = match validate_live(&settings, Some("legend-probe-key")) {
+            Ok(Some(plan)) => plan,
+            Ok(None) => {
+                ui.set_live_test_busy(false);
+                ui.set_live_test_ok(false);
+                ui.set_live_test_text("Turn on live broadcasting to check the server.".into());
+                return;
+            }
+            Err(error) => {
+                ui.set_live_test_busy(false);
+                ui.set_live_test_ok(false);
+                ui.set_live_test_text(format!("Server check: {error}").into());
+                return;
+            }
+        };
+        let destination = plan.destination;
+        let (sender, receiver) = std::sync::mpsc::channel();
+        self.live_test = Some(receiver);
+        ui.set_live_test_busy(true);
+        ui.set_live_test_ok(false);
+        ui.set_live_test_text(format!("Checking {}…", destination.redacted()).into());
+        let _ = std::thread::Builder::new()
+            .name("legend-live-probe".into())
+            .spawn(move || {
+                let result = legend_live::probe_destination(
+                    &destination,
+                    legend_live::RtmpTimeouts::default(),
+                )
+                .map_err(|error| destination.sanitize(&error.to_string()));
+                let _ = sender.send(result);
+            });
+    }
+
+    /// Remove the saved stream key for the active profile from the Keychain.
+    pub fn forget_live_key(&mut self, ui: &MainWindow) {
+        let account = live_keychain_account(&self.profile_store.active_profile);
+        match legend_platform_macos::keychain_delete(LIVE_KEYCHAIN_SERVICE, &account) {
+            Ok(()) => {
+                ui.set_live_stream_key("".into());
+                ui.set_live_key_note(
+                    "Saved stream key removed from the macOS Keychain for this profile.".into(),
+                );
+            }
+            Err(error) => {
+                ui.set_live_key_note("".into());
+                ui.set_notice_text(
+                    format!("The saved stream key could not be removed: {error}").into(),
+                );
+            }
+        }
+    }
+
+    /// Stop the live stream while local recording keeps running. The native
+    /// live encoders are invalidated so no extra encode work continues.
+    pub fn stop_live(&mut self, ui: &MainWindow) -> Result<(), String> {
+        ui.set_live_active(false);
+        let Some(mut session) = self.live.take() else {
+            return Ok(());
+        };
+        session.stop();
+        let status = session.status();
+        ui.set_live_status_text(
+            format!(
+                "Live: stopped manually · {} video frames · {} audio frames · {:.2} MB sent · {} reconnects. Recording continues.",
+                status.frames_sent,
+                status.audio_frames_sent,
+                status.bytes_sent as f64 / 1_000_000.0,
+                status.reconnects
+            )
+            .into(),
+        );
+        ui.set_live_test_ok(false);
+        self.session
+            .backend_mut()
+            .suspend_stream()
+            .map_err(|error| {
+                format!("Live stream stopped, but its encoder could not be released: {error}")
+            })
+    }
+
+    fn poll_live_test(&mut self, ui: &MainWindow) {
+        let Some(receiver) = &self.live_test else {
+            return;
+        };
+        match receiver.try_recv() {
+            Ok(Ok(())) => {
+                self.live_test = None;
+                ui.set_live_test_busy(false);
+                ui.set_live_test_ok(true);
+                ui.set_live_test_text(
+                    "Server reachable. RTMPS certificates and host names are verified. The stream key is checked when you go live."
+                        .into(),
+                );
+            }
+            Ok(Err(message)) => {
+                self.live_test = None;
+                ui.set_live_test_busy(false);
+                ui.set_live_test_ok(false);
+                ui.set_live_test_text(format!("Server check failed: {message}").into());
+            }
+            Err(TryRecvError::Empty) => {}
+            Err(TryRecvError::Disconnected) => {
+                self.live_test = None;
+                ui.set_live_test_busy(false);
+                ui.set_live_test_ok(false);
+                ui.set_live_test_text("Server check stopped without a result.".into());
+            }
+        }
     }
 
     /// True while stopping would be valid (starting, recording, or paused).
@@ -685,6 +1238,48 @@ impl Controller {
 
     pub fn stop(&mut self) -> Result<(), String> {
         self.session.stop().map_err(|error| error.to_string())
+    }
+
+    /// Stop the live session (if any) and report its outcome. A live failure
+    /// never rolls back the local recording.
+    fn finish_live(&mut self, ui: &MainWindow, recording_saved: bool) -> Option<String> {
+        ui.set_live_active(false);
+        let mut session = self.live.take()?;
+        session.stop();
+        let status = session.status();
+        if !recording_saved {
+            ui.set_live_status_text("".into());
+            return None;
+        }
+        ui.set_live_status_text(
+            format!(
+                "Live stream {} · {} video frames · {} audio frames · {:.2} MB sent · {} reconnects",
+                status.state.label(),
+                status.frames_sent,
+                status.audio_frames_sent,
+                status.bytes_sent as f64 / 1_000_000.0,
+                status.reconnects
+            )
+            .into(),
+        );
+        if status.state == LiveState::Failed {
+            let error = status
+                .message
+                .clone()
+                .or_else(|| status.last_error.clone())
+                .unwrap_or_else(|| "unknown live stream error".into());
+            return Some(format!(
+                "Recording saved, but the live stream failed: {error}"
+            ));
+        }
+        if status.connections == 0 {
+            if let Some(error) = status.last_error.clone() {
+                return Some(format!(
+                    "Recording saved, but the live stream never connected: {error}"
+                ));
+            }
+        }
+        None
     }
 
     pub fn toggle_pause(&mut self) -> Result<(), String> {
@@ -881,6 +1476,34 @@ impl Controller {
             .spawn()
             .map_err(|error| format!("Could not open the output folder: {error}"))?;
         Ok(())
+    }
+
+    fn live_preset_index(preset: LivePreset) -> i32 {
+        LivePreset::ALL
+            .iter()
+            .position(|candidate| *candidate == preset)
+            .unwrap_or(0) as i32
+    }
+
+    fn live_preset_from_index(index: i32) -> LivePreset {
+        LivePreset::ALL
+            .get(index.max(0) as usize)
+            .copied()
+            .unwrap_or(LivePreset::Recommended)
+    }
+
+    fn live_resolution_index(resolution: LiveResolution) -> i32 {
+        LiveResolution::ALL
+            .iter()
+            .position(|candidate| *candidate == resolution)
+            .unwrap_or(0) as i32
+    }
+
+    fn live_resolution_from_index(index: i32) -> LiveResolution {
+        LiveResolution::ALL
+            .get(index.max(0) as usize)
+            .copied()
+            .unwrap_or(LiveResolution::P720)
     }
 
     fn mode_index(mode: CaptureMode) -> i32 {
@@ -1215,6 +1838,60 @@ impl Controller {
     fn string_model(values: Vec<String>) -> ModelRc<SharedString> {
         let values: Vec<SharedString> = values.into_iter().map(SharedString::from).collect();
         ModelRc::new(VecModel::from(values))
+    }
+}
+
+fn format_live_status(status: &LiveStatus) -> String {
+    let destination = status.destination.as_deref().unwrap_or("the live server");
+    match status.state {
+        LiveState::Connecting => format!("Live: connecting to {destination}…"),
+        LiveState::Publishing => {
+            let bitrate = if status.bitrate_kbps > 0 {
+                format!(" · {:.1} Mbps", status.bitrate_kbps as f64 / 1000.0)
+            } else {
+                String::new()
+            };
+            let fps = if status.fps_cap > 0 && status.fps_cap < status.configured_fps {
+                format!(
+                    " · auto {} FPS (Mac {}% busy)",
+                    status.fps_cap, status.system_busy_percent
+                )
+            } else {
+                String::new()
+            };
+            format!(
+                "LIVE{}{} · {} video · {} audio frames · {:.1} MB sent · {} reconnects · {} dropped video",
+                bitrate,
+                fps,
+                status.frames_sent,
+                status.audio_frames_sent,
+                status.bytes_sent as f64 / 1_000_000.0,
+                status.reconnects,
+                status.dropped_video
+            )
+        }
+        LiveState::Reconnecting => format!(
+            "Live: reconnecting to {destination}… {} reconnects so far",
+            status.reconnects
+        ),
+        LiveState::Failed => format!(
+            "Live: failed — {}",
+            status
+                .message
+                .as_deref()
+                .or(status.last_error.as_deref())
+                .unwrap_or("the stream stopped")
+        ),
+        LiveState::Idle | LiveState::Stopped => format!("Live: {}", status.state.label()),
+    }
+}
+
+fn live_hud_label(state: LiveState) -> &'static str {
+    match state {
+        LiveState::Connecting => "LIVE connecting",
+        LiveState::Publishing => "LIVE",
+        LiveState::Reconnecting => "LIVE reconnecting",
+        _ => "",
     }
 }
 

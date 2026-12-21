@@ -5,7 +5,9 @@ export PATH="$HOME/.cargo/bin:$PATH"
 export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-12.3}"
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-CONFIG="${1:-debug}"
+# Release is the default so the assembled app runs with LTO and no debug
+# assertions. Pass `debug` explicitly for faster iteration.
+CONFIG="${1:-release}"
 
 case "$CONFIG" in
     debug)
@@ -17,7 +19,7 @@ case "$CONFIG" in
         BINARY="$ROOT/target/release/legend-desktop"
         ;;
     *)
-        echo "usage: $0 [debug|release]" >&2
+        echo "usage: $0 [release|debug] (default: release)" >&2
         exit 2
         ;;
 esac

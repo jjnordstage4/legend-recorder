@@ -3,6 +3,8 @@ use std::path::{Path, PathBuf};
 use legend_core::{HardwarePreference, VideoCodec};
 use serde::{Deserialize, Serialize};
 
+use crate::validation::LIVE_DEFAULT_KEYFRAME_INTERVAL_SECS;
+
 /// The largest output dimension Legend accepts. 8192 covers 8K UHD
 /// (7680×4320) and DCI 8K (8192×4320), while keeping native buffer sizes and
 /// encoder settings inside a range macOS can handle.
@@ -30,6 +32,161 @@ pub struct RecordingSettings {
     pub encoder: EncoderSettings,
     pub output: OutputSettings,
     pub ui: UiSettings,
+    pub live: LiveSettings,
+    pub performance: PerformanceSettings,
+}
+
+/// Ready-made live video targets. A preset only changes the live stream; the
+/// local MP4 keeps the recording size, frame rate, and bitrate.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LivePreset {
+    /// 720p at up to 30 FPS with an automatic platform-safe bitrate. Works
+    /// well for YouTube, Instagram, TikTok, and other RTMP/RTMPS services.
+    #[default]
+    Recommended,
+    /// 1080p at up to 30 FPS for YouTube and other services that accept it.
+    YouTube1080p,
+    /// 720p at up to 30 FPS with a 3.5 Mbps video target for Instagram Live.
+    Instagram720p,
+    /// 720p at up to 30 FPS with a 3.0 Mbps video target for TikTok Live.
+    TikTok720p,
+    /// Use the saved live resolution, frame rate, and bitrate fields.
+    Custom,
+}
+
+impl LivePreset {
+    pub const ALL: [LivePreset; 5] = [
+        LivePreset::Recommended,
+        LivePreset::YouTube1080p,
+        LivePreset::Instagram720p,
+        LivePreset::TikTok720p,
+        LivePreset::Custom,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            LivePreset::Recommended => "Recommended · 720p30",
+            LivePreset::YouTube1080p => "YouTube · 1080p30",
+            LivePreset::Instagram720p => "Instagram · 720p30",
+            LivePreset::TikTok720p => "TikTok · 720p30",
+            LivePreset::Custom => "Custom…",
+        }
+    }
+
+    pub fn detail(self) -> &'static str {
+        match self {
+            LivePreset::Recommended => {
+                "720p at up to 30 FPS with an automatic bitrate. A safe start for YouTube, Instagram, TikTok, and more. The MP4 keeps your recording settings."
+            }
+            LivePreset::YouTube1080p => {
+                "1080p at up to 30 FPS with an automatic bitrate. The MP4 keeps your recording settings."
+            }
+            LivePreset::Instagram720p => {
+                "720p at up to 30 FPS with a 3.5 Mbps video target and adaptive bitrate. The MP4 keeps your recording settings."
+            }
+            LivePreset::TikTok720p => {
+                "720p at up to 30 FPS with a 3.0 Mbps video target and adaptive bitrate. The MP4 keeps your recording settings."
+            }
+            LivePreset::Custom => {
+                "Choose the live size, frame-rate cap, and bitrate below. The MP4 keeps your recording settings."
+            }
+        }
+    }
+
+    /// Resolution, frame-rate cap, and preset bitrate for fixed presets.
+    pub fn target(self) -> Option<(LiveResolution, u32, Option<u32>)> {
+        match self {
+            LivePreset::Recommended => Some((LiveResolution::P720, 30, None)),
+            LivePreset::YouTube1080p => Some((LiveResolution::P1080, 30, None)),
+            LivePreset::Instagram720p => Some((LiveResolution::P720, 30, Some(3_500))),
+            LivePreset::TikTok720p => Some((LiveResolution::P720, 30, Some(3_000))),
+            LivePreset::Custom => None,
+        }
+    }
+}
+
+/// Maximum live video size. `MatchRecording` keeps the MP4 size.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LiveResolution {
+    #[default]
+    P720,
+    P1080,
+    MatchRecording,
+}
+
+impl LiveResolution {
+    pub const ALL: [LiveResolution; 3] = [
+        LiveResolution::P720,
+        LiveResolution::P1080,
+        LiveResolution::MatchRecording,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            LiveResolution::P720 => "720p",
+            LiveResolution::P1080 => "1080p",
+            LiveResolution::MatchRecording => "Match recording",
+        }
+    }
+}
+
+/// Saved live-broadcast preferences. The stream key is deliberately absent:
+/// on macOS it lives in the login Keychain, keyed by the profile name.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LiveSettings {
+    pub enabled: bool,
+    /// RTMP or RTMPS server address with the application path, for example
+    /// `rtmps://ingest.example.com/live`. It must not contain the stream key.
+    pub server_url: String,
+    /// Platform-ready live video preset. Presets cap live video separately
+    /// from the recording so 4K or 120 FPS recordings do not overload a stream.
+    pub preset: LivePreset,
+    /// Live size and frame-rate cap used by the `Custom` preset.
+    pub resolution: LiveResolution,
+    pub fps: u32,
+    /// Explicit live video bitrate override. `None` uses the preset rate or a
+    /// safe automatic rate for the resolved live frame size.
+    pub bitrate_kbps: Option<u32>,
+    /// AAC-LC live audio bitrate. `None` uses 128 kbps.
+    pub audio_bitrate_kbps: Option<u32>,
+    /// Seconds between H.264 keyframes. `0` is invalid; the default is 2.
+    pub keyframe_interval_secs: u32,
+    /// Reconnect after a dropped connection or a failed connect attempt.
+    pub reconnect: bool,
+    /// Lower the live video bitrate when the network falls behind, then raise
+    /// it again after the connection stays healthy. The MP4 is not changed.
+    pub adaptive_bitrate: bool,
+}
+
+impl Default for LiveSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            server_url: String::new(),
+            preset: LivePreset::Recommended,
+            resolution: LiveResolution::P720,
+            fps: 30,
+            bitrate_kbps: None,
+            audio_bitrate_kbps: None,
+            keyframe_interval_secs: LIVE_DEFAULT_KEYFRAME_INTERVAL_SECS,
+            reconnect: true,
+            adaptive_bitrate: true,
+        }
+    }
+}
+
+/// Runtime choices that change how capture uses the machine. They never
+/// change the requested resolution, frame rate, or codec.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PerformanceSettings {
+    /// Low-impact mode: record only when the screen changes (variable frame
+    /// rate), use lower-priority capture queues, keep a shorter capture queue,
+    /// and schedule encoding as background-friendly work.
+    pub low_impact: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -190,7 +347,6 @@ impl Default for OutputSettings {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UiSettings {
-    pub dark_mode: bool,
     /// Open the finished MP4 in the default player.
     pub open_video_on_finish: bool,
     /// Reveal the finished MP4 in Finder.
@@ -203,7 +359,6 @@ pub struct UiSettings {
 impl Default for UiSettings {
     fn default() -> Self {
         Self {
-            dark_mode: false,
             open_video_on_finish: true,
             reveal_in_finder_on_finish: true,
             check_updates_on_launch: true,

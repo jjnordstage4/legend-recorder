@@ -788,9 +788,1097 @@ static CMSampleBufferRef LegendRetimedSampleBuffer(CMSampleBufferRef sampleBuffe
     return status == noErr ? adjusted : NULL;
 }
 
+#pragma mark - Live stream encoder
+
+/// Second H.264 encoder for the live output. It consumes the same captured
+/// pixel buffers as the recording writer but keeps its own VideoToolbox
+/// session, so streaming never blocks or changes the MP4 pipeline.
+API_AVAILABLE(macos(12.3))
+@interface LegendStreamEncoder : NSObject
+@property (nonatomic, assign) VTCompressionSessionRef session;
+/// Serializes `VTCompressionSessionEncodeFrame` with session teardown. It is
+/// never held by the output callback, so an encoder waiting for a callback to
+/// drain cannot deadlock against the callback waiting for the callback lock.
+@property (nonatomic, strong) NSLock *encodeLock;
+@property (nonatomic, assign) void *sinkContext;
+@property (nonatomic, assign) LegendStreamSink sink;
+@property (nonatomic, assign) uint32_t width;
+@property (nonatomic, assign) uint32_t height;
+@property (nonatomic, assign) uint32_t fps;
+@property (nonatomic, assign) uint32_t bitrate;
+/// Keyframe interval in seconds, kept so a runtime FPS cap change can update
+/// the frame-count interval too (a fixed frame count would stretch the
+/// interval in wall time when the cap is lowered).
+@property (nonatomic, assign) uint32_t keyframeIntervalSeconds;
+@property (nonatomic, assign) BOOL forceKeyframe;
+@property (nonatomic, assign) BOOL invalidating;
+@property (nonatomic, strong) NSData *lastParameterSets;
+/// Scales capture frames to the live target size with VideoToolbox's pixel
+/// transfer session. Both are created lazily on the encode lock and released
+/// during invalidation.
+@property (nonatomic, assign) VTPixelTransferSessionRef transferSession;
+@property (nonatomic, assign) CVPixelBufferPoolRef scalePool;
+@property (nonatomic, assign) BOOL scalerUnavailable;
+/// Hand-off rate gate state: next scheduled presentation time and the last
+/// accepted presentation time. Frames above the live cap are rejected here on
+/// the capture queue before any retain, dispatch, scaling, or encoder work.
+@property (nonatomic, assign) CMTime nextHandoffPTS;
+@property (nonatomic, assign) CMTime lastHandoffPTS;
+@property (nonatomic, assign) BOOL hasNextHandoffPTS;
+/// Frames handed to VideoToolbox and not yet returned by its callback. The
+/// live path skips a frame when two are already pending so the capture queue,
+/// the live encoder backlog, and the recording writer stay small.
+@property (nonatomic, assign) int32_t inFlightFrames;
+/// Live scaling and encoding run on their own utility-priority serial queue.
+/// Lower priority than recording and foreground apps keeps the Mac responsive;
+/// the capture callback only hands over the newest accepted frame and returns.
+@property (nonatomic, strong) dispatch_queue_t liveQueue;
+@property (nonatomic, assign) CVPixelBufferRef pendingPixelBuffer;
+@property (nonatomic, assign) CMTime pendingPTS;
+@property (nonatomic, assign) BOOL drainScheduled;
+@end
+
+static void LegendStreamEncoderOutput(void *outputCallbackRefCon,
+                                      void *sourceFrameRefCon,
+                                      OSStatus status,
+                                      VTEncodeInfoFlags infoFlags,
+                                      CMSampleBufferRef sampleBuffer) {
+    (void)sourceFrameRefCon;
+    (void)infoFlags;
+    LegendStreamEncoder *encoder = (__bridge LegendStreamEncoder *)outputCallbackRefCon;
+    if (!encoder) {
+        return;
+    }
+
+    @autoreleasepool {
+        @synchronized(encoder) {
+            if (encoder.inFlightFrames > 0) {
+                encoder.inFlightFrames -= 1;
+            }
+            LegendStreamSink sink = encoder.sink;
+            void *context = encoder.sinkContext;
+            if (status != noErr || !sampleBuffer || !sink || !context) {
+                return;
+            }
+
+            CMFormatDescriptionRef format = CMSampleBufferGetFormatDescription(sampleBuffer);
+            if (format && CMFormatDescriptionGetMediaSubType(format) == kCMVideoCodecType_H264) {
+                size_t spsLength = 0;
+                size_t ppsLength = 0;
+                size_t parameterSetCount = 0;
+                const uint8_t *sps = NULL;
+                const uint8_t *pps = NULL;
+                OSStatus spsStatus = CMVideoFormatDescriptionGetH264ParameterSetAtIndex(
+                    format, 0, &sps, &spsLength, &parameterSetCount, NULL);
+                OSStatus ppsStatus = CMVideoFormatDescriptionGetH264ParameterSetAtIndex(
+                    format, 1, &pps, &ppsLength, &parameterSetCount, NULL);
+                if (spsStatus == noErr && ppsStatus == noErr && sps && pps &&
+                    spsLength > 0 && ppsLength > 0 &&
+                    spsLength <= UINT16_MAX && ppsLength <= UINT16_MAX) {
+                    NSMutableData *parameterSets =
+                        [NSMutableData dataWithCapacity:4 + spsLength + ppsLength];
+                    uint8_t header[2];
+                    header[0] = (uint8_t)(spsLength >> 8);
+                    header[1] = (uint8_t)(spsLength & 0xFF);
+                    [parameterSets appendBytes:header length:2];
+                    [parameterSets appendBytes:sps length:spsLength];
+                    header[0] = (uint8_t)(ppsLength >> 8);
+                    header[1] = (uint8_t)(ppsLength & 0xFF);
+                    [parameterSets appendBytes:header length:2];
+                    [parameterSets appendBytes:pps length:ppsLength];
+                    if (!encoder.lastParameterSets ||
+                        ![encoder.lastParameterSets isEqualToData:parameterSets]) {
+                        encoder.lastParameterSets = [parameterSets copy];
+                        sink(context, 0, parameterSets.bytes, (uint32_t)parameterSets.length, 0, 0, 0);
+                    }
+                }
+            }
+
+            CMBlockBufferRef block = CMSampleBufferGetDataBuffer(sampleBuffer);
+            if (!block) {
+                return;
+            }
+            size_t length = CMBlockBufferGetDataLength(block);
+            if (length == 0 || length > UINT32_MAX) {
+                return;
+            }
+            // Use VideoToolbox's block buffer directly when it is contiguous;
+            // the sink copies the bytes synchronously before this callback
+            // returns. Only fall back to a copy for a fragmented buffer.
+            size_t contiguous = 0;
+            size_t total = 0;
+            char *dataPointer = NULL;
+            NSMutableData *fallback = nil;
+            if (CMBlockBufferGetDataPointer(block, 0, &contiguous, &total, &dataPointer) != noErr ||
+                !dataPointer || contiguous < length) {
+                fallback = [NSMutableData dataWithLength:length];
+                if (!fallback ||
+                    CMBlockBufferCopyDataBytes(block, 0, length, fallback.mutableBytes) != noErr) {
+                    return;
+                }
+                dataPointer = fallback.mutableBytes;
+            }
+
+            CMTime pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer);
+            CMTime dts = CMSampleBufferGetDecodeTimeStamp(sampleBuffer);
+            if (!CMTIME_IS_VALID(dts)) {
+                dts = pts;
+            }
+            int64_t ptsUs = CMTIME_IS_VALID(pts)
+                ? (int64_t)llround(CMTimeGetSeconds(pts) * 1000000.0)
+                : 0;
+            int64_t dtsUs = CMTIME_IS_VALID(dts)
+                ? (int64_t)llround(CMTimeGetSeconds(dts) * 1000000.0)
+                : ptsUs;
+            int keyframe = 0;
+            if (!CMGetAttachment(sampleBuffer, kCMSampleAttachmentKey_NotSync, NULL)) {
+                keyframe = 1;
+            }
+            sink(context, 1, (const uint8_t *)dataPointer, (uint32_t)length, ptsUs, dtsUs, keyframe);
+        }
+    }
+}
+
+@implementation LegendStreamEncoder
+
+- (instancetype)initWithWidth:(uint32_t)width
+                       height:(uint32_t)height
+                          fps:(uint32_t)fps
+                      bitrate:(uint32_t)bitrate
+            keyframeInterval:(uint32_t)keyframeIntervalSecs
+                     hardware:(int)hardwareMode
+                      context:(void *)context
+                         sink:(LegendStreamSink)sink {
+    self = [super init];
+    if (!self) {
+        return nil;
+    }
+    _width = width;
+    _height = height;
+    _fps = fps;
+    _bitrate = bitrate;
+    _keyframeIntervalSeconds = MAX(keyframeIntervalSecs, 1u);
+    _sinkContext = context;
+    _sink = sink;
+    _nextHandoffPTS = kCMTimeInvalid;
+    _lastHandoffPTS = kCMTimeInvalid;
+    _pendingPTS = kCMTimeInvalid;
+    _encodeLock = [[NSLock alloc] init];
+    dispatch_queue_attr_t attributes = dispatch_queue_attr_make_with_qos_class(
+        DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0);
+    _liveQueue = dispatch_queue_create("so.legend.live-encode", attributes);
+
+    NSDictionary *specification = nil;
+    if (hardwareMode >= 1) {
+        NSString *key = hardwareMode == 2
+            ? (__bridge NSString *)kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder
+            : (__bridge NSString *)kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder;
+        specification = @{key: @YES};
+    }
+
+    VTCompressionSessionRef session = NULL;
+    OSStatus status = VTCompressionSessionCreate(kCFAllocatorDefault,
+                                                 (int32_t)width,
+                                                 (int32_t)height,
+                                                 kCMVideoCodecType_H264,
+                                                 (__bridge CFDictionaryRef)specification,
+                                                 NULL,
+                                                 NULL,
+                                                 LegendStreamEncoderOutput,
+                                                 (__bridge void *)self,
+                                                 &session);
+    if (status != noErr || session == NULL) {
+        if (getenv("LEGEND_DEBUG")) {
+            fprintf(stderr, "legend: live encoder could not be created (%d)\n", (int)status);
+        }
+        return nil;
+    }
+    _session = session;
+
+    VTSessionSetProperty(session, kVTCompressionPropertyKey_RealTime, kCFBooleanTrue);
+    VTSessionSetProperty(session, kVTCompressionPropertyKey_AllowFrameReordering, kCFBooleanFalse);
+    VTSessionSetProperty(session,
+                         kVTCompressionPropertyKey_ProfileLevel,
+                         kVTProfileLevel_H264_High_AutoLevel);
+    VTSessionSetProperty(session,
+                         kVTCompressionPropertyKey_AverageBitRate,
+                         (__bridge CFNumberRef)@(bitrate));
+    VTSessionSetProperty(session,
+                         kVTCompressionPropertyKey_ExpectedFrameRate,
+                         (__bridge CFNumberRef)@(fps));
+    uint32_t keyframeFrames = MAX(fps, 1u) * MAX(keyframeIntervalSecs, 1u);
+    VTSessionSetProperty(session,
+                         kVTCompressionPropertyKey_MaxKeyFrameInterval,
+                         (__bridge CFNumberRef)@(keyframeFrames));
+    // Low-impact mode appends frames only when the screen changes, so count
+    // alone cannot keep a 2-second keyframe interval in wall time.
+    VTSessionSetProperty(session,
+                         kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration,
+                         (__bridge CFNumberRef)@(MAX(keyframeIntervalSecs, 1u)));
+    // Live encoding favors low delay and low load over the last bit of
+    // compression efficiency.
+    VTSessionSetProperty(session,
+                         kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality,
+                         kCFBooleanTrue);
+    // Cap bursts to roughly 1.5 times the average bitrate over one second.
+    uint64_t rateLimitBytes = (uint64_t)bitrate * 3 / 16;
+    NSArray *rateLimits = @[@(rateLimitBytes), @1];
+    VTSessionSetProperty(session,
+                         kVTCompressionPropertyKey_DataRateLimits,
+                         (__bridge CFArrayRef)rateLimits);
+    VTCompressionSessionPrepareToEncodeFrames(session);
+    return self;
+}
+
+- (void)dealloc {
+    CVPixelBufferRelease(_pendingPixelBuffer);
+    _pendingPixelBuffer = NULL;
+    [_encodeLock lock];
+    VTCompressionSessionRef session = _session;
+    _session = NULL;
+    if (session) {
+        VTCompressionSessionInvalidate(session);
+        CFRelease(session);
+    }
+    if (_transferSession) {
+        VTPixelTransferSessionInvalidate(_transferSession);
+        CFRelease(_transferSession);
+        _transferSession = NULL;
+    }
+    if (_scalePool) {
+        CVPixelBufferPoolRelease(_scalePool);
+        _scalePool = NULL;
+    }
+    [_encodeLock unlock];
+}
+
+/// Create the scaler and pixel-buffer pool once. Called on the encode lock.
+- (BOOL)prepareScalerForPixelBuffer:(CVPixelBufferRef)pixelBuffer {
+    if (_transferSession && _scalePool) {
+        return YES;
+    }
+    if (_scalerUnavailable) {
+        return NO;
+    }
+    if (_transferSession) {
+        VTPixelTransferSessionInvalidate(_transferSession);
+        CFRelease(_transferSession);
+        _transferSession = NULL;
+    }
+    if (_scalePool) {
+        CVPixelBufferPoolRelease(_scalePool);
+        _scalePool = NULL;
+    }
+    OSType format = CVPixelBufferGetPixelFormatType(pixelBuffer);
+    OSStatus status = VTPixelTransferSessionCreate(kCFAllocatorDefault, &_transferSession);
+    if (status != noErr || !_transferSession) {
+        _scalerUnavailable = YES;
+        return NO;
+    }
+    VTSessionSetProperty(_transferSession,
+                         kVTPixelTransferPropertyKey_ScalingMode,
+                         kVTScalingMode_Letterbox);
+    NSDictionary *attributes = @{
+        (__bridge NSString *)kCVPixelBufferPixelFormatTypeKey: @(format),
+        (__bridge NSString *)kCVPixelBufferWidthKey: @(_width),
+        (__bridge NSString *)kCVPixelBufferHeightKey: @(_height),
+        (__bridge NSString *)kCVPixelBufferIOSurfacePropertiesKey: @{},
+    };
+    CVReturn result = CVPixelBufferPoolCreate(kCFAllocatorDefault,
+                                              NULL,
+                                              (__bridge CFDictionaryRef)attributes,
+                                              &_scalePool);
+    if (result != kCVReturnSuccess || !_scalePool) {
+        VTPixelTransferSessionInvalidate(_transferSession);
+        CFRelease(_transferSession);
+        _transferSession = NULL;
+        _scalerUnavailable = YES;
+        return NO;
+    }
+    return YES;
+}
+
+/// Change the live average bitrate while encoding. Locked against frame
+/// submission and session teardown.
+- (BOOL)setAverageBitrate:(uint32_t)bitrate {
+    if (bitrate < 200000 || bitrate > 200000000) {
+        return NO;
+    }
+    [_encodeLock lock];
+    VTCompressionSessionRef session = NULL;
+    @synchronized(self) {
+        session = _session;
+        if (session) {
+            _bitrate = bitrate;
+        }
+    }
+    if (session) {
+        VTSessionSetProperty(session,
+                             kVTCompressionPropertyKey_AverageBitRate,
+                             (__bridge CFNumberRef)@(bitrate));
+        uint64_t rateLimitBytes = (uint64_t)bitrate * 3 / 16;
+        NSArray *rateLimits = @[@(rateLimitBytes), @1];
+        VTSessionSetProperty(session,
+                             kVTCompressionPropertyKey_DataRateLimits,
+                             (__bridge CFArrayRef)rateLimits);
+    }
+    [_encodeLock unlock];
+    return session != NULL;
+}
+
+/// Change the live frame-rate cap while encoding (system-load balancing).
+/// Locked against frame submission and teardown. Lowering the cap restarts
+/// the cadence after the last accepted frame, so it takes effect at once.
+- (BOOL)setFpsCap:(uint32_t)fps {
+    if (fps < 5 || fps > 60) {
+        return NO;
+    }
+    [_encodeLock lock];
+    VTCompressionSessionRef session = NULL;
+    @synchronized(self) {
+        session = _session;
+        if (!session || _invalidating) {
+            [_encodeLock unlock];
+            return NO;
+        }
+        if (_fps != fps) {
+            _fps = fps;
+            if (CMTIME_IS_VALID(_lastHandoffPTS)) {
+                _nextHandoffPTS = CMTimeAdd(_lastHandoffPTS, CMTimeMake(1, (int32_t)fps));
+                _hasNextHandoffPTS = YES;
+            } else {
+                _hasNextHandoffPTS = NO;
+            }
+            // Keep the keyframe interval at the configured wall time instead
+            // of stretching it to the old frame count at the lower rate.
+            uint32_t keyframeFrames = MAX(fps, 1u) * MAX(_keyframeIntervalSeconds, 1u);
+            VTSessionSetProperty(session,
+                                 kVTCompressionPropertyKey_MaxKeyFrameInterval,
+                                 (__bridge CFNumberRef)@(keyframeFrames));
+        }
+    }
+    VTSessionSetProperty(session,
+                         kVTCompressionPropertyKey_ExpectedFrameRate,
+                         (__bridge CFNumberRef)@(fps));
+    [_encodeLock unlock];
+    return YES;
+}
+
+/// Called on the capture pacer/callback thread. Reject frames above the live
+/// cadence before retaining or dispatching them, keep only the newest accepted
+/// picture, and return at once; the utility queue scales and encodes it.
+- (void)encodePixelBuffer:(CVPixelBufferRef)pixelBuffer atPTS:(CMTime)pts {
+    if (!pixelBuffer || !CMTIME_IS_VALID(pts)) {
+        return;
+    }
+    BOOL schedule = NO;
+    @synchronized(self) {
+        if (!_session || _invalidating || !_sink) {
+            return;
+        }
+        CMTime interval = CMTimeMake(1, (int32_t)MAX(_fps, 1u));
+        if (!_forceKeyframe) {
+            if (_hasNextHandoffPTS) {
+                CMTime tolerance = CMTimeMultiplyByFloat64(interval, 0.15);
+                CMTime minGap = CMTimeMultiplyByFloat64(interval, 0.72);
+                CMTime earliest = CMTimeSubtract(_nextHandoffPTS, tolerance);
+                CMTime sinceLast = CMTimeSubtract(pts, _lastHandoffPTS);
+                if (CMTimeCompare(pts, earliest) < 0 ||
+                    CMTimeCompare(sinceLast, minGap) < 0) {
+                    return;
+                }
+            }
+            if (_hasNextHandoffPTS) {
+                CMTime advanced = CMTimeAdd(_nextHandoffPTS, interval);
+                CMTime floor = CMTimeAdd(pts, CMTimeMultiplyByFloat64(interval, 0.72));
+                if (CMTimeCompare(pts, advanced) > 0) {
+                    _nextHandoffPTS = floor;
+                } else {
+                    _nextHandoffPTS = CMTimeCompare(advanced, floor) > 0 ? advanced : floor;
+                }
+            } else {
+                _nextHandoffPTS = CMTimeAdd(pts, interval);
+                _hasNextHandoffPTS = YES;
+            }
+            _lastHandoffPTS = pts;
+        } else {
+            // A keyframe request bypasses the cadence gate so a reconnect or
+            // a fresh publish restarts at once. The cadence starts again here.
+            _nextHandoffPTS = CMTimeAdd(pts, interval);
+            _lastHandoffPTS = pts;
+            _hasNextHandoffPTS = YES;
+        }
+        CVPixelBufferRetain(pixelBuffer);
+        CVPixelBufferRelease(_pendingPixelBuffer);
+        _pendingPixelBuffer = pixelBuffer;
+        _pendingPTS = pts;
+        if (!_drainScheduled) {
+            _drainScheduled = YES;
+            schedule = YES;
+        }
+    }
+    if (schedule) {
+        dispatch_async(self.liveQueue, ^{
+            [self drainPendingFrames];
+        });
+    }
+}
+
+- (void)drainPendingFrames {
+    for (;;) {
+        CVPixelBufferRef pixelBuffer = NULL;
+        CMTime pts = kCMTimeInvalid;
+        @synchronized(self) {
+            if (_invalidating || !_session || !_sink) {
+                CVPixelBufferRelease(_pendingPixelBuffer);
+                _pendingPixelBuffer = NULL;
+                _drainScheduled = NO;
+                return;
+            }
+            if (!_pendingPixelBuffer) {
+                _drainScheduled = NO;
+                return;
+            }
+            pixelBuffer = _pendingPixelBuffer;
+            _pendingPixelBuffer = NULL;
+            pts = _pendingPTS;
+        }
+        [self encodeNow:pixelBuffer atPTS:pts];
+        CVPixelBufferRelease(pixelBuffer);
+    }
+}
+
+/// Scale to the live target and submit to VideoToolbox on the live queue.
+- (void)encodeNow:(CVPixelBufferRef)pixelBuffer atPTS:(CMTime)pts {
+    // Do not hold `@synchronized(self)` across VTCompressionSessionEncodeFrame.
+    // VideoToolbox can wait for the output callback while encoding, and that
+    // callback needs `@synchronized(self)`; holding it here deadlocks the
+    // capture queue, the status poll, and the live session all at once.
+    [_encodeLock lock];
+    VTCompressionSessionRef session = NULL;
+    @synchronized(self) {
+        if (!_session || _invalidating || !_sink) {
+            [_encodeLock unlock];
+            return;
+        }
+        session = _session;
+        // The hand-off gate already accepted this frame at the live cadence.
+        // Never let live encoding build a backlog or keep many capture frames
+        // alive; the newest frame is more useful than an old one.
+        if (_inFlightFrames >= 2) {
+            [_encodeLock unlock];
+            return;
+        }
+    }
+
+    CVPixelBufferRef encodeBuffer = pixelBuffer;
+    CVPixelBufferRef scaled = NULL;
+    size_t sourceWidth = CVPixelBufferGetWidth(pixelBuffer);
+    size_t sourceHeight = CVPixelBufferGetHeight(pixelBuffer);
+    if ((uint32_t)sourceWidth != _width || (uint32_t)sourceHeight != _height) {
+        if (![self prepareScalerForPixelBuffer:pixelBuffer]) {
+            [_encodeLock unlock];
+            return;
+        }
+        NSDictionary *aux = @{
+            (__bridge NSString *)kCVPixelBufferPoolAllocationThresholdKey: @4,
+        };
+        CVReturn allocated = CVPixelBufferPoolCreatePixelBufferWithAuxAttributes(
+            kCFAllocatorDefault, _scalePool, (__bridge CFDictionaryRef)aux, &scaled);
+        if (allocated != kCVReturnSuccess || !scaled) {
+            [_encodeLock unlock];
+            return;
+        }
+        OSStatus transfer = VTPixelTransferSessionTransferImage(_transferSession,
+                                                                pixelBuffer,
+                                                                scaled);
+        if (transfer != noErr) {
+            CVPixelBufferRelease(scaled);
+            if (getenv("LEGEND_DEBUG")) {
+                fprintf(stderr, "legend: live scaler rejected a frame (%d)\n", (int)transfer);
+            }
+            [_encodeLock unlock];
+            return;
+        }
+        encodeBuffer = scaled;
+    }
+
+    NSDictionary *frameProperties = nil;
+    @synchronized(self) {
+        if (_forceKeyframe) {
+            _forceKeyframe = NO;
+            frameProperties = @{(__bridge NSString *)kVTEncodeFrameOptionKey_ForceKeyFrame: @YES};
+        }
+        _inFlightFrames += 1;
+    }
+    OSStatus status = VTCompressionSessionEncodeFrame(session,
+                                                      encodeBuffer,
+                                                      pts,
+                                                      kCMTimeInvalid,
+                                                      (__bridge CFDictionaryRef)frameProperties,
+                                                      NULL,
+                                                      NULL);
+    if (scaled) {
+        CVPixelBufferRelease(scaled);
+    }
+    if (status != noErr) {
+        @synchronized(self) {
+            if (_inFlightFrames > 0) {
+                _inFlightFrames -= 1;
+            }
+        }
+        if (getenv("LEGEND_DEBUG")) {
+            fprintf(stderr, "legend: live encoder rejected a frame (%d)\n", (int)status);
+        }
+    }
+    [_encodeLock unlock];
+}
+
+- (void)requestKeyframe {
+    @synchronized(self) {
+        if (_session) {
+            _forceKeyframe = YES;
+        }
+    }
+}
+
+/// Stop delivering samples. After this returns the sink is never called again.
+- (void)invalidate {
+    @synchronized(self) {
+        _sink = NULL;
+        _sinkContext = NULL;
+        _invalidating = YES;
+        CVPixelBufferRelease(_pendingPixelBuffer);
+        _pendingPixelBuffer = NULL;
+    }
+    // Wait for any in-flight encode call, then tear the session down. The
+    // output callback only takes `@synchronized(self)`, which is already free,
+    // so CompleteFrames can drain queued callbacks without a lock cycle.
+    [_encodeLock lock];
+    VTCompressionSessionRef session = _session;
+    _session = NULL;
+    if (session) {
+        VTCompressionSessionCompleteFrames(session, kCMTimeZero);
+        VTCompressionSessionInvalidate(session);
+        CFRelease(session);
+    }
+    if (_transferSession) {
+        VTPixelTransferSessionInvalidate(_transferSession);
+        CFRelease(_transferSession);
+        _transferSession = NULL;
+    }
+    if (_scalePool) {
+        CVPixelBufferPoolRelease(_scalePool);
+        _scalePool = NULL;
+    }
+    @synchronized(self) {
+        _inFlightFrames = 0;
+        _hasNextHandoffPTS = NO;
+        _nextHandoffPTS = kCMTimeInvalid;
+        _lastHandoffPTS = kCMTimeInvalid;
+        _forceKeyframe = NO;
+        _drainScheduled = NO;
+    }
+    [_encodeLock unlock];
+}
+
+@end
+
+#pragma mark - Live stream audio
+
+/// Per-input conversion state for one audio source (system mix or microphone).
+API_AVAILABLE(macos(12.3))
+@interface LegendAudioSourceState : NSObject
+@property (nonatomic, strong) AVAudioConverter *converter;
+@property (nonatomic, strong) AVAudioFormat *inputFormat;
+@property (nonatomic, strong) NSData *formatKey;
+/// Absolute 48 kHz frame index one past the last sample supplied. INT64_MIN
+/// means this source has not delivered audio in this session yet.
+@property (nonatomic, assign) int64_t dataThrough;
+/// Expected absolute frame index of the next converted sample. INT64_MIN
+/// until the first sample is converted.
+@property (nonatomic, assign) int64_t nextFrame;
+@property (nonatomic, assign) NSTimeInterval lastIngest;
+@end
+
+@implementation LegendAudioSourceState
+- (instancetype)init {
+    self = [super init];
+    if (self) {
+        _dataThrough = INT64_MIN;
+        _nextFrame = INT64_MIN;
+    }
+    return self;
+}
+@end
+
+/// Mixes system audio and microphone PCM into one 48 kHz stereo AAC-LC
+/// program track for the live stream. The MP4 audio tracks are untouched.
+/// All state is guarded by `@synchronized(self)`; invalidate() clears the sink
+/// under the same lock, so no callback can run after it returns.
+API_AVAILABLE(macos(12.3))
+@interface LegendStreamAudio : NSObject
+@property (nonatomic, assign) void *sinkContext;
+@property (nonatomic, assign) LegendStreamSink sink;
+@property (nonatomic, assign) BOOL invalidating;
+@property (nonatomic, assign) uint32_t bitrate;
+@property (nonatomic, strong) AVAudioFormat *pcmFormat;
+@property (nonatomic, strong) AVAudioFormat *aacFormat;
+@property (nonatomic, strong) AVAudioConverter *encoder;
+@property (nonatomic, assign) NSInteger maximumPacketSize;
+@property (nonatomic, strong) LegendAudioSourceState *systemSource;
+@property (nonatomic, strong) LegendAudioSourceState *micSource;
+/// Interleaved stereo Float32 samples covering absolute frames starting at
+/// `mixStart`. Consumed frames are trimmed after every emitted AAC block.
+@property (nonatomic, strong) NSMutableData *mixBuffer;
+@property (nonatomic, assign) int64_t mixStart;
+/// Absolute 48 kHz frame index of the next AAC block to encode.
+@property (nonatomic, assign) int64_t outFrame;
+@property (nonatomic, assign) BOOL originSet;
+@property (nonatomic, assign) double originSeconds;
+/// Resampling, mixing, and AAC encoding run on a utility-priority serial queue
+/// so the capture, MP4 audio, and foreground apps never wait for live audio.
+@property (nonatomic, strong) dispatch_queue_t ingestQueue;
+@end
+
+@implementation LegendStreamAudio
+
+- (instancetype)initWithBitrate:(uint32_t)bitrate
+                        context:(void *)context
+                           sink:(LegendStreamSink)sink {
+    self = [super init];
+    if (!self) {
+        return nil;
+    }
+    if (!sink || !context || bitrate < 32000 || bitrate > 320000) {
+        return nil;
+    }
+    _sinkContext = context;
+    _sink = sink;
+    _bitrate = bitrate;
+    _pcmFormat = [[AVAudioFormat alloc] initWithCommonFormat:AVAudioPCMFormatFloat32
+                                                   sampleRate:48000.0
+                                                     channels:2
+                                                  interleaved:NO];
+    _aacFormat = [[AVAudioFormat alloc] initWithSettings:@{
+        AVFormatIDKey: @(kAudioFormatMPEG4AAC),
+        AVSampleRateKey: @48000.0,
+        AVNumberOfChannelsKey: @2,
+        AVEncoderBitRateKey: @(bitrate),
+    }];
+    if (!_pcmFormat || !_aacFormat) {
+        return nil;
+    }
+    _encoder = [[AVAudioConverter alloc] initFromFormat:_pcmFormat toFormat:_aacFormat];
+    if (!_encoder) {
+        return nil;
+    }
+    _encoder.bitRate = (NSInteger)bitrate;
+    _maximumPacketSize = MAX((NSInteger)1024, _encoder.maximumOutputPacketSize);
+    _systemSource = [[LegendAudioSourceState alloc] init];
+    _micSource = [[LegendAudioSourceState alloc] init];
+    _mixBuffer = [NSMutableData data];
+    dispatch_queue_attr_t attributes = dispatch_queue_attr_make_with_qos_class(
+        DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0);
+    _ingestQueue = dispatch_queue_create("so.legend.live-audio", attributes);
+
+    // Fixed AAC-LC, 48 kHz, stereo AudioSpecificConfig. The Rust session
+    // prepends this to the first audio tag of every publish connection.
+    const uint8_t asc[2] = {0x11, 0x90};
+    sink(context, 2, asc, sizeof(asc), 0, 0, 0);
+    return self;
+}
+
+- (void)trimMixLocked {
+    if (_outFrame <= _mixStart) {
+        return;
+    }
+    int64_t frames = (int64_t)(_mixBuffer.length / (2 * sizeof(float)));
+    int64_t drop = _outFrame - _mixStart;
+    if (drop >= frames || frames == 0) {
+        _mixBuffer.length = 0;
+        _mixStart = _outFrame;
+        return;
+    }
+    NSUInteger bytes = (NSUInteger)drop * 2 * sizeof(float);
+    uint8_t *storage = (uint8_t *)_mixBuffer.mutableBytes;
+    memmove(storage, storage + bytes, _mixBuffer.length - bytes);
+    _mixBuffer.length -= bytes;
+    _mixStart += drop;
+}
+
+/// Encode one 1024-frame block at `_outFrame` and emit it as a raw AAC access
+/// unit (kind 3). Missing samples are silence; the two sources are summed and
+/// clamped to the valid PCM range.
+- (void)encodeBlockLocked {
+    AVAudioPCMBuffer *pcm = [[AVAudioPCMBuffer alloc] initWithPCMFormat:_pcmFormat frameCapacity:1024];
+    if (!pcm) {
+        return;
+    }
+    pcm.frameLength = 1024;
+    float *left = pcm.floatChannelData[0];
+    float *right = pcm.floatChannelData[1];
+    int64_t frames = (int64_t)(_mixBuffer.length / (2 * sizeof(float)));
+    const float *mix = (const float *)_mixBuffer.bytes;
+    for (int64_t i = 0; i < 1024; i++) {
+        int64_t frame = _outFrame + i - _mixStart;
+        float l = 0.0f;
+        float r = 0.0f;
+        if (mix && frame >= 0 && frame < frames) {
+            l = mix[frame * 2];
+            r = mix[frame * 2 + 1];
+        }
+        left[i] = fminf(1.0f, fmaxf(-1.0f, l));
+        right[i] = fminf(1.0f, fmaxf(-1.0f, r));
+    }
+
+    AVAudioCompressedBuffer *output =
+        [[AVAudioCompressedBuffer alloc] initWithFormat:_aacFormat
+                                          packetCapacity:1
+                                       maximumPacketSize:_maximumPacketSize];
+    if (!output) {
+        return;
+    }
+    __block BOOL supplied = NO;
+    NSError *error = nil;
+    AVAudioConverterOutputStatus status =
+        [_encoder convertToBuffer:output
+                            error:&error
+                 withInputFromBlock:^AVAudioBuffer *(AVAudioPacketCount inNumberOfPackets,
+                                                     AVAudioConverterInputStatus *outStatus) {
+                     if (supplied) {
+                         *outStatus = AVAudioConverterInputStatus_NoDataNow;
+                         return nil;
+                     }
+                     supplied = YES;
+                     *outStatus = AVAudioConverterInputStatus_HaveData;
+                     return pcm;
+                 }];
+    if (status == AVAudioConverterOutputStatus_Error) {
+        if (getenv("LEGEND_DEBUG")) {
+            fprintf(stderr, "legend: live AAC encoder failed: %s\n",
+                    (error.localizedDescription ?: @"unknown").UTF8String);
+        }
+        return;
+    }
+    AVAudioPacketCount packets = output.packetCount;
+    if (packets == 0) {
+        // Encoder priming: the input was consumed and will appear with a later
+        // block. Timestamps follow the current outFrame.
+        return;
+    }
+    int64_t basePtsUs = (int64_t)llround(_originSeconds * 1000000.0) +
+                        (int64_t)llround((double)_outFrame * 1000000.0 / 48000.0);
+    const uint8_t *data = (const uint8_t *)output.data;
+    AudioStreamPacketDescription *descriptions = output.packetDescriptions;
+    if (!data || !_sink || !_sinkContext) {
+        return;
+    }
+    for (AVAudioPacketCount index = 0; index < packets && index < 1; index++) {
+        NSUInteger offset = descriptions ? (NSUInteger)descriptions[index].mStartOffset : 0;
+        UInt32 size = descriptions ? descriptions[index].mDataByteSize : output.byteLength;
+        if (offset + size > output.byteLength || size == 0) {
+            continue;
+        }
+        int64_t ptsUs = basePtsUs + (int64_t)index * 1024 * 1000000 / 48000;
+        _sink(_sinkContext, 3, data + offset, size, ptsUs, ptsUs, 0);
+    }
+}
+
+/// Emit every complete 1024-frame block that all active sources have supplied.
+/// A source with no data for 250 ms is treated as stalled (silence) so one
+/// failed input cannot stop the other. When every source is stalled, nothing
+/// is emitted, so a pause does not create unbounded silence.
+- (void)encodeReadyLocked {
+    NSTimeInterval now = [NSProcessInfo processInfo].systemUptime;
+    for (;;) {
+        int64_t blockEnd = _outFrame + 1024;
+        BOOL ready = YES;
+        BOOL anyFreshCoverage = NO;
+        LegendAudioSourceState *sources[2] = {_systemSource, _micSource};
+        for (int index = 0; index < 2; index++) {
+            LegendAudioSourceState *source = sources[index];
+            if (!source || source.dataThrough == INT64_MIN) {
+                continue;
+            }
+            BOOL fresh = (now - source.lastIngest) < 0.25;
+            if (source.dataThrough >= blockEnd) {
+                if (fresh) {
+                    anyFreshCoverage = YES;
+                }
+            } else if (fresh) {
+                ready = NO;
+                break;
+            }
+        }
+        if (!ready || !anyFreshCoverage) {
+            break;
+        }
+        [self encodeBlockLocked];
+        _outFrame = blockEnd;
+        [self trimMixLocked];
+    }
+}
+
+- (void)ingestSampleBuffer:(CMSampleBufferRef)sampleBuffer sourceIndex:(NSInteger)sourceIndex {
+    if (!sampleBuffer) {
+        return;
+    }
+    @synchronized(self) {
+        if (_invalidating || !_sink || !_sinkContext) {
+            return;
+        }
+    }
+    CFRetain(sampleBuffer);
+    dispatch_async(self.ingestQueue, ^{
+        [self ingestNow:sampleBuffer sourceIndex:sourceIndex];
+        CFRelease(sampleBuffer);
+    });
+}
+
+- (void)ingestNow:(CMSampleBufferRef)sampleBuffer sourceIndex:(NSInteger)sourceIndex {
+    if (!sampleBuffer) {
+        return;
+    }
+    @synchronized(self) {
+        if (_invalidating || !_sink || !_sinkContext) {
+            return;
+        }
+        CMFormatDescriptionRef format = CMSampleBufferGetFormatDescription(sampleBuffer);
+        if (!format || CMFormatDescriptionGetMediaType(format) != kCMMediaType_Audio) {
+            return;
+        }
+        const AudioStreamBasicDescription *asbd =
+            CMAudioFormatDescriptionGetStreamBasicDescription(format);
+        CMItemCount sampleCount = CMSampleBufferGetNumSamples(sampleBuffer);
+        if (!asbd || asbd->mSampleRate <= 0.0 || asbd->mChannelsPerFrame == 0 || sampleCount <= 0) {
+            return;
+        }
+        CMTime pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer);
+        if (!CMTIME_IS_VALID(pts)) {
+            return;
+        }
+        double ptsSeconds = CMTimeGetSeconds(pts);
+        if (!isfinite(ptsSeconds)) {
+            return;
+        }
+
+        LegendAudioSourceState *source = sourceIndex == 0 ? _systemSource : _micSource;
+        if (!source) {
+            return;
+        }
+
+        size_t layoutSize = 0;
+        const AudioChannelLayout *layout =
+            CMAudioFormatDescriptionGetChannelLayout(format, &layoutSize);
+        uint32_t layoutTag = 0;
+        if (layout && layoutSize >= sizeof(AudioChannelLayout)) {
+            layoutTag = layout->mChannelLayoutTag;
+        }
+        NSMutableData *formatKey = [NSMutableData dataWithBytes:asbd length:sizeof(*asbd)];
+        [formatKey appendBytes:&layoutTag length:sizeof(layoutTag)];
+        if (!source.converter || !source.inputFormat || ![source.formatKey isEqualToData:formatKey]) {
+            AVAudioFormat *inputFormat = [[AVAudioFormat alloc] initWithStreamDescription:asbd];
+            if (!inputFormat) {
+                return;
+            }
+            AVAudioConverter *converter = [[AVAudioConverter alloc] initFromFormat:inputFormat
+                                                                          toFormat:_pcmFormat];
+            if (!converter) {
+                if (getenv("LEGEND_DEBUG")) {
+                    fprintf(stderr, "legend: live audio converter unavailable (%u Hz, %u ch)\n",
+                            (unsigned)asbd->mSampleRate, (unsigned)asbd->mChannelsPerFrame);
+                }
+                return;
+            }
+            source.inputFormat = inputFormat;
+            source.converter = converter;
+            source.formatKey = formatKey;
+        }
+        AVAudioConverter *converter = source.converter;
+        AVAudioFormat *inputFormat = source.inputFormat;
+
+        AVAudioFrameCount inputFrames = (AVAudioFrameCount)MIN(sampleCount, (CMItemCount)UINT32_MAX);
+        AVAudioPCMBuffer *input = [[AVAudioPCMBuffer alloc] initWithPCMFormat:inputFormat
+                                                               frameCapacity:inputFrames];
+        if (!input) {
+            return;
+        }
+        input.frameLength = inputFrames;
+
+        // Ask CoreMedia for the exact AudioBufferList size first. Passing a
+        // larger buffer can still return ArrayTooSmall on some sample buffers.
+        size_t needed = 0;
+        CMSampleBufferGetAudioBufferListWithRetainedBlockBuffer(
+            sampleBuffer,
+            &needed,
+            NULL,
+            0,
+            NULL,
+            NULL,
+            kCMSampleBufferFlag_AudioBufferList_Assure16ByteAlignment,
+            NULL);
+        if (needed < sizeof(AudioBufferList)) {
+            needed = sizeof(AudioBufferList) + sizeof(AudioBuffer) * 8;
+        }
+        AudioBufferList *abl = (AudioBufferList *)calloc(1, needed);
+        if (!abl) {
+            return;
+        }
+        CMBlockBufferRef block = NULL;
+        OSStatus copyStatus = CMSampleBufferGetAudioBufferListWithRetainedBlockBuffer(
+            sampleBuffer,
+            NULL,
+            abl,
+            needed,
+            kCFAllocatorDefault,
+            kCFAllocatorDefault,
+            kCMSampleBufferFlag_AudioBufferList_Assure16ByteAlignment,
+            &block);
+        if (copyStatus != noErr) {
+            if (getenv("LEGEND_DEBUG")) {
+                fprintf(stderr, "legend: live audio buffer list failed (%d) size=%zu\n",
+                        (int)copyStatus, needed);
+            }
+            free(abl);
+            if (block) {
+                CFRelease(block);
+            }
+            return;
+        }
+        AudioBufferList *destination = input.mutableAudioBufferList;
+        UInt32 bufferCount = MIN(abl->mNumberBuffers, destination->mNumberBuffers);
+        for (UInt32 index = 0; index < bufferCount; index++) {
+            UInt32 bytes = MIN(abl->mBuffers[index].mDataByteSize, destination->mBuffers[index].mDataByteSize);
+            if (abl->mBuffers[index].mData && destination->mBuffers[index].mData && bytes > 0) {
+                memcpy(destination->mBuffers[index].mData, abl->mBuffers[index].mData, bytes);
+            }
+        }
+        if (block) {
+            CFRelease(block);
+        }
+        free(abl);
+
+        AVAudioFrameCount capacity =
+            (AVAudioFrameCount)ceil((double)inputFrames * 48000.0 / asbd->mSampleRate) + 256;
+        AVAudioPCMBuffer *converted = [[AVAudioPCMBuffer alloc] initWithPCMFormat:_pcmFormat
+                                                                    frameCapacity:capacity];
+        if (!converted) {
+            return;
+        }
+        __block BOOL supplied = NO;
+        NSError *convertError = nil;
+        AVAudioConverterOutputStatus convertStatus =
+            [converter convertToBuffer:converted
+                                 error:&convertError
+                      withInputFromBlock:^AVAudioBuffer *(AVAudioPacketCount inNumberOfPackets,
+                                                          AVAudioConverterInputStatus *outStatus) {
+                          if (supplied) {
+                              *outStatus = AVAudioConverterInputStatus_NoDataNow;
+                              return nil;
+                          }
+                          supplied = YES;
+                          *outStatus = AVAudioConverterInputStatus_HaveData;
+                          return input;
+                      }];
+        if (convertStatus == AVAudioConverterOutputStatus_Error) {
+            if (getenv("LEGEND_DEBUG")) {
+                fprintf(stderr, "legend: live audio conversion failed: %s\n",
+                        (convertError.localizedDescription ?: @"unknown").UTF8String);
+            }
+            [converter reset];
+            source.nextFrame = INT64_MIN;
+            return;
+        }
+        int64_t frames = (int64_t)converted.frameLength;
+
+        if (!_originSet) {
+            _originSeconds = ptsSeconds;
+            _originSet = YES;
+            _outFrame = 0;
+            _mixStart = 0;
+            _mixBuffer.length = 0;
+        }
+        int64_t ptsAbs = (int64_t)llround((ptsSeconds - _originSeconds) * 48000.0);
+        int64_t absStart = ptsAbs;
+        if (source.nextFrame != INT64_MIN) {
+            int64_t drift = ptsAbs - source.nextFrame;
+            if (drift > 4800 || drift < -4800) {
+                // A pause, device restart, or timestamp jump. Start a new
+                // segment at the source's real position.
+                absStart = ptsAbs;
+                [converter reset];
+            } else {
+                absStart = source.nextFrame;
+            }
+        }
+        if (absStart < 0) {
+            absStart = 0;
+        }
+        // A jump of more than 100 ms in the future is a discontinuity (pause or
+        // recovery). Skip the silent gap rather than encoding minutes of it.
+        if (absStart > _outFrame + 4800) {
+            _outFrame = absStart;
+        }
+        [self trimMixLocked];
+
+        if (frames > 0) {
+            int64_t skip = 0;
+            if (absStart < _mixStart) {
+                skip = _mixStart - absStart;
+            }
+            if (skip < frames) {
+                int64_t absEnd = absStart + frames;
+                int64_t neededFrames = absEnd - _mixStart;
+                int64_t haveFrames = (int64_t)(_mixBuffer.length / (2 * sizeof(float)));
+                if (neededFrames > haveFrames) {
+                    NSUInteger oldLength = _mixBuffer.length;
+                    [_mixBuffer increaseLengthBy:(NSUInteger)(neededFrames - haveFrames) * 2 * sizeof(float)];
+                    memset((uint8_t *)_mixBuffer.mutableBytes + oldLength, 0,
+                           _mixBuffer.length - oldLength);
+                }
+                float *mix = (float *)_mixBuffer.mutableBytes;
+                const float *left = converted.floatChannelData[0];
+                const float *right = converted.floatChannelData[1];
+                for (int64_t index = skip; index < frames; index++) {
+                    int64_t frame = absStart + index - _mixStart;
+                    if (frame < 0) {
+                        continue;
+                    }
+                    mix[frame * 2] += left[index];
+                    mix[frame * 2 + 1] += right[index];
+                }
+                if (absEnd > source.dataThrough) {
+                    source.dataThrough = absEnd;
+                }
+            }
+        }
+        source.nextFrame = absStart + MAX(frames,
+            (int64_t)llround((double)inputFrames * 48000.0 / asbd->mSampleRate));
+        source.lastIngest = [NSProcessInfo processInfo].systemUptime;
+        [self encodeReadyLocked];
+    }
+}
+
+- (void)invalidate {
+    @synchronized(self) {
+        _sink = NULL;
+        _sinkContext = NULL;
+        _invalidating = YES;
+        _encoder = nil;
+        _mixBuffer = nil;
+        self.systemSource = nil;
+        self.micSource = nil;
+    }
+}
+
+@end
+
 API_AVAILABLE(macos(12.3))
 @interface LegendRecorder : NSObject <SCStreamOutput, SCStreamDelegate, AVCaptureAudioDataOutputSampleBufferDelegate>
 @property (nonatomic, assign) LRState state;
+@property (nonatomic, strong) LegendStreamEncoder *streamEncoder;
+@property (nonatomic, strong) LegendStreamAudio *streamAudio;
 @property (nonatomic, strong) SCStream *stream;
 @property (nonatomic, strong) AVAssetWriter *writer;
 @property (nonatomic, strong) AVAssetWriterInput *videoInput;
@@ -813,6 +1901,7 @@ API_AVAILABLE(macos(12.3))
 @property (nonatomic, assign) BOOL captureMicrophone;
 @property (nonatomic, assign) BOOL includeCursor;
 @property (nonatomic, assign) BOOL excludeOwnWindows;
+@property (nonatomic, assign) BOOL lowImpact;
 @property (nonatomic, assign) int hardwareMode;
 @property (nonatomic, assign) BOOL paused;
 @property (nonatomic, assign) BOOL sessionStarted;
@@ -846,13 +1935,22 @@ API_AVAILABLE(macos(12.3))
 
 @implementation LegendRecorder
 
+/// Capture callbacks run on these queues. Balanced recordings use
+/// user-initiated scheduling so frames stay on time; low-impact recordings
+/// use utility scheduling so other apps keep priority on busy Macs.
+- (void)createQueuesForLowImpact:(BOOL)lowImpact {
+    dispatch_qos_class_t qos = lowImpact ? QOS_CLASS_UTILITY : QOS_CLASS_USER_INITIATED;
+    dispatch_queue_attr_t attr = dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, qos, 0);
+    self.videoQueue = dispatch_queue_create("so.legend.recorder.video", attr);
+    self.audioQueue = dispatch_queue_create("so.legend.recorder.audio", attr);
+    self.micQueue = dispatch_queue_create("so.legend.recorder.mic", attr);
+}
+
 - (instancetype)init {
     self = [super init];
     if (self) {
         _state = LRStateIdle;
-        _videoQueue = dispatch_queue_create("so.legend.recorder.video", DISPATCH_QUEUE_SERIAL);
-        _audioQueue = dispatch_queue_create("so.legend.recorder.audio", DISPATCH_QUEUE_SERIAL);
-        _micQueue = dispatch_queue_create("so.legend.recorder.mic", DISPATCH_QUEUE_SERIAL);
+        [self createQueuesForLowImpact:NO];
         _lastVideoPts = kCMTimeInvalid;
         _sessionStart = kCMTimeInvalid;
         _finishing = NO;
@@ -861,6 +1959,9 @@ API_AVAILABLE(macos(12.3))
 }
 
 - (void)dealloc {
+    legend_end_recording_activity();
+    [_streamEncoder invalidate];
+    [_streamAudio invalidate];
     if (_paceTimer) {
         dispatch_source_cancel(_paceTimer);
     }
@@ -884,7 +1985,8 @@ API_AVAILABLE(macos(12.3))
             microphone:(NSString *)microphoneUID
                bitrate:(uint32_t)bitrate
           includeCursor:(BOOL)includeCursor
-       excludeOwnWindows:(BOOL)excludeOwnWindows {
+       excludeOwnWindows:(BOOL)excludeOwnWindows
+             lowImpact:(BOOL)lowImpact {
     if (path.length == 0 || codec.length == 0) {
         [self failWithMessage:@"Invalid recording parameters."];
         return -4;
@@ -932,6 +2034,7 @@ API_AVAILABLE(macos(12.3))
         self.bitrate = bitrate;
         self.includeCursor = includeCursor;
         self.excludeOwnWindows = excludeOwnWindows;
+        self.lowImpact = lowImpact;
         _paused = NO;
         self.sessionStarted = NO;
         self.sessionEnded = NO;
@@ -964,12 +2067,17 @@ API_AVAILABLE(macos(12.3))
         self.state = LRStatePreparing;
     }
     uint64_t generation = self.generation;
+    [self createQueuesForLowImpact:lowImpact];
 
     if (self.captureMicrophone &&
         [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio] != AVAuthorizationStatusAuthorized) {
         [self failWithMessage:@"Microphone access is not granted. Allow Legend in System Settings → Privacy & Security → Microphone."];
         return -3;
     }
+
+    // Tell macOS this is active recording work (balanced: user-initiated,
+    // low impact: utility) and keep the Mac awake until the session ends.
+    legend_begin_recording_activity(lowImpact ? 1 : 0);
 
     [SCShareableContent getShareableContentExcludingDesktopWindows:NO
                                              onScreenWindowsOnly:YES
@@ -1023,7 +2131,13 @@ API_AVAILABLE(macos(12.3))
         // 4K and below, where it absorbs encoder jitter, but cap 8K at three
         // buffers so capture does not exhaust memory and start swapping.
         uint64_t queuedFrameBytes = (uint64_t)self.outWidth * (uint64_t)self.outHeight * 4ull;
-        configuration.queueDepth = queuedFrameBytes > 64ull * 1024ull * 1024ull ? 3 : 6;
+        if (self.lowImpact) {
+            // A short queue uses less memory and lets the capture finish drain
+            // faster; changed frames still arrive at the requested rate.
+            configuration.queueDepth = 3;
+        } else {
+            configuration.queueDepth = queuedFrameBytes > 64ull * 1024ull * 1024ull ? 3 : 6;
+        }
         configuration.showsCursor = self.includeCursor;
         // Without this, a lower output resolution crops the display/window
         // instead of scaling it. Window capture already set it explicitly.
@@ -1349,7 +2463,10 @@ API_AVAILABLE(macos(12.3))
 - (void)startFramePacer {
     [self stopFramePacer];
     uint32_t fps = self.fps;
-    if (fps == 0) {
+    if (fps == 0 || self.lowImpact) {
+        // Low-impact mode appends only frames ScreenCaptureKit reports when
+        // the screen changes. Static screens do no duplicate encoding work,
+        // and the MP4 stays valid at a variable frame rate.
         return;
     }
 
@@ -1410,6 +2527,7 @@ API_AVAILABLE(macos(12.3))
         if ([self.adaptor appendPixelBuffer:self.lastPixelBuffer withPresentationTime:next]) {
             self.framesAppended += 1;
             self.lastVideoPts = next;
+            [self.streamEncoder encodePixelBuffer:self.lastPixelBuffer atPTS:next];
         } else {
             self.framesDropped += 1;
             if (!self.errorMessage) {
@@ -1479,11 +2597,23 @@ API_AVAILABLE(macos(12.3))
             presentationTime,
             CMTimeMakeWithSeconds(self.totalPausedSeconds, 1000000000));
 
-        if (CMTIME_IS_VALID(self.lastVideoPts) && CMTimeCompare(adjusted, self.lastVideoPts) <= 0) {
-            // Real content that arrives slightly behind a paced duplicate must
-            // still be encoded: shift it forward instead of discarding it.
-            adjusted = CMTimeAdd(self.lastVideoPts,
-                                 CMTimeMake(1, (int32_t)self.fps));
+        // Always keep the newest image so the frame pacer duplicates current
+        // content even when this sample is not encoded.
+        CVPixelBufferRetain(samplePixelBuffer);
+        CVPixelBufferRelease(self.lastPixelBuffer);
+        self.lastPixelBuffer = samplePixelBuffer;
+
+        // Cap real content at the requested frame rate. ScreenCaptureKit can
+        // deliver at display refresh (for example 60 Hz) while recording at
+        // 30 FPS; dropping near-duplicates keeps the MP4 cadence correct and
+        // avoids extra live-encoder work. The frame pacer fills idle gaps.
+        if (CMTIME_IS_VALID(self.lastVideoPts)) {
+            CMTime interval = CMTimeMake(1, (int32_t)self.fps);
+            CMTime minGap = CMTimeMultiplyByFloat64(interval, 0.72);
+            CMTime earliest = CMTimeAdd(self.lastVideoPts, minGap);
+            if (CMTimeCompare(adjusted, earliest) < 0) {
+                return;
+            }
         }
 
         if (!self.videoInput.readyForMoreMediaData) {
@@ -1498,9 +2628,7 @@ API_AVAILABLE(macos(12.3))
         if ([self.adaptor appendPixelBuffer:samplePixelBuffer withPresentationTime:adjusted]) {
             self.framesAppended += 1;
             self.lastVideoPts = adjusted;
-            CVPixelBufferRetain(samplePixelBuffer);
-            CVPixelBufferRelease(self.lastPixelBuffer);
-            self.lastPixelBuffer = samplePixelBuffer;
+            [self.streamEncoder encodePixelBuffer:samplePixelBuffer atPTS:adjusted];
         } else {
             self.framesDropped += 1;
             if (!self.errorMessage) {
@@ -1528,20 +2656,25 @@ API_AVAILABLE(macos(12.3))
         if (![self beginSessionIfNeededAt:presentationTime]) {
             return;
         }
-        if (!self.systemAudioInput.readyForMoreMediaData) {
-            return;
-        }
 
         CMTime offset = CMTimeMakeWithSeconds(self.totalPausedSeconds, 1000000000);
         CMSampleBufferRef adjusted = LegendRetimedSampleBuffer(sampleBuffer, offset);
         if (!adjusted) {
             return;
         }
-        BOOL appended = [self.systemAudioInput appendSampleBuffer:adjusted];
-        CFRelease(adjusted);
-        if (appended) {
-            self.audioFrames += (uint64_t)CMSampleBufferGetNumSamples(sampleBuffer);
+        // Feed the live mixer independently of the MP4 writer so slow disk
+        // I/O never delays or silences the live audio track.
+        LegendStreamAudio *streamAudio = self.streamAudio;
+        if (streamAudio) {
+            [streamAudio ingestSampleBuffer:adjusted sourceIndex:0];
         }
+        if (self.systemAudioInput.readyForMoreMediaData) {
+            BOOL appended = [self.systemAudioInput appendSampleBuffer:adjusted];
+            if (appended) {
+                self.audioFrames += (uint64_t)CMSampleBufferGetNumSamples(sampleBuffer);
+            }
+        }
+        CFRelease(adjusted);
     }
 }
 
@@ -1558,20 +2691,23 @@ API_AVAILABLE(macos(12.3))
         if (![self beginSessionIfNeededAt:presentationTime]) {
             return;
         }
-        if (!self.micInput.readyForMoreMediaData) {
-            return;
-        }
 
         CMTime offset = CMTimeMakeWithSeconds(self.totalPausedSeconds, 1000000000);
         CMSampleBufferRef adjusted = LegendRetimedSampleBuffer(sampleBuffer, offset);
         if (!adjusted) {
             return;
         }
-        BOOL appended = [self.micInput appendSampleBuffer:adjusted];
-        CFRelease(adjusted);
-        if (appended) {
-            self.audioFrames += (uint64_t)CMSampleBufferGetNumSamples(sampleBuffer);
+        LegendStreamAudio *streamAudio = self.streamAudio;
+        if (streamAudio) {
+            [streamAudio ingestSampleBuffer:adjusted sourceIndex:1];
         }
+        if (self.micInput.readyForMoreMediaData) {
+            BOOL appended = [self.micInput appendSampleBuffer:adjusted];
+            if (appended) {
+                self.audioFrames += (uint64_t)CMSampleBufferGetNumSamples(sampleBuffer);
+            }
+        }
+        CFRelease(adjusted);
     }
 }
 
@@ -1691,6 +2827,9 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
 }
 
 - (void)finishWriter {
+    legend_end_recording_activity();
+    [self.streamEncoder invalidate];
+    [self.streamAudio invalidate];
     [self stopFramePacer];
     [self endWriterSessionIfNeeded];
     @synchronized(self) {
@@ -1785,6 +2924,9 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
 }
 
 - (void)failWithMessage:(NSString *)message {
+    legend_end_recording_activity();
+    [self.streamEncoder invalidate];
+    [self.streamAudio invalidate];
     [self stopFramePacer];
     AVCaptureSession *micSession = nil;
     SCStream *stream = nil;
@@ -1875,7 +3017,124 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     return [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] ?: @"{}";
 }
 
+- (int)configureStreamWithWidth:(uint32_t)width
+                         height:(uint32_t)height
+                            fps:(uint32_t)fps
+                        bitrate:(uint32_t)bitrate
+                                   keyframeInterval:(uint32_t)keyframeIntervalSecs
+                           hardware:(int)hardwareMode
+                  audioBitrate:(uint32_t)audioBitrate
+                        context:(void *)context
+                           sink:(LegendStreamSink)sink {
+    if (!sink || !context || width < 16 || height < 16 || width > 8192 || height > 8192 ||
+        (width % 2) != 0 || (height % 2) != 0 || fps == 0 || fps > 240 || bitrate == 0 ||
+        keyframeIntervalSecs < 1 || keyframeIntervalSecs > 10 ||
+        (audioBitrate != 0 && (audioBitrate < 32000 || audioBitrate > 320000))) {
+        return -4;
+    }
+    @synchronized(self) {
+        if (self.state == LRStatePreparing || self.state == LRStateRecording ||
+            self.state == LRStatePaused || self.state == LRStateFinalizing) {
+            return -2;
+        }
+    }
+    [self.streamEncoder invalidate];
+    [self.streamAudio invalidate];
+    self.streamEncoder = nil;
+    self.streamAudio = nil;
+    LegendStreamEncoder *encoder = [[LegendStreamEncoder alloc] initWithWidth:width
+                                                                       height:height
+                                                                          fps:fps
+                                                                      bitrate:bitrate
+                                                           keyframeInterval:keyframeIntervalSecs
+                                                                     hardware:hardwareMode
+                                                                      context:context
+                                                                         sink:sink];
+    if (!encoder) {
+        return -6;
+    }
+    LegendStreamAudio *audio = nil;
+    if (audioBitrate > 0) {
+        audio = [[LegendStreamAudio alloc] initWithBitrate:audioBitrate context:context sink:sink];
+        if (!audio) {
+            [encoder invalidate];
+            return -7;
+        }
+    }
+    @synchronized(self) {
+        self.streamEncoder = encoder;
+        self.streamAudio = audio;
+    }
+    return 0;
+}
+
+- (void)requestStreamKeyframe {
+    [self.streamEncoder requestKeyframe];
+}
+
+- (int)setStreamBitrate:(uint32_t)bitrateBps {
+    if (bitrateBps < 200000 || bitrateBps > 200000000) {
+        return -4;
+    }
+    LegendStreamEncoder *encoder = nil;
+    @synchronized(self) {
+        encoder = self.streamEncoder;
+    }
+    if (!encoder) {
+        return -1;
+    }
+    return [encoder setAverageBitrate:bitrateBps] ? 0 : -1;
+}
+
+- (int)setStreamFps:(uint32_t)fps {
+    if (fps < 5 || fps > 60) {
+        return -4;
+    }
+    LegendStreamEncoder *encoder = nil;
+    @synchronized(self) {
+        encoder = self.streamEncoder;
+    }
+    if (!encoder) {
+        return -1;
+    }
+    return [encoder setFpsCap:fps] ? 0 : -1;
+}
+
+- (int)clearStream {
+    @synchronized(self) {
+        if (self.state == LRStatePreparing || self.state == LRStateRecording ||
+            self.state == LRStatePaused || self.state == LRStateFinalizing) {
+            return -2;
+        }
+    }
+    [self.streamEncoder invalidate];
+    [self.streamAudio invalidate];
+    @synchronized(self) {
+        self.streamEncoder = nil;
+        self.streamAudio = nil;
+    }
+    return 0;
+}
+
+/// Stop the live encoders while a recording keeps writing the local MP4.
+/// Detach them under the recorder lock, then invalidate outside it so drain
+/// callbacks can finish without a lock cycle.
+- (int)suspendStream {
+    LegendStreamEncoder *encoder = nil;
+    LegendStreamAudio *audio = nil;
+    @synchronized(self) {
+        encoder = self.streamEncoder;
+        audio = self.streamAudio;
+        self.streamEncoder = nil;
+        self.streamAudio = nil;
+    }
+    [encoder invalidate];
+    [audio invalidate];
+    return 0;
+}
+
 - (void)prepareForFree {
+    legend_end_recording_activity();
     BOOL active = NO;
     @synchronized(self) {
         active = (self.state == LRStatePreparing || self.state == LRStateRecording ||
@@ -1884,6 +3143,10 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     if (active) {
         [self stop];
     }
+    [self.streamEncoder invalidate];
+    [self.streamAudio invalidate];
+    self.streamEncoder = nil;
+    self.streamAudio = nil;
 }
 
 @end
@@ -1915,7 +3178,8 @@ int legend_recorder_start(void *handle,
                           const char *microphone_uid,
                           uint32_t bitrate_bps,
                           int include_cursor,
-                          int exclude_legend_windows) {
+                          int exclude_legend_windows,
+                          int low_impact) {
     if (!handle) {
         return -1;
     }
@@ -1940,7 +3204,8 @@ int legend_recorder_start(void *handle,
                         microphone:microphoneString
                            bitrate:bitrate_bps
                       includeCursor:include_cursor != 0
-                   excludeOwnWindows:exclude_legend_windows != 0];
+                   excludeOwnWindows:exclude_legend_windows != 0
+                         lowImpact:low_impact != 0];
 }
 
 void legend_recorder_set_paused(void *handle, int paused) {
@@ -1981,4 +3246,69 @@ char *legend_recorder_snapshot_json(void *handle) {
         }
         return strdup(json.UTF8String);
     }
+}
+
+int legend_recorder_configure_stream(void *handle,
+                                     uint32_t width,
+                                     uint32_t height,
+                                     uint32_t fps,
+                                     uint32_t bitrate_bps,
+                                     uint32_t keyframe_interval_secs,
+                                     int hardware_mode,
+                                     uint32_t audio_bitrate_bps,
+                                     void *context,
+                                     LegendStreamSink sink) {
+    if (!handle) {
+        return -1;
+    }
+    LegendRecorder *recorder = (__bridge LegendRecorder *)handle;
+    return [recorder configureStreamWithWidth:width
+                                      height:height
+                                         fps:fps
+                                     bitrate:bitrate_bps
+                            keyframeInterval:keyframe_interval_secs
+                                    hardware:hardware_mode
+                               audioBitrate:audio_bitrate_bps
+                                     context:context
+                                        sink:sink];
+}
+
+void legend_recorder_request_keyframe(void *handle) {
+    if (!handle) {
+        return;
+    }
+    LegendRecorder *recorder = (__bridge LegendRecorder *)handle;
+    [recorder requestStreamKeyframe];
+}
+
+int legend_recorder_set_stream_bitrate(void *handle, uint32_t bitrate_bps) {
+    if (!handle) {
+        return -1;
+    }
+    LegendRecorder *recorder = (__bridge LegendRecorder *)handle;
+    return [recorder setStreamBitrate:bitrate_bps];
+}
+
+int legend_recorder_set_stream_fps(void *handle, uint32_t fps) {
+    if (!handle) {
+        return -1;
+    }
+    LegendRecorder *recorder = (__bridge LegendRecorder *)handle;
+    return [recorder setStreamFps:fps];
+}
+
+int legend_recorder_clear_stream(void *handle) {
+    if (!handle) {
+        return -1;
+    }
+        LegendRecorder *recorder = (__bridge LegendRecorder *)handle;
+    return [recorder clearStream];
+}
+
+int legend_recorder_suspend_stream(void *handle) {
+    if (!handle) {
+        return -1;
+    }
+    LegendRecorder *recorder = (__bridge LegendRecorder *)handle;
+    return [recorder suspendStream];
 }
