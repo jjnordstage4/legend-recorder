@@ -94,6 +94,53 @@ yet.
   scope, test evidence, and open work (SRT, WHIP/WebRTC, non-macOS platforms,
   public-ingest tests).
 
+## Compact window, Frame Guard, and new tools (unreleased)
+
+After the 0.1.0 release, `main` also has a smaller, faster desktop shell and a
+system-load guard:
+
+- **340×520 setup window** (340×548 with the title bar), down from 460×740.
+  Tabs: **Capture**, **Audio**, **Video**, **Output**, **Guard**, **About**, plus
+  the gear **Settings** panel. A live meter strip (CPU, GPU, RAM, thermal) is
+  visible under the tabs. The recording dashboard and HUD were rebuilt for the
+  small window; the HUD is **312×58**.
+- **Frame Guard** (Guard tab, on by default): lowers the capture frame-rate cap
+  in steps while the Mac is under load, so recording does not starve other apps
+  of CPU or GPU time. A new C probe in `crates/legend-sysguard` reads aggregate
+  CPU busy ticks (Mach), GPU utilization via IOKit `PerformanceStatistics`
+  (`IOAccelerator` / `AGXAccelerator`), and memory use; the existing Swift
+  helper adds thermal state and Low Power Mode. When CPU or GPU stays at 80%
+  or more for 1.5 s, thermal pressure is serious/critical, or Low Power Mode
+  is on, the capture FPS cap steps down 25% (at most once every 2 s) to no
+  less than `max(5, round(target/3))`. After 6 s at or below 55% CPU and GPU,
+  nominal/fair thermal, and no Low Power Mode, it steps back up by ×1.34
+  toward the requested FPS. The change goes through the native
+  `legend_recorder_set_capture_fps` (stream `minimumFrameInterval`, pacer, and
+  frame gate), never the MP4 timeline. The dashboard and Guard tab show a
+  "Frame Guard yielding" strip while the cap is reduced. The Guard tab also
+  explains the policy, shows CPU/GPU/RAM/thermal gauges, and lets you turn the
+  guard off.
+- **Global hotkeys** (Carbon `RegisterEventHotKey`, work while another app is
+  focused): **⌥⌘R** starts or stops recording and **⌥⌘P** pauses or resumes.
+  The key handler only sets an atomic flag; the UI timer runs the same
+  validated start/stop paths as the buttons.
+- **Auto-stop timer** (**Output**): stop and finalize a recording after 1–1440
+  minutes; 0 turns it off. The completion notice says that auto-stop ended the
+  recording.
+- **Pin window** (**Settings**): keep the small setup window above other
+  windows.
+- **Faster idle loop**: when no recording is active and the session state has
+  not changed, the desktop timer skips `session.poll()` and UI writes and only
+  refreshes the meters at 1 Hz; meter values are written to Slint only when a
+  displayed value changes.
+- **Live load governor uses CPU and GPU**: `legend-live` now samples through
+  `legend-sysguard::LoadSampler`, and the busy fraction is the higher of CPU
+  and GPU load. The live status line also shows GPU load.
+- **Languages**: Rust, Slint, Objective-C, Swift, C (the new load probe), Python
+  (`scripts/doctor.py`), and shell. `python3 scripts/doctor.py` checks the
+  toolchain, counts source languages, and inspects `dist/Legend.app` (version,
+  size, architecture, signature).
+
 ## What's new in 0.1
 
 - **In-app updates.** Legend asks GitHub for the latest release at launch (or
@@ -135,15 +182,17 @@ yet.
 | Automatic (up to 600 Mbps) or manual bitrate | Working |
 | System audio + microphone tracks | Working on macOS 13+ |
 | Pause / resume with timestamp correction | Implemented; verified by a manual probe, not headless CI |
-| 460×740 Slint setup window | Working; light interface |
-| Floating always-on-top recording HUD | Working at 360×72, light, with live frame stats; hidden from capture by default |
+| 340×520 Slint setup window | Working; light interface with six tabs (Capture, Audio, Video, Output, Guard, About) plus Settings; checked in debug-build screenshots |
+| Floating always-on-top recording HUD | Working at 312×58, light, with live frame stats and a Frame Guard strip; hidden from capture by default |
+| Frame Guard (C + Rust sysguard) | Implemented: C CPU/GPU/memory probe, thermal and Low Power inputs, step-down/restore policy with unit tests; not yet measured in a real overloaded recording |
+| Global hotkeys (⌥⌘R, ⌥⌘P), auto-stop timer, pinned window | Implemented; registration tested in a native unit test; key presses, auto-stop, and toggles were not exercised by hand on this machine |
 | In-app update check | Working: GitHub release check, release notes, verified DMG download |
-| Live streaming (RTMP/RTMPS, H.264 + AAC, presets, adaptive bitrate, load governor) | Unreleased: desktop Output tab and CLI; tested against a local ingest server; desktop UI checked in screenshots, not clicked through with a pointer |
+| Live streaming (RTMP/RTMPS, H.264 + AAC, presets, adaptive bitrate, GPU-aware load governor) | Unreleased: desktop Output tab and CLI; tested against a local ingest server; desktop UI checked in screenshots, not clicked through with a pointer |
 | Low-impact performance mode + Swift native layer | Working: variable-frame-rate low-impact capture, background-friendly scheduling, Swift Keychain/power APIs; tests pass |
 | Headless CLI | Working on macOS |
 | Custom DMG installer | Working: branded 800×508 Finder window, app + Applications target, custom icons, checksum |
 | macOS CI (Intel + Apple Silicon) | Workflow added in this audit and YAML-validated locally; not executed on GitHub here, and it does not exercise TCC recording |
-| Camera, screenshots, editor, hotkeys, crash recovery | Not implemented yet |
+| Camera, screenshots, editor, crash recovery | Not implemented yet |
 
 The released macOS package is **x86_64** and targets **macOS 12.3+**. It runs
 natively on Intel and under Rosetta 2 on Apple Silicon. The macOS CI workflow
@@ -184,17 +233,36 @@ the macOS 12.0–12.2 compatibility path remain release work.
 - Hardware-preferred and hardware-required modes. Hardware-required fails
   instead of silently using software.
 - Independent system-audio and microphone AAC tracks.
-- A light, clean layout: a compact header with a status dot, underline tabs
-  (Capture, Audio, Video, Output, About), grouped white panels, and a fixed
-  footer with the preflight summary and Start button. While recording, a light
-  dashboard shows the timer, live status, FPS/frames/dropped/skipped counters,
-  and a bottom bar with Pause and Stop. Dark mode was removed.
-- A frameless, rounded, always-on-top 360×72 light HUD that can be dragged
+- A compact 340×520 light layout: header with status dot, underline tabs
+  (Capture, Audio, Video, Output, Guard, About), a live CPU/GPU/RAM/thermal
+  meter strip, grouped white panels, and a fixed footer with the preflight
+  summary and Start button. While recording, a centered dashboard shows the
+  timer, live status, a Frame Guard strip when the guard is yielding,
+  FPS/frames/dropped/skipped counters, Stop live stream, and Pause/Stop.
+  Dark mode was removed.
+- A frameless, rounded, always-on-top 312×58 light HUD that can be dragged
   anywhere by its bar. It shows elapsed time, state, FPS, frames, dropped and
-  skipped frames, with pause/resume and stop so the setup window can stay out of
-  the way.
-- A gear Settings panel with HUD privacy, open-video and reveal-in-Finder
-  switches, updates, plus a one-click maximum-quality setup.
+  skipped frames, live state, the Frame Guard strip, and pause/resume and stop
+  so the setup window can stay out of the way.
+- A gear Settings panel with HUD privacy, pin-window, open-video and
+  reveal-in-Finder switches, updates, plus a one-click maximum-quality setup.
+- **Frame Guard** (Guard tab, on by default) watches CPU load, GPU utilization,
+  memory, thermal state, and Low Power Mode. It steps the capture FPS cap down
+  by 25% while CPU or GPU stays at 80% or more, the Mac is under serious or
+  critical thermal pressure, or Low Power Mode is on, with a floor of
+  `max(5, round(target/3))` and at least 2 s between steps. After 6 s calm it
+  steps back up by ×1.34 toward the requested FPS. The Guard tab shows gauges,
+  the current policy, live readings, and an on/off switch. The live load
+  governor uses the higher of CPU and GPU load.
+- **Global hotkeys:** ⌥⌘R starts or stops recording and ⌥⌘P pauses or resumes,
+  from any app. No Accessibility permission is needed (Carbon hotkeys).
+- **Auto-stop:** Output → Auto-stop after sets a 1–1440 minute limit (0 is off).
+  The recording stops and finalizes at the limit and the notice says so.
+- **Pin window:** Settings → Keep window on top keeps the compact window above
+  other windows.
+- **Python doctor:** `python3 scripts/doctor.py` reports the host, toolchain,
+  source languages and line counts, and the release bundle size, architecture,
+  and signature status.
 - A Settings → Updates panel that checks GitHub at launch or on demand, shows
   release notes, and downloads the DMG only on request. Automatic checks can be
   turned off; downloads are checked against the published SHA-256 before the
@@ -430,11 +498,13 @@ crates/
   legend-platform-macos/  Safe Rust wrapper + Objective-C capture shim + Swift Keychain/power helper
   legend-update/          GitHub release check, version compare, verified DMG download
   legend-live/            RTMP/RTMPS client, FLV tags, bounded queue, reconnect session, test ingest server
+  legend-sysguard/        C probe (Mach CPU ticks, IOKit GPU use, memory) + Rust LoadSampler and FrameGuard
 packaging/macos/          Info.plist and bundle metadata
 packaging/dmg/            Installer artwork sources and rendered Finder background
 Resources/                App icon source, rounded master, PNG, and compiled .icns
 scripts/build-app.sh      Assembles Legend.app
 scripts/build-dmg.sh      Builds, lays out, signs, verifies, and checksums the DMG
+scripts/doctor.py         Python stdlib report: host, toolchain, languages, bundle, signature
 .github/workflows/macos.yml    Intel + Apple Silicon tests, bundle build, metadata, and signature
 LICENSING.md               App and Slint licensing status
 PRIVACY.md                 Verified local data-handling description
@@ -504,13 +574,15 @@ system audio + microphone ──► LegendStreamAudio → StreamTap (bounded)
   queued video as a whole and waits for the next keyframe; audio keeps flowing
   while video waits for a keyframe, and drops oldest packets only if audio
   alone exceeds the limits.
-- `LoadGovernor` (in `legend-live`) samples local CPU busy fractions from Mach
-  tick counters. CPU at 80% or more for 1 s, a dropped live frame, or a stalled
-  send lowers the live encoder frame-rate cap by 20% (at most once every
-  1.5 s, floor `max(15, cap/2)`) through `legend_recorder_set_stream_fps`,
+- `LoadGovernor` (in `legend-live`) samples local CPU and GPU busy fractions
+  through `legend-sysguard::LoadSampler` (C probe: Mach CPU ticks, IOKit GPU
+  `PerformanceStatistics`, memory) and uses the higher of CPU and GPU as the
+  busy fraction. CPU or GPU at 80% or more for 1 s, a dropped live frame, or a
+  stalled send lowers the live encoder frame-rate cap by 20% (at most once
+  every 1.5 s, floor `max(15, cap/2)`) through `legend_recorder_set_stream_fps`,
   which also updates the encoder keyframe interval. After 8 s at or below 60%
-  CPU the cap rises by 25% toward the configured live cap. The MP4 encoder and
-  all recording settings are unchanged.
+  busy the cap rises by 25% toward the configured live cap. The MP4 encoder
+  and all recording settings are unchanged.
 - The desktop recording view and HUD show live state (`LIVE`, reconnecting,
   failure), video/audio frame counts, bytes sent, and reconnects. A live failure
   is reported after the MP4 is saved and never cancels the recording.
@@ -531,7 +603,7 @@ display, ScreenCaptureKit, H.264 hardware encoder available.
 | Area, 320×240 at (40,30), 10 FPS, 2 s | 22 frames, 0 dropped, 0 skipped in the final rerun, 2.3 s, 33 KB |
 | Full display + system audio, 10 FPS, 2 s | 22 frames, 104,640 audio samples, 0.6 MB; finalized successfully (track layout was not ffprobe-checked) |
 | Full display + built-in microphone, 10 FPS, 1 s | 10 frames, 44,544 audio samples, 0.2 MB; finalized successfully (track layout was not ffprobe-checked) |
-| Workspace tests | 120 passed, 1 ignored (manual pause probe) with `cargo test --workspace`; `cargo clippy --workspace --all-targets -- -D warnings` passed |
+| Workspace tests | 125 passed, 1 ignored (manual pause probe) with `cargo test --workspace`; `cargo clippy --workspace --all-targets -- -D warnings` passed |
 | Window + area CLI paths | Exercised end-to-end against the live machine, including native area crop and independent-window capture |
 | Custom DMG installer | Built and `hdiutil verify` passed; see the release notes for the current artifact hash |
 | 1080p60 with frame pacer, 3 s | 182 frames in 3.15 s, 0 dropped; 58 FPS effective |
@@ -554,12 +626,14 @@ verification):
 | Release CLI build, video-only, 720p30, 4 Mbps | 5 s run: 171 video tags (1 sequence header, 3 keyframes), 170 frames sent, 0 drops, 1.64 MB; local MP4 5.2 s, 171 frames. 8 s reconnect run: 1 reconnect, 16 dropped, 198 frames sent, 200 tags across 2 connections (2 sequence headers, 4 keyframes), FLV decoded to 198 frames, local MP4 8.1 s, 215 frames; stream key absent from both logs |
 | Low-impact RTMP publish, 720p30, 4 Mbps H.264 + system audio, 128 kbps AAC, keyframe 1 s, 3 s (debug CLI) | 70 video tags (3 keyframes, 1 AVC sequence header) and 158 audio tags across 1 connection, 0 dropped at source; `legend-cli inspect`: 3.383 s MP4, H.264 1152×720, 70 frames, AAC 48 kHz stereo, 160 packets; ingest log confirms 3 keyframes at the 1 s interval; FFmpeg was not available in this pass |
 | RTMPS trust checks | Local test certificate authority in `legend-live` tests: trusted certificate accepted, untrusted certificate and wrong host rejected |
-| `legend-live` tests | 47 passed, including local RTMP/RTMPS server, certificate and wrong-host checks, rejected stream key, retry limit, bounded queue, audio flowing while video waits for a keyframe, load-governor step-down and recovery, CPU tick sampling, reconnect without overlapping publishers, AAC publish ordering, AAC config resend after reconnect, server probe without publishing, and no-reconnect failure after one attempt |
-| Swift native tests | 3 passed: performance snapshot has real CPU/memory values, recording activity begin/end is idempotent, Keychain round trip saves, updates, reads, and deletes an item in the login Keychain |
-| Workspace tests and lint | `cargo test --workspace`: 120 passed, 1 ignored (manual pause probe); `cargo clippy --workspace --all-targets -- -D warnings`: passed; `cargo fmt --all` and `git diff --check` clean |
+| `legend-live` tests | 45 passed, including local RTMP/RTMPS server, certificate and wrong-host checks, rejected stream key, retry limit, bounded queue, audio flowing while video waits for a keyframe, load-governor step-down and recovery (CPU/GPU busy fraction from `legend-sysguard`), reconnect without overlapping publishers, AAC publish ordering, AAC config resend after reconnect, server probe without publishing, and no-reconnect failure after one attempt |
+| `legend-sysguard` tests (new C + Rust crate) | 7 passed: live probe returns real CPU/GPU/memory values on this Mac, busy-fraction math and weight fallbacks, Frame Guard step-down, minimum FPS floor, recovery after calm, thermal/Low Power hold, and step interval |
+| Swift native tests + Carbon hotkeys (`legend-platform-macos`) | 4 passed: performance snapshot has real CPU/memory values, recording activity begin/end is idempotent, Keychain round trip saves, updates, reads, and deletes an item in the login Keychain, and global hotkey register/unregister works repeatedly |
+| Workspace tests and lint | `cargo test --workspace`: 125 passed, 1 ignored (manual pause probe); `cargo clippy --workspace --all-targets -- -D warnings`: passed; `cargo fmt --all` and `git diff --check` clean |
 | Live load governor, 24 s, debug CLI + full CPU stress (2026-12-20) | Live cap lowered 30 → 24 → 19 → 15 FPS under load, recovered to 19 FPS after calm (4 changes), 0 dropped, 0 reconnects; FLV audio started at 0 ms (1,134 audio frames), 439 video tags with 11 keyframes about 2 s apart even at 15 FPS; MP4 24.2 s, 1,322 frames, 0 dropped, 18 skipped, 1,161,600 audio samples; ingest saw 439 video tags and 1,135 audio tags |
-| Light UI, debug build (2026-12-20) | Capture, Audio, Video, Output (top and scrolled), About, Settings (top and bottom), static recording dashboard preview, and light HUD inspected in screenshots; controls not clicked through with a pointer |
-| Desktop build | Debug build passed; release app bundle rebuilt (optimized, ad-hoc signed, `codesign --verify --deep --strict` passed) and launched. The light ready screen, permission banner, and footer were inspected in a screenshot; controls were not clicked through with a pointer |
+| Compact UI, debug build (2026-12-20) | All six tabs (Capture, Audio, Video, Output, Guard, About) and Settings inspected in screenshots at 340×588 (window with title bar, before the final height trim to 520); Capture tab and static recording dashboard (with Frame Guard strip) inspected at the final 340×548 window (340×520 content); HUD inspected at 312×58; controls not clicked through with a pointer |
+| Desktop build | Debug `cargo build -p legend-desktop` passed; release app bundle rebuilt (optimized, thin LTO, stripped, ad-hoc signed; `codesign --verify --deep --strict` passed; binary 18.3 MB, x86_64) and launched. The final 340×548 window was inspected in a screenshot: Capture tab with **Setup needed**, the permission banner (Open Settings, Repair, Relaunch), live meter strip (CPU, GPU, RAM, TEMP with values), preflight footer, and disabled Start button all fit without clipping. Controls were not clicked through with a pointer |
+| Python doctor | `python3 scripts/doctor.py` ran and reported the host, toolchain (cargo, rustc, clang, swiftc, python3), source language counts, and bundle metadata |
 
 RTMPS was verified against a local test certificate authority, not a public
 streaming service. Live audio was verified with the debug CLI build against the
@@ -631,8 +705,18 @@ The pause probe is checked in as an ignored manual test:
   run. SRT and WHIP/WebRTC are not implemented; RTMPS was verified against a
   local test certificate authority only. There are no long-run soak tests,
   fuzzers, or hardware-matrix benchmarks yet.
-- Camera capture, screenshots, the screenshot editor, global hotkeys, crash
-  recovery, and split recording are not implemented yet.
+- Camera capture, screenshots, the screenshot editor, crash recovery, and
+  split recording are not implemented yet. Global hotkeys cover recording
+  start/stop (⌥⌘R) and pause/resume (⌥⌘P); there is no HUD show/hide hotkey or
+  custom binding yet.
+- **Frame Guard and the load meters are not yet measured in a live overloaded
+  recording.** The unit tests cover the step-down, floor, recovery, thermal,
+  and Low Power policy, and the C probe was read on this Mac, but no recording
+  was run while stressing the CPU/GPU to observe a real FPS step-down. GPU
+  readings depend on the IOKit `PerformanceStatistics` keys; GPUs that do not
+  publish `Device Utilization %` show `—` and Frame Guard then uses CPU,
+  thermal state, and Low Power Mode only. Thermal pressure and Low Power Mode
+  come from the existing Swift helper.
 - Window capture on other platforms, Windows 7, and Linux capture do not exist
   because Legend is macOS-only today.
 - MP4 only. No MKV/WebM/MOV selection yet.
@@ -653,8 +737,9 @@ The pause probe is checked in as an ignored manual test:
   software. The capability probe reports what the machine supports. On this
   Intel Mac, software HEVC encoded only 7–22 of 59–64 frames at 720p60; H.264
   or hardware-required HEVC is the usable choice when HEVC hardware is absent.
-- The HUD is always-on-top and draggable, but has no global show/hide hotkey
-  yet.
+- The HUD is always-on-top and draggable; hotkeys control recording (⌥⌘R)
+  and pause/resume (⌥⌘P), but there is no HUD show/hide hotkey or custom
+  binding yet.
 - Closing the setup window stops an active recording, keeps the window visible
   while the MP4 is finalized, and then exits. A close request sent to the HUD
   (for example by the window manager) stops the recording and keeps the HUD
@@ -665,14 +750,20 @@ The pause probe is checked in as an ignored manual test:
   verified that 1.5 s of paused time was excluded (4.64 s wall clock produced a
   2.53 s MP4). It records the real display, so it is an ignored test rather than
   headless CI coverage.
-- The light 460×740 setup window, all tabs, the Settings panel, and the light
-  360×72 HUD were launched and visually inspected on this machine in a debug
-  build. The recording dashboard was inspected in a static preview, not through
-  a real recording. The rebuilt release bundle was launched and showed the
-  light ready screen with the permission banner, because the ad-hoc rebuild no
-  longer held Screen Recording permission. The maximum-quality shortcut and
-  the desktop completion hand-off were not exercised through a full desktop
-  recording; the native recording path itself was verified through the CLI.
+- The compact 340×520 setup window (340×548 with the title bar), all six
+  tabs, the Settings panel, and the 312×58 HUD were launched and visually
+  inspected on this machine in a debug build. Tabs and Settings were inspected
+  before the final height trim (at 340×588 with the title bar); the Capture tab
+  and the recording dashboard at the final 340×548 window were inspected
+  afterwards. The recording dashboard and the "Frame Guard yielding" strip were
+  inspected in a static preview, not through a real recording. The rebuilt
+  release bundle was launched after the ad-hoc re-sign, and its final 340×548
+  window was inspected in a screenshot: the Capture tab, **Setup needed**
+  status, permission banner, live meter strip with real CPU/GPU/RAM/TEMP
+  readings, footer, and disabled Start button fit without clipping. The
+  maximum-quality shortcut, global hotkey key presses, the auto-stop timer, the
+  pin toggle, and the desktop completion hand-off were not exercised by hand;
+  the native recording path itself was verified through the CLI.
 - Ad-hoc code signing only by default; Developer ID signing and notarization are
   separate release steps that `build-app.sh`/`build-dmg.sh` do not perform unless
   an identity is supplied. The DMG is not a notarized public download.
@@ -705,10 +796,12 @@ cargo test --workspace
 ```
 
 `legend-capabilities` has a native integration test that reads the real machine
-inventory; it does not prompt for permissions. The workspace currently has 102
-passing tests (37 in `legend-live`, 38 in `legend-settings`) plus one ignored
-manual pause probe. `cargo clippy --workspace --all-targets -- -D warnings`
-and `cargo fmt --all -- --check` pass on 2026-12-18.
+inventory; it does not prompt for permissions. The workspace currently has 125
+passing tests (3 in `legend-capabilities`, 15 in `legend-core`, 45 in
+`legend-live`, 43 in `legend-settings`, 7 in `legend-sysguard`, 4 in
+`legend-platform-macos`, and 8 in `legend-update`) plus one ignored manual
+pause probe. `cargo clippy --workspace --all-targets -- -D warnings`,
+`cargo fmt --all`, and `git diff --check` pass on 2026-12-20.
 
 ## Roadmap
 
@@ -717,7 +810,8 @@ and `cargo fmt --all -- --check` pass on 2026-12-18.
    and harden reconnects with long-running tests. See `docs/LIVE.md`.
 2. Screenshots and a lightweight annotation editor built on the same source
    picker.
-3. Global hotkeys and a draggable HUD with start/stop controls.
+3. More global hotkeys (HUD show/hide, custom bindings) and profile
+   management UI.
 4. Profile management UI backed by the existing versioned store.
 5. Camera capture and picture-in-picture layout.
 6. Crash-recovery journaling/checkpoints and fragmented MP4 or MKV output.
