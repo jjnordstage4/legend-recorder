@@ -700,6 +700,26 @@ void legend_apply_app_appearance(int dark) {
     });
 }
 
+void legend_clipboard_set(const char *text) {
+    if (!text) {
+        return;
+    }
+    NSString *string = [NSString stringWithUTF8String:text];
+    if (!string) {
+        return;
+    }
+    void (^write)(void) = ^{
+        NSPasteboard *pasteboard = [NSPasteboard generalPasteboard];
+        [pasteboard clearContents];
+        [pasteboard setString:string forType:NSPasteboardTypeString];
+    };
+    if ([NSThread isMainThread]) {
+        write();
+    } else {
+        dispatch_async(dispatch_get_main_queue(), write);
+    }
+}
+
 int legend_relaunch_app(void) {
     NSString *bundlePath = [[NSBundle mainBundle] bundlePath];
     if (bundlePath.length == 0) {

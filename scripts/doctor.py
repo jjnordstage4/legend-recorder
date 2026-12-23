@@ -192,10 +192,11 @@ def main() -> int:
         print(f"  {line}")
     print()
     print("Performance checklist")
-    print("  - Guard tab: Frame Guard on, live CPU/GPU/RAM/thermal meters at 1 Hz")
+    print("  - Guard tab: Frame Guard on, CPU/GPU/RAM/Temp readout every 2 s idle / 500 ms recording")
     print("  - Live FPS and bitrate yield first; capture FPS steps down only under load")
-    print("  - Idle controller skips native status polling and Slint repaints")
-    print("  - Release profile: opt-level 3, codegen-units 1, thin LTO, stripped")
+    print("  - Idle controller skips native status polling and Slint repaints; GPU probe cached for 1 s")
+    print("  - Release profile: opt-level 3, codegen-units 1, thin LTO, stripped, panic=abort")
+    print("  - Slint features: winit backend, femtovg renderer, accessibility, std/compat only")
     return 0
 
 

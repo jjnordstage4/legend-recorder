@@ -22,11 +22,11 @@ is not part of the 0.1.0 DMG yet.
 | Duplicate publisher prevention | Done. One worker thread owns the connection and drops the old publisher before reconnecting. Tests assert the local ingest server never sees more than one publisher at once. |
 | Credential and log hygiene | Done for the desktop app and logs. Desktop keys are stored in the macOS login Keychain (service `so.legend.recorder.live`, account `live-stream-key:<profile>`) by the Swift native layer, never in `profiles.toml`; the key field is cleared after saving. The Output tab has show/hide and **Forget saved key**. Keys are redacted in `Display`/`Debug`, status, error messages, and logs; server error text is sanitized. CLI keys are still passed in `--rtmp` (shell history/process-list caveat). |
 | Diagnostics | Partial. `LiveStatus` exposes state, generation, connection/reconnect counts, video/audio frames sent and dropped, bytes sent, drops by kind, queue bytes, current live bitrate (`bitrate_kbps`), adaptive bitrate change count, current live frame-rate cap, configured cap, frame-rate cap change count, latest local CPU busy percentage, and last error. The desktop recording view, HUD, and Output tab (**Stream status**) show live state, counters, and the current bitrate. There are no persistent metrics or CPU/GPU counters yet. |
-| Desktop UI and profiles | Done, unreleased. The interface is light only and compact: a **340×520** setup window (340×548 with the title bar), a header with a status line, underline tabs (**Capture**, **Audio**, **Video**, **Output**, **Guard**, **About**) plus a gear **Settings** panel, a live CPU/GPU/RAM/thermal meter strip, grouped white panels on a light gray background, and a fixed footer with the preflight summary and Start button. **Output → Live broadcasting** contains the toggle (off by default), live quality preset (**Recommended**, **YouTube**, **Instagram**, **TikTok**, **Custom**), custom live size (720p/1080p/match recording) and FPS cap (15–60), server address without key, stream key field with Show/Hide, **Test server**, **Forget saved key**, automatic live video bitrate or manual Mbps, AAC bitrate (32–320 kbps), keyframe interval (1–10 s), adaptive bitrate switch, reconnect switch, stream status, and validation messages. **Output** also has the auto-stop timer (0–1440 min). **Stop live stream** appears in the recording dashboard while the stream is active. The recording dashboard is centered and shows a status card, a Frame Guard strip when yielding, FPS/frames/dropped/skipped counters, and Pause/Stop; the floating HUD is light at **312×58** and includes the Frame Guard strip. **Guard** explains Frame Guard, shows gauges and live readings, and has the guard switch. **Settings** has pin-window, HUD privacy, post-recording, and update switches. Profile schema 4 saves the live settings, low-impact choice, Frame Guard switch, auto-stop time, and pin-window choice; the key stays in the Keychain. The compact UI was checked in debug-build screenshots; the controls were not clicked through with a pointer. |
+| Desktop UI and profiles | Done, unreleased. The interface is minimal and light: a **300×420** setup window (300×448 with the title bar), a header with the app icon, name, a plain status dot and text, refresh and a Settings gear, five plain text tabs (**Capture**, **Audio**, **Video**, **Output**, **Guard**) with a green underline on the active tab, a one-line CPU/GPU/RAM/Temp readout, white grouped panels, and a fixed footer with the preflight summary and Start button. The gear opens **Settings**, which holds pin-window, Show floating HUD, HUD privacy, post-recording, update and quality controls and ends with the **About** section (`AboutSlint` and credits). **Video** has quick presets (720p30, 1080p60, 4K60) above the resolution, frame rate, codec, automatic/manual bitrate, and hardware encoder controls. **Output → Live broadcasting** contains the toggle (off by default), live quality preset (**Recommended**, **YouTube**, **Instagram**, **TikTok**, **Custom**), custom live size (720p/1080p/match recording) and FPS cap (15–60), server address without key, stream key field with Show/Hide, **Test server**, **Forget saved key**, automatic live video bitrate or manual Mbps, AAC bitrate (32–320 kbps), keyframe interval (1–10 s), adaptive bitrate switch, reconnect switch, stream status, and validation messages. **Output** also has the auto-stop timer (0–1440 min); its last-recording card has Open video, Show in Finder, and Copy path. **Stop live stream** appears in the recording dashboard while the stream is active. The recording dashboard shows the timer, live status, a Frame Guard strip when yielding, FPS/frames/dropped/skipped counters, live stream status, and Pause/Stop; the floating HUD is a neutral dark bar at **284×48** and can be turned off in Settings. **Guard** explains Frame Guard, shows gauges and live readings, and has the guard switch. Profile schema 4 saves the live settings, low-impact choice, Frame Guard switch, auto-stop time, pin-window choice, and show-HUD choice; the key stays in the Keychain. The UI was checked in debug-build screenshots; the controls were not clicked through with a pointer. |
 | Performance and Swift native layer | Done, unreleased. **Output → Performance** offers Balanced (constant frame rate with the duplicate-frame pacer, user-initiated capture queues) and Low impact (only screen-change frames, no pacer, utility-priority capture queues, shorter capture queue, background-friendly recording activity). `LegendNative.swift` uses Swift for Keychain access and for ProcessInfo/CoreGraphics power, thermal, Low Power Mode, display refresh, and recording-activity APIs. `scripts/build-app.sh` builds the optimized release bundle by default. Under an artificial full-CPU stress run on this 4-thread Intel Mac, the load governor lowered the live cap 30 → 24 → 19 → 15 FPS, then restored it to 19 FPS after the load stopped, with 0 dropped frames and 0 reconnects; the FLV audio started at 0 ms and keyframes stayed about 2 s apart even at 15 FPS. |
 | Other platforms | Not started. Capture and the live encoder are macOS-only, like the rest of Legend. |
 | Adaptive bitrate | Done, unreleased. AIMD controller in `legend-live` session: on congestion (queue span at least 500 ms, queued video drop, or a send taking at least 120 ms) it lowers the live video bitrate by 25%, at most once every 2 s, never below 25% of the target or 600 kbps; after 10 s healthy it raises 12.5% toward the target. It calls the native `legend_recorder_set_stream_bitrate`; the MP4 is unaffected. Enabled by default in the desktop app and CLI (`--no-adaptive-bitrate` opts out). |
-| Load governor | Done, unreleased. `LoadGovernor` in `legend-live` reads local CPU and GPU busy fractions through `legend-sysguard::LoadSampler` (C probe in `crates/legend-sysguard/native/sysguard.c`: Mach CPU ticks, IOKit GPU `PerformanceStatistics`, memory; on this Mac only, never logged or sent). The busy fraction is the higher of CPU and GPU. When the Mac is overloaded (busy at least 80% for 1 s) or the live path is congested (dropped live video or a stalled send), it lowers the live encoder frame-rate cap by 20%, at most once every 1.5 s, down to `max(15, cap/2)`. After 8 s of calm (busy at most 60%) it raises the cap by 25% toward the configured live cap. Changes call `legend_recorder_set_stream_fps`, which updates the FPS gate and the encoder keyframe interval. The MP4 encoder and its settings are never touched. Enabled together with adaptive bitrate; `--no-adaptive-bitrate` keeps both fixed. `LiveStatus.system_gpu_percent` exposes the GPU share for the status line. |
+| Load governor | Done, unreleased. `LoadGovernor` in `legend-live` reads local CPU and GPU busy fractions through `legend-sysguard::LoadSampler` (C probe in `crates/legend-sysguard/native/sysguard.c`: Mach CPU ticks, IOKit GPU `PerformanceStatistics`, memory; on this Mac only, never logged or sent; host port, memory constants, and accelerator services are resolved once, and the sampler reuses a GPU reading for 1 s while CPU and memory stay fresh). The busy fraction is the higher of CPU and GPU. When the Mac is overloaded (busy at least 80% for 1 s) or the live path is congested (dropped live video or a stalled send), it lowers the live encoder frame-rate cap by 20%, at most once every 1.5 s, down to `max(15, cap/2)`. After 8 s of calm (busy at most 60%) it raises the cap by 25% toward the configured live cap. Changes call `legend_recorder_set_stream_fps`, which updates the FPS gate and the encoder keyframe interval. The MP4 encoder and its settings are never touched. Enabled together with adaptive bitrate; `--no-adaptive-bitrate` keeps both fixed. `LiveStatus.system_gpu_percent` exposes the GPU share for the status line. |
 | SRT, WHIP/WebRTC | Not started, as planned for later releases. |
 | Fuzzing, long-run and hardware-matrix benchmarks | Not started. |
 
@@ -230,7 +230,7 @@ no new third-party dependencies.
   `adaptive_bitrate`, `audio_bitrate_kbps`, `keyframe_interval_secs`,
   `reconnect`), `PerformanceSettings` (`low_impact`, `guard_enabled`, default
   true), `OutputSettings.auto_stop_minutes` (default 0), `UiSettings.always_on_top`
-  (default false), and
+  (default false), `UiSettings.show_hud` (default true), and
   `validate_live(settings, key)`. Presets resolve to a separate `LiveVideoTarget`
   (Recommended: 720p30 with automatic bitrate; YouTube: 1080p30 automatic;
   Instagram: 720p30 3500 kbps; TikTok: 720p30 3000 kbps); a manual bitrate
@@ -271,7 +271,7 @@ no new third-party dependencies.
   IDR frame; the AAC configuration record precedes the first audio frame on the
   new connection.
 
-## Verification performed (2026-12-18; updated 2026-12-20, live presets, load balancing, light UI, and compact UI / Frame Guard rounds)
+## Verification performed (2026-12-18; updated 2026-12-20, live presets, load balancing, light UI, and compact UI / Frame Guard rounds; updated 2026-12-23, minimal light UI and speed round)
 
 Machine: macOS 15.8.3, Intel x86_64, 1440×900 @ 60 Hz display, H.264 hardware
 encoder available, Apple Swift 5.8.1 from the Xcode Command Line Tools. Earlier
@@ -376,6 +376,41 @@ because those tools were not present in `/tmp` anymore.
   lowering FPS in a real overloaded recording. `python3 scripts/doctor.py` ran
   and reported host, toolchain, language counts (Rust, Slint, Objective-C,
   Swift, C, Python, shell), and the bundle metadata.
+- Minimal light UI + speed round (debug build, 2026-12-23): the UI was
+  rewritten as a quiet light macOS-style layout at 300×420 (300×448 with title
+  bar) with five plain text tabs, a one-line CPU/GPU/RAM/Temp readout, Settings
+  with a Show floating HUD switch and an About section (`AboutSlint`), quick
+  Video presets (720p30, 1080p60, 4K60), and a Copy path button on the saved
+  card. The HUD is a neutral dark bar at 284×48. Screenshots inspected:
+  Capture (granted and with the permission banner), Audio with the microphone
+  picker, Video with the 1080p60 preset selected and with custom size plus
+  manual 24 Mbps bitrate, Output with the saved card (all three buttons) and
+  the Live panel on, off, and scrolled to the end, Guard, Settings with the new
+  switch, About, a static recording dashboard preview, and the HUD in
+  recording, paused, and live states. The Capture page fits without scrolling.
+  `LEGEND_UI_*` preview hooks were removed before the final build. Probe
+  micro-benchmark (release build of `legend-sysguard`, this Intel Mac):
+  `LoadSampler::sample` ~190–365 µs/call; GPU `PerformanceStatistics` read
+  ~186–457 µs; CPU ticks ~2.6–2.9 µs; memory ~1.7–3.2 µs. The probe now
+  resolves the host port, memory constants, and accelerator services once; the
+  sampler reuses a GPU reading for 1 s; desktop CPU/memory meters refresh every
+  2 s idle / 500 ms recording; the Swift JSON power probe runs at 1 Hz
+  recording / 0.2 Hz idle; idle formatting is cached. The Slint dependency now
+  enables only the winit backend, femtovg renderer, accessibility, and
+  std/compat features (the software renderer and system tray are not built).
+- Rebuilt release bundle (2026-12-23, minimal light UI + speed round):
+  `scripts/build-app.sh release` finished (optimized, thin LTO, stripped,
+  `panic = "abort"`), `codesign --verify --deep --strict` passed, binary
+  16,356,752 bytes (15.6 MiB; the previous release binary was 19,143,232
+  bytes / 18.3 MiB), x86_64, bundle 17.2 MB on disk. The launched release
+  binary showed a 300×448 window (inspected in a screenshot): **Ready**
+  status, live CPU/GPU/RAM/Temp values, Source and Shortcuts panels, preflight
+  footer, and enabled Start button all visible without scrolling. Controls
+  were not clicked through. Idle CPU time taps (30 s, `ps` CPU time) on this
+  Intel Mac: new release 0.23–0.57% in quiet samples, RSS ~106–108 MB; old
+  release 0.43–0.57% in quiet samples, RSS ~107–110 MB; samples were noisy
+  while another app used the CPU. `python3 scripts/doctor.py` reported Slint
+  2951 lines and a valid signature.
 - Rebuilt release bundle (2026-12-20, after the compact UI and Frame Guard
   round): `scripts/build-app.sh release` finished (optimized, thin LTO,
   stripped), `codesign --verify --deep --strict dist/Legend.app` passed, and the
@@ -391,20 +426,22 @@ because those tools were not present in `/tmp` anymore.
   tags, 145 audio tags, decoded 3.072 s non-silent audio (peak 7,812, RMS
   559.4), local MP4 with two separate AAC tracks. Earlier 2 s and 5 s system
   audio runs also passed.
-- Desktop: the light UI and compact UI were each the subject of a release
-  rebuild. The first rebuild's ready screen was inspected earlier; the compact
-  rebuild is described in the compact UI / Frame Guard bullet above. The
-  controls were not clicked through with a pointer; the live controls, Stop
-  live stream, and server-test result display are verified by unit tests and
-  debug-build screenshots.
+- Desktop: the light UI, compact UI, and minimal light UI were each the
+  subject of a release rebuild. The first rebuild's ready screen was inspected
+  earlier; the compact rebuild is described in the compact UI / Frame Guard
+  bullet above; the minimal light rebuild is described in the 2026-12-23
+  bullet above. The controls were not clicked through with a pointer; the
+  live controls, Stop live stream, and server-test result display are verified
+  by unit tests and debug-build screenshots.
 - Video-only local ingest, reconnect, no-server isolation, and release CLI
   tests from the earlier slice still apply to the unchanged video path; RTMPS
   was verified against a local test certificate authority only.
 
 Not verified: a public third-party RTMP/RTMPS ingest, live audio in a release
-build, the desktop flow clicked through with a pointer (the compact light UI,
-tabs, live controls, recording dashboard preview, and HUD were checked in
-debug-build screenshots), adaptive bitrate or the load governor against a real
+build, the desktop flow clicked through with a pointer (the light UI, tabs,
+Settings/About, live controls, recording dashboard preview, and HUD were
+checked in debug-build screenshots), the new presets, Show floating HUD switch,
+and Copy path button, adaptive bitrate or the load governor against a real
 throttled network, real global hotkey key presses, the auto-stop timer, the
 pin-window toggle, a real Frame Guard FPS step-down during an overloaded
 recording, GPU readings on Apple Silicon or GPUs without IOKit utilization

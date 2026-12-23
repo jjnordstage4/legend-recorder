@@ -108,11 +108,13 @@ Guard: aggregate CPU tick counters from the macOS kernel (Mach), GPU
 utilization from the IOKit `PerformanceStatistics` registry entry, memory use,
 and thermal state and Low Power Mode through the Swift helper. When live
 broadcasting runs with adaptive quality (the default), the busy fraction is the
-higher of CPU and GPU load. While recording with Frame Guard on (the default),
-the CPU, GPU, memory, thermal, and Low Power readings are refreshed at 1 Hz
-(idle) or 2 Hz (recording) and shown in the Guard tab, the meter strip, and the
-recording dashboard. All readings stay in memory for the running session. They
-are not written to disk, logged, or sent anywhere. The performance summary
+higher of CPU and GPU load. CPU and memory readings refresh every 2 s while
+idle and twice a second while recording; the GPU driver reading is reused for
+up to one second (fresh at least once a second while recording) and the
+thermal / Low Power probe refreshes every 5 s while idle and once a second
+while recording. The values are shown in the Guard tab, the meter strip, and
+the recording dashboard. All readings stay in memory for the running session.
+They are not written to disk, logged, or sent anywhere. The performance summary
 under **Output → Performance** is also computed locally and never leaves the
 Mac.
 

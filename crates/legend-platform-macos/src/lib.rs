@@ -44,6 +44,7 @@ extern "C" {
     fn legend_open_screen_capture_settings();
     fn legend_relaunch_app() -> c_int;
     fn legend_apply_app_appearance(dark: c_int);
+    fn legend_clipboard_set(text: *const c_char);
     fn legend_request_microphone_permission() -> c_int;
 
     fn legend_performance_json() -> *mut c_char;
@@ -265,6 +266,14 @@ pub fn relaunch_app() -> bool {
 /// system uses dark mode.
 pub fn apply_app_appearance(dark: bool) {
     unsafe { legend_apply_app_appearance(dark as c_int) }
+}
+
+/// Replace the general pasteboard with plain text. The caller must run on the
+/// main thread; off-thread calls are forwarded to the main queue by the shim.
+pub fn clipboard_set(text: &str) {
+    if let Ok(text) = CString::new(text) {
+        unsafe { legend_clipboard_set(text.as_ptr()) }
+    }
 }
 
 /// Ask for microphone access. The prompt is asynchronous; this returns the

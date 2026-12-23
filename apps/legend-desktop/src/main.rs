@@ -213,7 +213,7 @@ fn main() -> anyhow::Result<()> {
         let weak = ui.as_weak();
         ui.on_fps_value_changed(move || {
             if let Some(ui) = weak.upgrade() {
-                controller.borrow().refresh_preflight(&ui);
+                controller.borrow_mut().refresh_preflight(&ui);
             }
         });
     }
@@ -222,7 +222,7 @@ fn main() -> anyhow::Result<()> {
         let weak = ui.as_weak();
         ui.on_bitrate_changed(move || {
             if let Some(ui) = weak.upgrade() {
-                controller.borrow().refresh_preflight(&ui);
+                controller.borrow_mut().refresh_preflight(&ui);
             }
         });
     }
@@ -231,7 +231,7 @@ fn main() -> anyhow::Result<()> {
         let weak = ui.as_weak();
         ui.on_codec_changed(move |_| {
             if let Some(ui) = weak.upgrade() {
-                controller.borrow().refresh_preflight(&ui);
+                controller.borrow_mut().refresh_preflight(&ui);
             }
         });
     }
@@ -240,7 +240,7 @@ fn main() -> anyhow::Result<()> {
         let weak = ui.as_weak();
         ui.on_hardware_changed(move |_| {
             if let Some(ui) = weak.upgrade() {
-                controller.borrow().refresh_preflight(&ui);
+                controller.borrow_mut().refresh_preflight(&ui);
             }
         });
     }
@@ -329,6 +329,16 @@ fn main() -> anyhow::Result<()> {
             };
             if let Err(error) = controller.borrow().open_last_recording(true) {
                 ui.set_error_text(error.into());
+            }
+        });
+    }
+
+    {
+        let controller = controller.clone();
+        let weak = ui.as_weak();
+        ui.on_copy_last_path(move || {
+            if let Some(ui) = weak.upgrade() {
+                controller.borrow().copy_last_path(&ui);
             }
         });
     }
@@ -498,7 +508,7 @@ fn main() -> anyhow::Result<()> {
         updates::spawn_check(&ui, env!("CARGO_PKG_VERSION"));
     }
 
-    // Keep the native title bar light, even when macOS uses dark mode.
+    // Keep the native title bar light to match the light interface.
     slint::invoke_from_event_loop(move || {
         legend_platform_macos::apply_app_appearance(false);
     })?;

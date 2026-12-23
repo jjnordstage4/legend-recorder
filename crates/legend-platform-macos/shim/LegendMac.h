@@ -47,6 +47,8 @@ int legend_relaunch_app(void);
 /* Applies Legend's light interface to the native window chrome so the title
  * bar does not follow macOS dark mode. */
 void legend_apply_app_appearance(int dark);
+/* Replaces the general pasteboard contents with a UTF-8 string. */
+void legend_clipboard_set(const char *text);
 /* Starts an asynchronous macOS permission request. The return value is the
  * permission state at call time, not the eventual answer. */
 int legend_request_microphone_permission(void);

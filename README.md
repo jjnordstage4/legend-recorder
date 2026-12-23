@@ -5,7 +5,7 @@
 Legend is a local-first, capability-driven screen recorder for macOS. Version 0.1
 is the first public release: record an entire display, a single window, or a
 precise rectangular area, with system audio and a microphone, from a compact
-light UI, a compact recording HUD, or the headless CLI.
+UI, a recording HUD, or the headless CLI.
 
 The recorder is free for local use: no account, watermark, recording-time limit,
 upload, or paid feature gate is built into this code.
@@ -99,11 +99,21 @@ yet.
 After the 0.1.0 release, `main` also has a smaller, faster desktop shell and a
 system-load guard:
 
-- **340×520 setup window** (340×548 with the title bar), down from 460×740.
-  Tabs: **Capture**, **Audio**, **Video**, **Output**, **Guard**, **About**, plus
-  the gear **Settings** panel. A live meter strip (CPU, GPU, RAM, thermal) is
-  visible under the tabs. The recording dashboard and HUD were rebuilt for the
-  small window; the HUD is **312×58**.
+- **300×420 setup window** (300×448 with the title bar), down from the 0.1
+  release's 460×740. The interface is a minimal light macOS-style layout:
+  standard gray and white surfaces, near-black text, one calm green accent,
+  and a light native title bar. A header holds the app icon, name, a plain
+  status dot with text, refresh, and a Settings gear. Five plain text tabs
+  (**Capture**, **Audio**, **Video**, **Output**, **Guard**) sit above a
+  one-line CPU/GPU/RAM/Temp readout; the gear opens **Settings**, which ends
+  with the **About** section (`AboutSlint` and credits). There are no
+  decorative icons, gradients, or pills. The recording dashboard shows the
+  timer, metrics, Frame Guard strip, and Pause/Stop; the HUD is **284×48**.
+- **New controls**: quick **720p30 / 1080p60 / 4K60** presets on the Video
+  tab; a **Show floating HUD** switch in Settings (`ui.show_hud` in the
+  profile, default on) that hides the HUD while recording; and a **Copy path**
+  button on the Output tab's last-recording card that copies the file path
+  with the native pasteboard.
 - **Frame Guard** (Guard tab, on by default): lowers the capture frame-rate cap
   in steps while the Mac is under load, so recording does not starve other apps
   of CPU or GPU time. A new C probe in `crates/legend-sysguard` reads aggregate
@@ -129,10 +139,19 @@ system-load guard:
   recording.
 - **Pin window** (**Settings**): keep the small setup window above other
   windows.
-- **Faster idle loop**: when no recording is active and the session state has
-  not changed, the desktop timer skips `session.poll()` and UI writes and only
-  refreshes the meters at 1 Hz; meter values are written to Slint only when a
-  displayed value changes.
+- **Faster idle loop and lighter probes**: when no recording is active and the
+  session state has not changed, the desktop timer skips `session.poll()` and
+  UI writes. CPU and memory meters refresh every 2 s while idle (twice a second
+  while recording). The C probe resolves the host port, memory constants, and
+  IOKit accelerator services once; `LoadSampler` reuses a GPU driver reading
+  for up to 1 s because that property read costs about 190–460 µs while CPU
+  and memory cost about 3 µs. The Swift thermal/Low Power probe (JSON) runs
+  once a second while recording and every 5 s while idle, and its status line
+  is cached. Meter strings and live time/FPS/frame strings are rebuilt only
+  when a value changes, so the idle path does no string formatting. The
+  release profile uses `panic = "abort"`. The Slint dependency enables only
+  the winit backend, femtovg renderer, accessibility, and std/compat
+  features, so the unused software renderer and system tray are not built.
 - **Live load governor uses CPU and GPU**: `legend-live` now samples through
   `legend-sysguard::LoadSampler`, and the busy fraction is the higher of CPU
   and GPU load. The live status line also shows GPU load.
@@ -182,8 +201,8 @@ system-load guard:
 | Automatic (up to 600 Mbps) or manual bitrate | Working |
 | System audio + microphone tracks | Working on macOS 13+ |
 | Pause / resume with timestamp correction | Implemented; verified by a manual probe, not headless CI |
-| 340×520 Slint setup window | Working; light interface with six tabs (Capture, Audio, Video, Output, Guard, About) plus Settings; checked in debug-build screenshots |
-| Floating always-on-top recording HUD | Working at 312×58, light, with live frame stats and a Frame Guard strip; hidden from capture by default |
+| 300×420 Slint setup window | Working; minimal light interface with five plain text tabs (Capture, Audio, Video, Output, Guard), a one-line load readout, and Settings with an About section; checked in debug-build screenshots |
+| Floating always-on-top recording HUD | Working at 284×48, a neutral dark bar with live frame stats, state, and pause/stop; hidden from capture by default and can be turned off in Settings |
 | Frame Guard (C + Rust sysguard) | Implemented: C CPU/GPU/memory probe, thermal and Low Power inputs, step-down/restore policy with unit tests; not yet measured in a real overloaded recording |
 | Global hotkeys (⌥⌘R, ⌥⌘P), auto-stop timer, pinned window | Implemented; registration tested in a native unit test; key presses, auto-stop, and toggles were not exercised by hand on this machine |
 | In-app update check | Working: GitHub release check, release notes, verified DMG download |
@@ -233,19 +252,24 @@ the macOS 12.0–12.2 compatibility path remain release work.
 - Hardware-preferred and hardware-required modes. Hardware-required fails
   instead of silently using software.
 - Independent system-audio and microphone AAC tracks.
-- A compact 340×520 light layout: header with status dot, underline tabs
-  (Capture, Audio, Video, Output, Guard, About), a live CPU/GPU/RAM/thermal
-  meter strip, grouped white panels, and a fixed footer with the preflight
-  summary and Start button. While recording, a centered dashboard shows the
-  timer, live status, a Frame Guard strip when the guard is yielding,
-  FPS/frames/dropped/skipped counters, Stop live stream, and Pause/Stop.
-  Dark mode was removed.
-- A frameless, rounded, always-on-top 312×58 light HUD that can be dragged
-  anywhere by its bar. It shows elapsed time, state, FPS, frames, dropped and
-  skipped frames, live state, the Frame Guard strip, and pause/resume and stop
-  so the setup window can stay out of the way.
-- A gear Settings panel with HUD privacy, pin-window, open-video and
-  reveal-in-Finder switches, updates, plus a one-click maximum-quality setup.
+- A compact 300×420 minimal light layout: a header with icon, name, status
+  dot and text, refresh, and Settings gear; five plain text tabs (Capture,
+  Audio, Video, Output, Guard) with a green underline on the active tab; a
+  one-line CPU/GPU/RAM/Temp readout; white grouped panels on a light gray
+  window; and a fixed footer with the preflight summary and Start button.
+  While recording, the dashboard shows the timer, live status, a Frame Guard
+  strip when the guard is yielding, FPS/frames/dropped/skipped counters, Stop
+  live stream, and Pause/Stop.
+- A frameless, rounded, always-on-top 284×48 HUD (neutral dark bar) that can
+  be dragged anywhere by its bar. It shows elapsed time, state, FPS, frames,
+  dropped and skipped frames when nonzero, live state, and pause/resume and
+  stop. Settings → Show floating HUD can hide it.
+- A gear Settings screen reached from the header, with HUD visibility and
+  privacy, pin-window, open-video and reveal-in-Finder switches, updates, a
+  one-click maximum-quality setup, and an About section with `AboutSlint`.
+- **Quick presets and clipboard:** Video → Presets sets 720p30, 1080p60, or
+  4K60 in one click; the Output tab's last-recording card has **Copy path**
+  next to **Open video** and **Show in Finder**.
 - **Frame Guard** (Guard tab, on by default) watches CPU load, GPU utilization,
   memory, thermal state, and Low Power Mode. It steps the capture FPS cap down
   by 25% while CPU or GPU stays at 80% or more, the Mac is under serious or
@@ -471,9 +495,9 @@ preserves that signature instead of silently re-signing the staged copy ad hoc.
 Legend's own Rust source is offered under **MIT OR Apache-2.0**
 (`LICENSE-MIT`, `LICENSE-APACHE`). The desktop UI depends on **Slint**, which is
 tri-licensed under GPL-3.0, the Slint Royalty-free 2.0 license, or a commercial
-license. The shipped binary therefore is not simply MIT/Apache; the About tab
-displays Slint's required `AboutSlint` credit and the repository includes the
-relevant texts under `LICENSES/`. See `LICENSING.md` and
+license. The shipped binary therefore is not simply MIT/Apache; the About
+section in Settings displays Slint's required `AboutSlint` credit and the
+repository includes the relevant texts under `LICENSES/`. See `LICENSING.md` and
 `THIRD_PARTY_NOTICES.md` before redistributing.
 
 `PRIVACY.md` documents the data flow: screen pixels and optional audio are
@@ -634,6 +658,9 @@ verification):
 | Compact UI, debug build (2026-12-20) | All six tabs (Capture, Audio, Video, Output, Guard, About) and Settings inspected in screenshots at 340×588 (window with title bar, before the final height trim to 520); Capture tab and static recording dashboard (with Frame Guard strip) inspected at the final 340×548 window (340×520 content); HUD inspected at 312×58; controls not clicked through with a pointer |
 | Desktop build | Debug `cargo build -p legend-desktop` passed; release app bundle rebuilt (optimized, thin LTO, stripped, ad-hoc signed; `codesign --verify --deep --strict` passed; binary 18.3 MB, x86_64) and launched. The final 340×548 window was inspected in a screenshot: Capture tab with **Setup needed**, the permission banner (Open Settings, Repair, Relaunch), live meter strip (CPU, GPU, RAM, TEMP with values), preflight footer, and disabled Start button all fit without clipping. Controls were not clicked through with a pointer |
 | Python doctor | `python3 scripts/doctor.py` ran and reported the host, toolchain (cargo, rustc, clang, swiftc, python3), source language counts, and bundle metadata |
+| Minimal light UI + speed round, debug build (2026-12-23) | 300×420 window (300×448 with title bar) inspected in screenshots: Capture (granted and with the permission banner), Audio (microphone picker), Video (1080p60 preset selected; custom size with manual 24 Mbps bitrate), Output (saved card with Open video, Show in Finder, and Copy path; live panel on and off, scrolled to the end), Guard (gauges and policy), Settings with the new Show floating HUD switch, About (`AboutSlint`), a static recording dashboard preview, and the 284×48 HUD (recording, paused, and live with dropped/skipped lines). The Capture page fits without scrolling; other pages scroll. Controls were not clicked through with a pointer |
+| Load probe micro-benchmark (release build, 2026-12-23) | `LoadSampler::sample` cost ~190–365 µs/call on this Intel Mac; the IOKit GPU `PerformanceStatistics` read alone was ~186–457 µs, CPU ticks ~2.6–2.9 µs, memory ~1.7–3.2 µs. The probe now resolves the host port, memory constants, and accelerator services once; the sampler reuses a GPU reading for 1 s; desktop meters refresh every 2 s idle / 500 ms recording; the Swift JSON power probe runs at 1 Hz recording / 0.2 Hz idle |
+| Rebuilt release bundle (2026-12-23, minimal light UI + speed round) | `scripts/build-app.sh release` finished (optimized, thin LTO, stripped, `panic = "abort"`); `codesign --verify --deep --strict` passed; binary 16,356,752 bytes (15.6 MiB, down from 19,143,232 bytes / 18.3 MiB), x86_64; bundle 17.2 MB on disk. The launched release binary showed a 300×448 window inspected in a screenshot: **Ready** status, live CPU/GPU/RAM/Temp values, Source and Shortcuts panels, preflight footer, and enabled Start button all visible without scrolling. Controls were not clicked through. Idle CPU time taps (30 s, `ps` CPU time) on this Intel Mac: new release 0.23–0.57% in quiet samples, RSS ~106–108 MB; old release 0.43–0.57% in quiet samples, RSS ~107–110 MB; samples were noisy because another app was using the CPU at times. `python3 scripts/doctor.py` reported Slint 2951 lines and a valid signature |
 
 RTMPS was verified against a local test certificate authority, not a public
 streaming service. Live audio was verified with the debug CLI build against the
@@ -750,20 +777,18 @@ The pause probe is checked in as an ignored manual test:
   verified that 1.5 s of paused time was excluded (4.64 s wall clock produced a
   2.53 s MP4). It records the real display, so it is an ignored test rather than
   headless CI coverage.
-- The compact 340×520 setup window (340×548 with the title bar), all six
-  tabs, the Settings panel, and the 312×58 HUD were launched and visually
-  inspected on this machine in a debug build. Tabs and Settings were inspected
-  before the final height trim (at 340×588 with the title bar); the Capture tab
-  and the recording dashboard at the final 340×548 window were inspected
-  afterwards. The recording dashboard and the "Frame Guard yielding" strip were
-  inspected in a static preview, not through a real recording. The rebuilt
-  release bundle was launched after the ad-hoc re-sign, and its final 340×548
-  window was inspected in a screenshot: the Capture tab, **Setup needed**
-  status, permission banner, live meter strip with real CPU/GPU/RAM/TEMP
-  readings, footer, and disabled Start button fit without clipping. The
-  maximum-quality shortcut, global hotkey key presses, the auto-stop timer, the
-  pin toggle, and the desktop completion hand-off were not exercised by hand;
-  the native recording path itself was verified through the CLI.
+- The 300×420 light setup window (300×448 with the title bar), its five tabs
+  (Capture, Audio, Video, Output, Guard), the Settings screen with its About
+  section, and the 284×48 HUD were launched and visually inspected on this
+  machine in a debug build (screenshots). The Capture page fits without
+  scrolling; the other pages scroll. The recording dashboard and the "Frame
+  Guard yielding" strip were inspected in a static preview, not through a real
+  recording. The rebuilt release bundle was launched after the ad-hoc re-sign,
+  and its window was inspected in a screenshot (see the verification table).
+  The new presets, Show floating HUD switch, and Copy path button, the
+  maximum-quality shortcut, global hotkey key presses, the auto-stop timer,
+  the pin toggle, and the desktop completion hand-off were not exercised by
+  hand; the native recording path itself was verified through the CLI.
 - Ad-hoc code signing only by default; Developer ID signing and notarization are
   separate release steps that `build-app.sh`/`build-dmg.sh` do not perform unless
   an identity is supplied. The DMG is not a notarized public download.
@@ -772,7 +797,8 @@ The pause probe is checked in as an ignored manual test:
   downloads the DMG after a click, verifies the published SHA-256, and opens it.
 - Licensing needs owner confirmation: Legend's own code is MIT/Apache-2.0, but
   the Slint UI is tri-licensed and the distributed binary must comply with one
-  of its licenses. See `LICENSING.md`; the About tab carries the Slint credit.
+  of its licenses. See `LICENSING.md`; the About section in Settings carries the
+  Slint credit.
 - The released binary is x86_64. Apple Silicon runs it through Rosetta 2; the
   macOS CI is configured for arm64, but it was not run here and no public arm64
   artifact is published.

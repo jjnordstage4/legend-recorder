@@ -373,6 +373,8 @@ pub struct UiSettings {
     pub check_updates_on_launch: bool,
     /// Keep the small Legend window above other windows.
     pub always_on_top: bool,
+    /// Show the floating recording HUD while a recording is active.
+    pub show_hud: bool,
 }
 
 impl Default for UiSettings {
@@ -382,6 +384,7 @@ impl Default for UiSettings {
             reveal_in_finder_on_finish: true,
             check_updates_on_launch: true,
             always_on_top: false,
+            show_hud: true,
         }
     }
 }

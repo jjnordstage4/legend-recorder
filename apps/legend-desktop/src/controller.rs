@@ -36,20 +36,91 @@ fn live_keychain_account(profile: &str) -> String {
     format!("live-stream-key:{profile}")
 }
 
-/// Values shown by the load meters. Kept so the UI is written only when a
-/// value changes, never on every timer tick.
-#[derive(Default, PartialEq)]
-struct StatsView {
-    cpu_text: String,
-    gpu_text: String,
-    memory_text: String,
-    thermal_text: String,
-    cpu_level: f32,
-    gpu_level: f32,
-    memory_level: f32,
-    thermal_level: f32,
-    thermal_warn: bool,
-    status_text: String,
+/// Values behind the load meters, kept as whole numbers so the UI strings are
+/// formatted only when a displayed value changes.
+#[derive(Clone, Copy, PartialEq)]
+struct StatsKey {
+    cpu: Option<u32>,
+    gpu: Option<u32>,
+    memory: Option<u32>,
+    thermal: ThermalState,
+}
+
+/// Formatted live strings, rebuilt only when the value behind them changes.
+struct LiveText {
+    elapsed_secs: u64,
+    elapsed: SharedString,
+    fps_whole: i32,
+    fps: SharedString,
+    frames: u64,
+    frames_text: SharedString,
+    dropped: u64,
+    dropped_text: SharedString,
+    skipped: u64,
+    skipped_text: SharedString,
+}
+
+impl LiveText {
+    fn new() -> Self {
+        Self {
+            elapsed_secs: 0,
+            elapsed: SharedString::from("00:00"),
+            fps_whole: 0,
+            fps: SharedString::from("0"),
+            frames: 0,
+            frames_text: SharedString::from("0"),
+            dropped: 0,
+            dropped_text: SharedString::from("0"),
+            skipped: 0,
+            skipped_text: SharedString::from("0"),
+        }
+    }
+
+    fn reset(&mut self) {
+        *self = Self::new();
+    }
+
+    fn elapsed(&mut self, duration_ms: u64) -> SharedString {
+        let secs = duration_ms / 1000;
+        if secs != self.elapsed_secs {
+            self.elapsed_secs = secs;
+            self.elapsed = format_duration(duration_ms).into();
+        }
+        self.elapsed.clone()
+    }
+
+    fn fps(&mut self, fps: f64) -> SharedString {
+        let whole = fps.round() as i32;
+        if whole != self.fps_whole {
+            self.fps_whole = whole;
+            self.fps = format!("{whole}").into();
+        }
+        self.fps.clone()
+    }
+
+    fn frames(&mut self, frames: u64) -> SharedString {
+        if frames != self.frames {
+            self.frames = frames;
+            self.frames_text = frames.to_string().into();
+        }
+        self.frames_text.clone()
+    }
+
+    fn dropped(&mut self, dropped: u64) -> SharedString {
+        if dropped != self.dropped {
+            self.dropped = dropped;
+            self.dropped_text = dropped.to_string().into();
+        }
+        self.dropped_text.clone()
+    }
+
+    fn skipped(&mut self, skipped: u64) -> SharedString {
+        if skipped != self.skipped {
+            self.skipped = skipped;
+            self.skipped_text = skipped.to_string().into();
+        }
+        self.skipped_text.clone()
+    }
 }
 
 /// Encoded samples and the live frame channel, handed to `LiveSession` only
@@ -88,10 +159,15 @@ pub struct Controller {
     load_sampler: LoadSampler,
     frame_guard: Option<FrameGuard>,
     last_stats_at: Instant,
-    last_stats_view: StatsView,
+    last_stats: Option<StatsKey>,
+    last_platform_at: Instant,
+    system_status_cache: String,
+    performance_detail_cache: String,
     thermal_state: ThermalState,
     low_power_mode: bool,
     guard_text: String,
+    last_guard_active: bool,
+    live_text: LiveText,
     auto_stop_note: String,
 }
 
@@ -147,16 +223,25 @@ impl Controller {
             launch_notice: load_notice,
             last_permission_poll: Instant::now(),
             live_test: None,
-            load_sampler: LoadSampler::new(),
+            // CPU and memory cost a few microseconds to sample, but the GPU
+            // driver read costs a few hundred, so reuse it for one second.
+            load_sampler: LoadSampler::with_gpu_interval(Duration::from_secs(1)),
             frame_guard: None,
             // Forces the first tick to fill the meters right away.
             last_stats_at: Instant::now()
                 .checked_sub(Duration::from_secs(5))
                 .unwrap_or_else(Instant::now),
-            last_stats_view: StatsView::default(),
+            last_stats: None,
+            last_platform_at: Instant::now()
+                .checked_sub(Duration::from_secs(30))
+                .unwrap_or_else(Instant::now),
+            system_status_cache: String::new(),
+            performance_detail_cache: String::new(),
             thermal_state: ThermalState::Unknown,
             low_power_mode: false,
             guard_text: String::new(),
+            last_guard_active: false,
+            live_text: LiveText::new(),
             auto_stop_note: String::new(),
         })
     }
@@ -391,15 +476,16 @@ impl Controller {
         ui.set_capture_enabled(!self.capabilities.displays.is_empty());
         ui.set_output_directory(self.settings.output.directory.clone().into());
         ui.set_filename_template(self.settings.output.filename_template.clone().into());
-        // Legend has one light interface; keep the title bar light as well.
+        // The interface is light; keep the native title bar light as well.
         legend_platform_macos::apply_app_appearance(false);
+        ui.set_show_hud(self.settings.ui.show_hud);
         ui.set_hide_hud(self.settings.capture.hide_hud_from_capture);
         ui.set_open_video_on_finish(self.settings.ui.open_video_on_finish);
         ui.set_reveal_in_finder_on_finish(self.settings.ui.reveal_in_finder_on_finish);
         ui.set_check_updates(self.settings.ui.check_updates_on_launch);
         ui.set_status_line(self.status_line(permission_granted).into());
-        self.refresh_preflight(ui);
         self.refresh_system(ui, false, false, true);
+        self.refresh_preflight(ui);
 
         if !self.launch_notice.is_empty() {
             ui.set_notice_text(self.launch_notice.clone().into());
@@ -456,6 +542,7 @@ impl Controller {
         };
         self.settings.capture.include_cursor = ui.get_include_cursor();
         self.settings.capture.hide_hud_from_capture = ui.get_hide_hud();
+        self.settings.ui.show_hud = ui.get_show_hud();
         self.settings.ui.open_video_on_finish = ui.get_open_video_on_finish();
         self.settings.ui.reveal_in_finder_on_finish = ui.get_reveal_in_finder_on_finish();
         self.settings.output.directory = ui.get_output_directory().trim().to_string();
@@ -638,6 +725,8 @@ impl Controller {
             None
         };
         self.auto_stop_note.clear();
+        self.guard_text.clear();
+        self.last_guard_active = false;
         ui.set_guard_active(false);
         ui.set_guard_text("".into());
 
@@ -694,11 +783,12 @@ impl Controller {
         ui.set_can_pause(false);
         ui.set_can_stop(true);
         ui.set_state_text("Starting…".into());
-        ui.set_elapsed_text("00:00".into());
-        ui.set_fps_text("0".into());
-        ui.set_frames_text("0".into());
-        ui.set_dropped_text("0".into());
-        ui.set_skipped_text("0".into());
+        self.live_text.reset();
+        ui.set_elapsed_text(self.live_text.elapsed.clone());
+        ui.set_fps_text(self.live_text.fps.clone());
+        ui.set_frames_text(self.live_text.frames_text.clone());
+        ui.set_dropped_text(self.live_text.dropped_text.clone());
+        ui.set_skipped_text(self.live_text.skipped_text.clone());
         ui.set_output_file(plan.output_path.display().to_string().into());
         ui.set_error_text("".into());
         ui.set_last_saved(false);
@@ -724,13 +814,14 @@ impl Controller {
         let status = self.session.poll();
         let active = status.state.is_active();
 
-        if active != self.hud_visible {
-            if active {
+        let show_hud = active && self.settings.ui.show_hud;
+        if show_hud != self.hud_visible {
+            if show_hud {
                 let _ = hud.show();
             } else {
                 let _ = hud.hide();
             }
-            self.hud_visible = active;
+            self.hud_visible = show_hud;
         }
 
         if !active && self.seen_state == status.state {
@@ -746,10 +837,10 @@ impl Controller {
         if active {
             hud.set_paused(status.state == SessionState::Paused);
             hud.set_state_text(Self::state_label(status.state).into());
-            hud.set_elapsed_text(format_duration(status.duration_ms).into());
-            hud.set_frames_text(status.frames_appended.to_string().into());
-            hud.set_dropped_text(status.frames_dropped.to_string().into());
-            hud.set_skipped_text(status.frames_skipped.to_string().into());
+            hud.set_elapsed_text(self.live_text.elapsed(status.duration_ms));
+            hud.set_frames_text(self.live_text.frames(status.frames_appended));
+            hud.set_dropped_text(self.live_text.dropped(status.frames_dropped));
+            hud.set_skipped_text(self.live_text.skipped(status.frames_skipped));
             hud.set_can_pause(matches!(
                 status.state,
                 SessionState::Recording | SessionState::Paused
@@ -780,10 +871,10 @@ impl Controller {
             SessionState::Preparing | SessionState::Recording | SessionState::Paused
         ));
         ui.set_state_text(Self::state_label(status.state).into());
-        ui.set_elapsed_text(format_duration(status.duration_ms).into());
-        ui.set_frames_text(status.frames_appended.to_string().into());
-        ui.set_dropped_text(status.frames_dropped.to_string().into());
-        ui.set_skipped_text(status.frames_skipped.to_string().into());
+        ui.set_elapsed_text(self.live_text.elapsed(status.duration_ms));
+        ui.set_frames_text(self.live_text.frames(status.frames_appended));
+        ui.set_dropped_text(self.live_text.dropped(status.frames_dropped));
+        ui.set_skipped_text(self.live_text.skipped(status.frames_skipped));
         if let Some(path) = &status.path {
             ui.set_output_file(path.display().to_string().into());
         }
@@ -799,9 +890,10 @@ impl Controller {
         } else if status.state == SessionState::Paused {
             self.live_fps = 0.0;
         }
-        ui.set_fps_text(format!("{:.0}", self.live_fps).into());
+        let fps_text = self.live_text.fps(self.live_fps);
+        ui.set_fps_text(fps_text.clone());
         if active {
-            hud.set_fps_text(format!("{:.0}", self.live_fps).into());
+            hud.set_fps_text(fps_text);
         }
 
         if status.state == SessionState::Completed && self.seen_state != SessionState::Completed {
@@ -878,6 +970,7 @@ impl Controller {
     pub fn on_settings_changed(&mut self, ui: &MainWindow) {
         self.settings.capture.hide_hud_from_capture = ui.get_hide_hud();
         legend_platform_macos::apply_app_appearance(false);
+        self.settings.ui.show_hud = ui.get_show_hud();
         self.settings.ui.open_video_on_finish = ui.get_open_video_on_finish();
         self.settings.ui.reveal_in_finder_on_finish = ui.get_reveal_in_finder_on_finish();
         self.settings.ui.check_updates_on_launch = ui.get_check_updates();
@@ -1041,7 +1134,7 @@ impl Controller {
     }
 
     /// Recompute the pre-start summary from the current UI choices.
-    pub fn refresh_preflight(&self, ui: &MainWindow) {
+    pub fn refresh_preflight(&mut self, ui: &MainWindow) {
         let size = self.selected_capture_size(ui);
         let preset = self.selected_resolution(ui);
         let dimensions = size
@@ -1094,8 +1187,10 @@ impl Controller {
                 .into(),
         );
         ui.set_live_preflight_text(self.live_preflight_detail(ui).into());
-        ui.set_performance_detail(self.performance_detail(ui).into());
-        ui.set_system_status_text(self.system_status_text().into());
+        let detail = self.performance_detail(ui);
+        self.performance_detail_cache = detail.clone();
+        ui.set_performance_detail(detail.into());
+        ui.set_system_status_text(self.system_status_cache.clone().into());
     }
 
     /// Text shown under the live fields. It validates the destination shape
@@ -1170,58 +1265,94 @@ impl Controller {
         } else {
             detail.push_str(" Frame Guard is off, so capture stays at the frame rate you set.");
         }
-        if let Ok(snapshot) = legend_platform_macos::performance_snapshot() {
-            if snapshot.low_power_mode {
-                detail.push_str(" Low Power Mode is on.");
-            } else if matches!(snapshot.thermal_state.as_str(), "serious" | "critical") {
-                detail.push_str(&format!(
-                    " The Mac reports {} thermal pressure.",
-                    snapshot.thermal_state
-                ));
-            }
+        if self.low_power_mode {
+            detail.push_str(" Low Power Mode is on.");
+        } else if self.thermal_state.is_hot() {
+            detail.push_str(&format!(
+                " The Mac reports {} thermal pressure.",
+                self.thermal_state.label()
+            ));
         }
         detail
     }
 
-    fn system_status_text(&self) -> String {
+    /// Refresh thermal state and Low Power Mode from the Swift probe. That
+    /// probe returns JSON, so it runs less often than the C meters: once a
+    /// second while recording and once every five seconds while idle.
+    /// Returns true when the status line changed.
+    fn refresh_platform(&mut self, force: bool, active: bool) -> bool {
+        let interval = if active {
+            Duration::from_secs(1)
+        } else {
+            Duration::from_secs(5)
+        };
+        if !force && self.last_platform_at.elapsed() < interval {
+            return false;
+        }
+        self.last_platform_at = Instant::now();
         match legend_platform_macos::performance_snapshot() {
             Ok(snapshot) => {
+                let thermal = ThermalState::from_label(&snapshot.thermal_state);
+                let low_power = snapshot.low_power_mode;
+                if !force && thermal == self.thermal_state && low_power == self.low_power_mode {
+                    return false;
+                }
+                self.thermal_state = thermal;
+                self.low_power_mode = low_power;
                 let refresh = if snapshot.display_refresh_hz > 0.0 {
                     format!("{:.0} Hz display", snapshot.display_refresh_hz)
                 } else {
                     "display rate unknown".into()
                 };
-                format!(
+                let status = format!(
                     "{} cores · {} · thermal {} · Low Power Mode {} · C + Swift probes",
                     snapshot.processor_count,
                     refresh,
-                    snapshot.thermal_state,
-                    if snapshot.low_power_mode { "on" } else { "off" }
-                )
+                    thermal.label(),
+                    if low_power { "on" } else { "off" }
+                );
+                if status != self.system_status_cache {
+                    self.system_status_cache = status;
+                    return true;
+                }
+                false
             }
-            Err(_) => "System status is not available.".into(),
+            Err(_) => {
+                if self.system_status_cache.is_empty() {
+                    self.system_status_cache = "System status is not available.".into();
+                    return true;
+                }
+                false
+            }
         }
     }
 
     /// Refresh the CPU/GPU/memory/thermal meters and run the Frame Guard.
-    /// Sampling is rate-limited (1 s when idle, 500 ms while recording) and
-    /// Slint properties are written only when a displayed value changes.
+    /// CPU and memory sample at 500 ms while recording and every 2 s while
+    /// idle. The GPU read is reused for 1 s (see `LoadSampler`) and the Swift
+    /// thermal probe runs once a second while recording and every 5 s while
+    /// idle. Slint properties are written only when a displayed value changes.
     fn refresh_system(&mut self, ui: &MainWindow, active: bool, step_guard: bool, force: bool) {
         let interval = if active {
             Duration::from_millis(500)
         } else {
-            Duration::from_secs(1)
+            Duration::from_secs(2)
         };
         if !force && self.last_stats_at.elapsed() < interval {
             return;
         }
         self.last_stats_at = Instant::now();
 
-        let sample = self.load_sampler.sample();
-        if let Ok(snapshot) = legend_platform_macos::performance_snapshot() {
-            self.thermal_state = ThermalState::from_label(&snapshot.thermal_state);
-            self.low_power_mode = snapshot.low_power_mode;
+        if self.refresh_platform(force, active) {
+            ui.set_system_status_text(self.system_status_cache.clone().into());
+            let detail = self.performance_detail(ui);
+            if detail != self.performance_detail_cache {
+                self.performance_detail_cache = detail.clone();
+                ui.set_performance_detail(detail.into());
+            }
         }
+
+        let sample = self.load_sampler.sample();
 
         // Frame Guard policy: lower the capture FPS cap under sustained load,
         // then raise it after a calm stretch. Only the live capture is
@@ -1238,61 +1369,57 @@ impl Controller {
             }
         }
         if let Some(fps) = new_capture_fps {
-            if self.session.backend().set_capture_fps(fps) {
-                ui.set_guard_active(
-                    self.frame_guard
-                        .as_ref()
-                        .is_some_and(FrameGuard::is_yielding),
-                );
-            }
+            let _ = self.session.backend().set_capture_fps(fps);
         }
 
         let cpu_whole = sample.cpu_whole();
         let gpu_whole = sample.gpu_whole();
         let memory_whole = sample.memory_whole();
-        let thermal_text = match self.thermal_state {
-            ThermalState::Nominal => "Nominal",
-            ThermalState::Fair => "Fair",
-            ThermalState::Serious => "Serious",
-            ThermalState::Critical => "Critical",
-            ThermalState::Unknown => "—",
+        let key = StatsKey {
+            cpu: cpu_whole,
+            gpu: gpu_whole,
+            memory: memory_whole,
+            thermal: self.thermal_state,
         };
-        let view = StatsView {
-            cpu_text: cpu_whole
-                .map(|v| format!("{v}%"))
-                .unwrap_or_else(|| "—".into()),
-            gpu_text: gpu_whole
-                .map(|v| format!("{v}%"))
-                .unwrap_or_else(|| "—".into()),
-            memory_text: memory_whole
-                .map(|v| format!("{v}%"))
-                .unwrap_or_else(|| "—".into()),
-            thermal_text: thermal_text.into(),
-            cpu_level: cpu_whole.unwrap_or(0) as f32 / 100.0,
-            gpu_level: gpu_whole.unwrap_or(0) as f32 / 100.0,
-            memory_level: memory_whole.unwrap_or(0) as f32 / 100.0,
-            thermal_level: match self.thermal_state {
+        if force || self.last_stats != Some(key) {
+            self.last_stats = Some(key);
+            let thermal_text = match self.thermal_state {
+                ThermalState::Nominal => "Nominal",
+                ThermalState::Fair => "Fair",
+                ThermalState::Serious => "Serious",
+                ThermalState::Critical => "Critical",
+                ThermalState::Unknown => "—",
+            };
+            ui.set_cpu_text(
+                cpu_whole
+                    .map(|v| format!("{v}%"))
+                    .unwrap_or_else(|| "—".into())
+                    .into(),
+            );
+            ui.set_gpu_text(
+                gpu_whole
+                    .map(|v| format!("{v}%"))
+                    .unwrap_or_else(|| "—".into())
+                    .into(),
+            );
+            ui.set_memory_text(
+                memory_whole
+                    .map(|v| format!("{v}%"))
+                    .unwrap_or_else(|| "—".into())
+                    .into(),
+            );
+            ui.set_thermal_text(thermal_text.into());
+            ui.set_cpu_level(cpu_whole.unwrap_or(0) as f32 / 100.0);
+            ui.set_gpu_level(gpu_whole.unwrap_or(0) as f32 / 100.0);
+            ui.set_memory_level(memory_whole.unwrap_or(0) as f32 / 100.0);
+            ui.set_thermal_level(match self.thermal_state {
                 ThermalState::Nominal => 0.15,
                 ThermalState::Fair => 0.45,
                 ThermalState::Serious => 0.8,
                 ThermalState::Critical => 1.0,
                 ThermalState::Unknown => 0.0,
-            },
-            thermal_warn: self.thermal_state.is_hot(),
-            status_text: self.system_status_text(),
-        };
-        if view != self.last_stats_view {
-            ui.set_cpu_text(view.cpu_text.clone().into());
-            ui.set_gpu_text(view.gpu_text.clone().into());
-            ui.set_memory_text(view.memory_text.clone().into());
-            ui.set_thermal_text(view.thermal_text.clone().into());
-            ui.set_cpu_level(view.cpu_level);
-            ui.set_gpu_level(view.gpu_level);
-            ui.set_memory_level(view.memory_level);
-            ui.set_thermal_level(view.thermal_level);
-            ui.set_thermal_warn(view.thermal_warn);
-            ui.set_system_status_text(view.status_text.clone().into());
-            self.last_stats_view = view;
+            });
+            ui.set_thermal_warn(self.thermal_state.is_hot());
         }
 
         // Recording dashboard line: shows the guard decision and the current
@@ -1334,8 +1461,9 @@ impl Controller {
                 .frame_guard
                 .as_ref()
                 .is_some_and(FrameGuard::is_yielding);
-        if guard_text != self.guard_text || ui.get_guard_active() != guard_yielding {
+        if guard_text != self.guard_text || guard_yielding != self.last_guard_active {
             self.guard_text = guard_text;
+            self.last_guard_active = guard_yielding;
             ui.set_guard_text(self.guard_text.clone().into());
             ui.set_guard_active(guard_yielding);
         }
@@ -1709,6 +1837,17 @@ impl Controller {
             .spawn()
             .map_err(|error| format!("The recording could not be opened: {error}"))?;
         Ok(())
+    }
+
+    /// Copy the path of the most recent recording to the clipboard.
+    pub fn copy_last_path(&self, ui: &MainWindow) {
+        let Some(path) = self.output_path.as_ref() else {
+            ui.set_error_text("No recording has been saved yet.".into());
+            return;
+        };
+        legend_platform_macos::clipboard_set(&path.display().to_string());
+        ui.set_error_text("".into());
+        ui.set_notice_text("Recording path copied to the clipboard.".into());
     }
 
     pub fn open_output_folder(&mut self, ui: &MainWindow) -> Result<(), String> {

@@ -1,40 +1,44 @@
 import { AboutSlint, ComboBox, LineEdit, Palette, ScrollView, SpinBox } from "std-widgets.slint";
 
-// Light, quiet palette. One green accent, neutral ink and surfaces,
-// hairline borders, no gradients or glows. Compact sizing keeps the whole
-// studio in a 340x560 window.
+// Legend palette: standard light macOS surfaces, near-black text, one calm
+// green accent for primary actions and selected states. Flat fills only.
 global Theme {
-    in property <color> window: #F5F6F8;
+    in property <color> window: #F2F2F4;
     in property <color> surface: #FFFFFF;
-    in property <color> subtle: #EEF0F3;
-    in property <color> subtle-hover: #E3E7EC;
-    in property <color> hover: #F6F7F9;
-    in property <color> pressed: #EEF0F3;
-    in property <color> border: #E4E7EC;
-    in property <color> border-strong: #D0D5DD;
-    in property <color> text: #101828;
-    in property <color> text-secondary: #475467;
-    in property <color> text-muted: #667085;
-    in property <color> text-faint: #98A2B3;
-    in property <color> accent: #0E7C5B;
-    in property <color> accent-hover: #0B6A4E;
-    in property <color> accent-pressed: #095741;
-    in property <color> accent-soft: #EDF7F2;
-    in property <color> accent-border: #C3E2D4;
-    in property <color> danger: #C9372C;
-    in property <color> danger-hover: #B42318;
-    in property <color> danger-pressed: #912018;
-    in property <color> warning-bg: #FFFAEB;
-    in property <color> warning-border: #F5D48A;
-    in property <color> warning-text: #854A0E;
-    in property <color> success-bg: #F0F9F4;
-    in property <color> success-border: #BCE3CE;
-    in property <color> success-text: #08694C;
-    in property <color> disabled-bg: #EDF0F3;
-    in property <color> disabled-text: #98A2B3;
-    in property <color> record: #E5484D;
-    in property <color> amber: #F79009;
-    in property <color> green: #12B76A;
+    in property <color> surface-hover: #F5F5F7;
+    in property <color> surface-pressed: #E8E8EC;
+    in property <color> hover: #E7E7EC;
+    in property <color> pressed: #DADAE0;
+    in property <color> border: #E3E3E8;
+    in property <color> border-strong: #D0D0D6;
+    in property <color> track: #E8E8EC;
+    in property <color> text: #1D1D1F;
+    in property <color> text-secondary: #4A4A50;
+    in property <color> text-muted: #6E6E76;
+    in property <color> text-faint: #A0A0A8;
+    in property <color> accent: #14805A;
+    in property <color> accent-hover: #0F6C4B;
+    in property <color> accent-pressed: #0C5A3E;
+    in property <color> accent-soft: #EAF4EF;
+    in property <color> accent-border: #BFDDCE;
+    in property <color> danger: #D23B36;
+    in property <color> danger-hover: #BC302B;
+    in property <color> danger-pressed: #A32723;
+    in property <color> danger-ink: #B3261F;
+    in property <color> danger-soft: #FBECEB;
+    in property <color> danger-border: #EFC3C0;
+    in property <color> warning-bg: #FFF7E6;
+    in property <color> warning-border: #EBD5A3;
+    in property <color> warning-text: #7A5410;
+    in property <color> warn-ink: #9A5B06;
+    in property <color> success-bg: #EDF7F1;
+    in property <color> success-border: #BEDFCE;
+    in property <color> success-text: #0D6644;
+    in property <color> disabled-bg: #E9E9ED;
+    in property <color> disabled-text: #A5A5AD;
+    in property <color> record: #E0453F;
+    in property <color> amber: #C98410;
+    in property <color> green: #1E9A63;
 }
 
 component Switch inherits Rectangle {
@@ -42,31 +46,31 @@ component Switch inherits Rectangle {
     in property <bool> enabled: true;
     callback toggled(bool);
 
-    width: 34px;
-    height: 20px;
-    border-radius: 10px;
+    width: 30px;
+    height: 18px;
+    border-radius: 9px;
     background: !root.enabled
         ? Theme.disabled-bg
-        : (root.checked ? Theme.accent : #CDD4DD);
+        : (root.checked ? Theme.accent : #D2D2D8);
 
-    animate background { duration: 120ms; }
+    animate background { duration: 110ms; }
+
     accessible-role: checkbox;
 
     Rectangle {
         width: 14px;
         height: 14px;
-        y: 3px;
-        x: root.checked ? root.width - 17px : 3px;
+        y: 2px;
+        x: root.checked ? root.width - 16px : 2px;
         border-radius: 7px;
-        background: root.enabled ? #FFFFFF : #F7F8FA;
-        drop-shadow-color: #10182830;
-        drop-shadow-blur: 2px;
-        drop-shadow-offset-y: 1px;
+        background: #FFFFFF;
 
-        animate x { duration: 120ms; }
+        animate x { duration: 110ms; }
     }
 
     TouchArea {
+        width: parent.width;
+        height: parent.height;
         enabled: root.enabled;
         mouse-cursor: pointer;
         clicked => {
@@ -83,33 +87,33 @@ component IconButton inherits Rectangle {
     in property <bool> active: false;
     callback clicked();
 
-    width: 26px;
-    height: 26px;
-    border-radius: 6px;
-    background: root.active
+    width: 22px;
+    height: 22px;
+    border-radius: 5px;
+    background: button-touch.pressed
         ? Theme.pressed
-        : (button-touch.has-hover ? Theme.subtle : transparent);
-
-    animate background { duration: 100ms; }
+        : (root.active
+            ? Theme.pressed
+            : (button-touch.has-hover ? Theme.hover : transparent));
 
     Image {
-        x: 6px;
-        y: 6px;
-        width: 14px;
-        height: 14px;
+        x: 5px;
+        y: 5px;
+        width: 12px;
+        height: 12px;
         source: root.icon;
         image-fit: contain;
         colorize: root.active ? Theme.text : Theme.text-muted;
     }
 
     if root.badge : Rectangle {
-        x: root.width - 7px;
+        x: root.width - 5px;
         y: 2px;
-        width: 6px;
-        height: 6px;
+        width: 5px;
+        height: 5px;
         border-radius: 3px;
-        background: Theme.amber;
-        border-width: 1.5px;
+        background: Theme.accent;
+        border-width: 1px;
         border-color: Theme.window;
     }
 
@@ -117,6 +121,8 @@ component IconButton inherits Rectangle {
     accessible-label: root.accessible-name;
 
     button-touch := TouchArea {
+        width: parent.width;
+        height: parent.height;
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
     }
@@ -127,17 +133,17 @@ component AppButton inherits Rectangle {
     in property <bool> primary: false;
     in property <bool> danger: false;
     in property <bool> enabled: true;
-    in property <length> text-size: 11px;
+    in property <length> text-size: 10.5px;
     callback clicked();
 
     height: 28px;
-    border-radius: 7px;
+    border-radius: 6px;
     border-width: 1px;
     border-color: !root.enabled
         ? Theme.border
-        : (root.danger
-            ? Theme.danger-pressed
-            : (root.primary ? Theme.accent-pressed : Theme.border-strong));
+        : (root.primary || root.danger
+            ? transparent
+            : Theme.border-strong);
     background: !root.enabled
         ? Theme.disabled-bg
         : (root.danger
@@ -149,13 +155,14 @@ component AppButton inherits Rectangle {
                     ? Theme.accent-pressed
                     : (button-touch.has-hover ? Theme.accent-hover : Theme.accent))
                 : (button-touch.pressed
-                    ? Theme.pressed
-                    : (button-touch.has-hover ? Theme.hover : Theme.surface))));
+                    ? Theme.surface-pressed
+                    : (button-touch.has-hover ? Theme.surface-hover : Theme.surface))));
 
-    animate background { duration: 90ms; }
+    animate background { duration: 80ms; }
 
     Text {
-        width: parent.width;
+        x: 4px;
+        width: parent.width - 8px;
         height: parent.height;
         text: root.text;
         color: !root.enabled
@@ -165,25 +172,59 @@ component AppButton inherits Rectangle {
         font-weight: 600;
         horizontal-alignment: center;
         vertical-alignment: center;
+        overflow: elide;
     }
 
     accessible-role: button;
     accessible-label: root.text;
 
     button-touch := TouchArea {
+        width: parent.width;
+        height: parent.height;
         enabled: root.enabled;
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
     }
 }
 
-// Segmented control: light track with a white selected segment.
+component TextButton inherits Rectangle {
+    in property <string> text;
+    callback clicked();
+
+    width: 44px;
+    height: 24px;
+    border-radius: 5px;
+    background: text-touch.pressed
+        ? Theme.pressed
+        : (text-touch.has-hover ? Theme.hover : transparent);
+
+    Text {
+        width: parent.width;
+        height: parent.height;
+        text: root.text;
+        color: Theme.accent;
+        font-size: 11px;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    accessible-role: button;
+    accessible-label: root.text;
+
+    text-touch := TouchArea {
+        width: parent.width;
+        height: parent.height;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Segmented control: light recessed track, white selected segment.
 component Segmented inherits Rectangle {
-    height: 28px;
-    background: Theme.subtle;
-    border-radius: 7px;
-    border-width: 1px;
-    border-color: Theme.border;
+    height: 26px;
+    background: Theme.track;
+    border-radius: 6px;
 
     HorizontalLayout {
         padding: 2px;
@@ -198,14 +239,12 @@ component Segment inherits Rectangle {
     callback clicked();
 
     height: 22px;
-    border-radius: 5px;
+    border-radius: 4px;
     border-width: root.selected ? 1px : 0px;
-    border-color: Theme.border;
+    border-color: Theme.border-strong;
     background: root.selected
         ? Theme.surface
-        : (segment-touch.has-hover ? Theme.subtle-hover : transparent);
-
-    animate background { duration: 100ms; }
+        : (segment-touch.has-hover ? #E0E0E6 : transparent);
 
     accessible-role: button;
     accessible-label: root.text;
@@ -214,55 +253,47 @@ component Segment inherits Rectangle {
         width: parent.width;
         height: parent.height;
         text: root.text;
-        color: root.selected ? Theme.text : Theme.text-muted;
+        color: root.selected ? Theme.text : Theme.text-secondary;
         font-size: 10px;
         font-weight: root.selected ? 600 : 500;
         horizontal-alignment: center;
         vertical-alignment: center;
+        overflow: elide;
     }
 
     segment-touch := TouchArea {
+        width: parent.width;
+        height: parent.height;
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
     }
 }
 
-component TabButton inherits Rectangle {
-    in property <string> text;
-    in property <bool> selected: false;
-    callback clicked();
+// SpinBox with a narrow fixed field. The stock widget enforces a 128px
+// minimum width, so a small layout container owns the narrow width instead.
+component CompactSpin inherits Rectangle {
+    in-out property <int> value: 0;
+    in property <int> minimum: 0;
+    in property <int> maximum: 100;
+    in property <length> field-width: 64px;
+    callback edited(int);
 
-    height: 32px;
+    width: root.field-width;
+    height: 28px;
     background: transparent;
 
-    accessible-role: button;
-    accessible-label: root.text;
+    HorizontalLayout {
+        padding: 0px;
+        spacing: 0px;
 
-    Text {
-        width: parent.width;
-        height: parent.height - 2px;
-        text: root.text;
-        color: root.selected
-            ? Theme.text
-            : (tab-touch.has-hover ? Theme.text-secondary : Theme.text-muted);
-        font-size: 11px;
-        font-weight: root.selected ? 600 : 500;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-    }
-
-    Rectangle {
-        x: 10px;
-        y: root.height - 2px;
-        width: root.width - 20px;
-        height: 2px;
-        border-radius: 1px;
-        background: root.selected ? Theme.accent : transparent;
-    }
-
-    tab-touch := TouchArea {
-        mouse-cursor: pointer;
-        clicked => { root.clicked(); }
+        SpinBox {
+            min-width: 0px;
+            height: 28px;
+            value <=> root.value;
+            minimum: root.minimum;
+            maximum: root.maximum;
+            edited(v) => { root.edited(v); }
+        }
     }
 }
 
@@ -272,24 +303,18 @@ component HudButton inherits Rectangle {
     in property <bool> enabled: true;
     callback clicked();
 
-    width: 48px;
+    width: 46px;
     height: 24px;
     border-radius: 6px;
-    border-width: 1px;
-    border-color: !root.enabled
-        ? Theme.border
-        : (root.danger ? Theme.danger-pressed : Theme.border-strong);
     background: !root.enabled
-        ? Theme.disabled-bg
+        ? #FFFFFF14
         : (root.danger
             ? (hud-touch.pressed
-                ? Theme.danger-pressed
-                : (hud-touch.has-hover ? Theme.danger-hover : Theme.danger))
+                ? #E03B31
+                : (hud-touch.has-hover ? #FF5B51 : #FF453A))
             : (hud-touch.pressed
-                ? Theme.pressed
-                : (hud-touch.has-hover ? Theme.hover : Theme.surface)));
-
-    animate background { duration: 90ms; }
+                ? #FFFFFF42
+                : (hud-touch.has-hover ? #FFFFFF30 : #FFFFFF1F)));
 
     accessible-role: button;
     accessible-label: root.text;
@@ -298,16 +323,16 @@ component HudButton inherits Rectangle {
         width: parent.width;
         height: parent.height;
         text: root.text;
-        color: !root.enabled
-            ? Theme.disabled-text
-            : (root.danger ? #FFFFFF : Theme.text);
-        font-size: 9px;
+        color: root.enabled ? #FFFFFF : #FFFFFF66;
+        font-size: 10px;
         font-weight: 600;
         horizontal-alignment: center;
         vertical-alignment: center;
     }
 
     hud-touch := TouchArea {
+        width: parent.width;
+        height: parent.height;
         enabled: root.enabled;
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
@@ -320,22 +345,21 @@ component FieldLabel inherits Text {
     font-weight: 500;
 }
 
-component SectionLabel inherits Text {
-    color: Theme.text-muted;
-    font-size: 9px;
-    font-weight: 600;
-    letter-spacing: 0.7px;
-}
-
 component HintText inherits Text {
     color: Theme.text-muted;
     font-size: 10px;
     wrap: word-wrap;
 }
 
+component SectionLabel inherits Text {
+    color: Theme.text-muted;
+    font-size: 10px;
+    font-weight: 600;
+}
+
 component Panel inherits Rectangle {
     background: Theme.surface;
-    border-radius: 10px;
+    border-radius: 8px;
     border-width: 1px;
     border-color: Theme.border;
     vertical-stretch: 0;
@@ -347,16 +371,16 @@ component Panel inherits Rectangle {
 }
 
 component Body inherits VerticalLayout {
-    padding-left: 12px;
-    padding-right: 12px;
-    padding-top: 11px;
-    padding-bottom: 11px;
-    spacing: 9px;
+    padding-left: 10px;
+    padding-right: 10px;
+    padding-top: 9px;
+    padding-bottom: 9px;
+    spacing: 7px;
 }
 
 component RowDivider inherits HorizontalLayout {
-    padding-left: 12px;
-    padding-right: 12px;
+    padding-left: 10px;
+    padding-right: 10px;
 
     Rectangle {
         height: 1px;
@@ -372,11 +396,11 @@ component ToggleRow inherits HorizontalLayout {
     in property <bool> flush: false;
     callback toggled(bool);
 
-    padding-left: root.flush ? 0px : 12px;
-    padding-right: root.flush ? 0px : 12px;
-    padding-top: root.flush ? 2px : 8px;
-    padding-bottom: root.flush ? 2px : 8px;
-    spacing: 10px;
+    padding-left: root.flush ? 0px : 10px;
+    padding-right: root.flush ? 0px : 10px;
+    padding-top: root.flush ? 1px : (root.hint == "" ? 7px : 8px);
+    padding-bottom: root.flush ? 1px : (root.hint == "" ? 7px : 8px);
+    spacing: 8px;
     cross-axis-alignment: center;
 
     VerticalLayout {
@@ -386,7 +410,7 @@ component ToggleRow inherits HorizontalLayout {
         Text {
             text: root.title;
             color: root.enabled ? Theme.text : Theme.text-faint;
-            font-size: 12px;
+            font-size: 11.5px;
             font-weight: 500;
             overflow: elide;
         }
@@ -396,7 +420,7 @@ component ToggleRow inherits HorizontalLayout {
             color: Theme.text-muted;
             font-size: 10px;
             wrap: word-wrap;
-            max-lines: 4;
+            max-lines: 5;
             overflow: elide;
         }
     }
@@ -406,6 +430,188 @@ component ToggleRow inherits HorizontalLayout {
         enabled: root.enabled;
         accessible-label: root.title;
         toggled(value) => { root.toggled(value); }
+    }
+}
+
+component TabItem inherits Rectangle {
+    in property <string> text;
+    in property <length> line-width: 32px;
+    in property <bool> selected: false;
+    callback clicked();
+
+    height: 30px;
+    background: tab-touch.pressed
+        ? Theme.pressed
+        : (tab-touch.has-hover && !root.selected ? Theme.hover : transparent);
+
+    Text {
+        width: parent.width;
+        height: parent.height;
+        text: root.text;
+        color: root.selected ? Theme.text : Theme.text-secondary;
+        font-size: 11px;
+        font-weight: root.selected ? 600 : 500;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    if root.selected : Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: parent.height - 2px;
+        width: root.line-width;
+        height: 2px;
+        border-radius: 1px;
+        background: Theme.accent;
+    }
+
+    accessible-role: button;
+    accessible-label: root.text;
+
+    tab-touch := TouchArea {
+        width: parent.width;
+        height: parent.height;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// One cell of the status line under the tabs: muted label, then the value.
+component MeterCell inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> value;
+    in property <bool> warn: false;
+
+    horizontal-stretch: 1;
+    spacing: 3px;
+    cross-axis-alignment: center;
+
+    Text {
+        text: root.label;
+        color: Theme.text-muted;
+        font-size: 10px;
+        vertical-alignment: center;
+    }
+
+    Text {
+        text: root.value;
+        color: root.warn ? Theme.warn-ink : Theme.text;
+        font-size: 10px;
+        font-weight: 600;
+        vertical-alignment: center;
+        overflow: elide;
+        horizontal-stretch: 1;
+    }
+}
+
+component Gauge inherits VerticalLayout {
+    in property <string> label;
+    in property <string> value;
+    in property <float> level: 0.0;
+    in property <bool> warn: false;
+
+    padding-left: 10px;
+    padding-right: 10px;
+    padding-top: 8px;
+    padding-bottom: 9px;
+    spacing: 2px;
+
+    Text {
+        text: root.value;
+        color: root.warn ? Theme.warn-ink : Theme.text;
+        font-size: 17px;
+        font-weight: 600;
+        overflow: elide;
+    }
+
+    Text {
+        text: root.label;
+        color: Theme.text-muted;
+        font-size: 10px;
+    }
+
+    VerticalLayout {
+        padding-top: 2px;
+
+        Rectangle {
+            height: 3px;
+            border-radius: 2px;
+            background: Theme.track;
+
+            Rectangle {
+                width: parent.width * root.level;
+                height: parent.height;
+                border-radius: 2px;
+                background: root.warn ? Theme.amber : Theme.accent;
+            }
+        }
+    }
+}
+
+component Bullet inherits HorizontalLayout {
+    in property <string> text;
+
+    spacing: 7px;
+    alignment: start;
+
+    VerticalLayout {
+        padding-top: 5px;
+
+        Rectangle {
+            width: 4px;
+            height: 4px;
+            border-radius: 2px;
+            background: Theme.text-faint;
+        }
+    }
+
+    Text {
+        text: root.text;
+        color: Theme.text-secondary;
+        font-size: 10px;
+        wrap: word-wrap;
+        horizontal-stretch: 1;
+    }
+}
+
+component ShortcutRow inherits HorizontalLayout {
+    in property <string> keys;
+    in property <string> label;
+
+    padding-left: 10px;
+    padding-right: 10px;
+    padding-top: 5px;
+    padding-bottom: 5px;
+    spacing: 8px;
+    cross-axis-alignment: center;
+
+    Text {
+        text: root.label;
+        color: Theme.text;
+        font-size: 11px;
+        horizontal-stretch: 1;
+        vertical-alignment: center;
+    }
+
+    Rectangle {
+        height: 18px;
+        border-radius: 4px;
+        border-width: 1px;
+        border-color: Theme.border-strong;
+        background: Theme.surface-hover;
+
+        HorizontalLayout {
+            padding-left: 5px;
+            padding-right: 5px;
+            alignment: center;
+
+            Text {
+                text: root.keys;
+                color: Theme.text-secondary;
+                font-size: 9.5px;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+        }
     }
 }
 
@@ -421,187 +627,23 @@ component Metric inherits VerticalLayout {
     Text {
         text: root.value;
         color: Theme.text;
-        font-size: 15px;
+        font-size: 14px;
         font-weight: 600;
-        font-family: "Menlo";
         horizontal-alignment: center;
     }
 
     Text {
         text: root.label;
         color: Theme.text-muted;
-        font-size: 9px;
+        font-size: 9.5px;
         horizontal-alignment: center;
-    }
-}
-
-// One compact meter: label, value, and a 2px fill bar.
-component MeterCell inherits VerticalLayout {
-    in property <string> label;
-    in property <string> value;
-    in property <float> level: 0.0;
-    in property <bool> warn: false;
-
-    horizontal-stretch: 1;
-    spacing: 3px;
-
-    HorizontalLayout {
-        spacing: 3px;
-        cross-axis-alignment: center;
-
-        Text {
-            text: root.label;
-            color: Theme.text-muted;
-            font-size: 8px;
-            font-weight: 600;
-            letter-spacing: 0.5px;
-            vertical-alignment: center;
-        }
-
-        Rectangle { horizontal-stretch: 1; }
-
-        Text {
-            text: root.value;
-            color: root.warn ? Theme.warning-text : Theme.text;
-            font-size: 9px;
-            font-weight: 600;
-            font-family: "Menlo";
-            vertical-alignment: center;
-        }
-    }
-
-    Rectangle {
-        height: 2px;
-        border-radius: 1px;
-        background: Theme.subtle;
-
-        Rectangle {
-            width: parent.width * root.level;
-            height: parent.height;
-            border-radius: 1px;
-            background: root.warn ? Theme.amber : Theme.accent;
-        }
-    }
-}
-
-// Larger gauge used on the Guard tab.
-component Gauge inherits VerticalLayout {
-    in property <string> label;
-    in property <string> value;
-    in property <float> level: 0.0;
-    in property <bool> warn: false;
-
-    padding-left: 10px;
-    padding-right: 10px;
-    padding-top: 8px;
-    padding-bottom: 9px;
-    spacing: 4px;
-
-    Text {
-        text: root.label;
-        color: Theme.text-muted;
-        font-size: 8px;
-        font-weight: 600;
-        letter-spacing: 0.6px;
-    }
-
-    Text {
-        text: root.value;
-        color: root.warn ? Theme.warning-text : Theme.text;
-        font-size: 18px;
-        font-weight: 600;
-        font-family: "Menlo";
-        overflow: elide;
-    }
-
-    Rectangle {
-        height: 3px;
-        border-radius: 2px;
-        background: Theme.subtle;
-
-        Rectangle {
-            width: parent.width * root.level;
-            height: parent.height;
-            border-radius: 2px;
-            background: root.warn ? Theme.amber : Theme.accent;
-        }
-    }
-}
-
-component Bullet inherits HorizontalLayout {
-    in property <string> text;
-
-    spacing: 6px;
-    alignment: start;
-
-    VerticalLayout {
-        padding-top: 4px;
-        padding-bottom: 3px;
-
-        Rectangle {
-            width: 4px;
-            height: 4px;
-            border-radius: 2px;
-            background: Theme.accent;
-        }
-    }
-
-    Text {
-        text: root.text;
-        color: Theme.text-muted;
-        font-size: 10px;
-        wrap: word-wrap;
-        horizontal-stretch: 1;
-    }
-}
-
-component ShortcutRow inherits HorizontalLayout {
-    in property <string> keys;
-    in property <string> label;
-
-    padding-left: 12px;
-    padding-right: 12px;
-    padding-top: 6px;
-    padding-bottom: 6px;
-    spacing: 8px;
-    cross-axis-alignment: center;
-
-    Text {
-        text: root.label;
-        color: Theme.text-secondary;
-        font-size: 11px;
-        horizontal-stretch: 1;
-        vertical-alignment: center;
-    }
-
-    Rectangle {
-        height: 20px;
-        border-radius: 5px;
-        border-width: 1px;
-        border-color: Theme.border;
-        background: Theme.subtle;
-
-        HorizontalLayout {
-            padding-left: 6px;
-            padding-right: 6px;
-            alignment: center;
-
-            Text {
-                text: root.keys;
-                color: Theme.text-secondary;
-                font-size: 9px;
-                font-weight: 600;
-                font-family: "Menlo";
-                vertical-alignment: center;
-            }
-        }
     }
 }
 
 export component MainWindow inherits Window {
     title: "Legend";
-    width: 340px;
-    height: 520px;
+    width: 300px;
+    height: 420px;
     background: Theme.window;
     default-font-size: 11px;
     always-on-top: root.pinned;
@@ -680,7 +722,7 @@ export component MainWindow inherits Window {
     in property <string> performance-detail: "";
     in property <string> system-status-text: "";
 
-    // Load meters. Levels are 0.0 to 1.0 for the fill bars.
+    // Load meters. Levels are 0.0 to 1.0 for the Guard gauges.
     in property <string> cpu-text: "—";
     in property <string> gpu-text: "—";
     in property <string> memory-text: "—";
@@ -698,10 +740,12 @@ export component MainWindow inherits Window {
     in property <bool> permission-granted: false;
     in property <string> permission-detail: "";
     in property <bool> capture-enabled: true;
+
     in-out property <string> output-directory: "";
     in-out property <string> filename-template: "";
 
     in-out property <bool> hide-hud: true;
+    in-out property <bool> show-hud: true;
     in-out property <bool> open-video-on-finish: true;
     in-out property <bool> reveal-in-finder-on-finish: true;
 
@@ -737,7 +781,7 @@ export component MainWindow inherits Window {
     in property <string> update-checksum-url: "";
     in property <string> update-dmg-name: "";
 
-    // 0 Capture · 1 Audio · 2 Video · 3 Output · 4 Guard · 5 About · 6 Settings
+    // 0 Capture · 1 Audio · 2 Video · 3 Output · 4 Guard · 5 Settings & About
     in-out property <int> tab: 0;
 
     callback start-requested();
@@ -767,6 +811,7 @@ export component MainWindow inherits Window {
     callback performance-changed();
     callback open-last-recording();
     callback reveal-last-recording();
+    callback copy-last-path();
     callback check-updates-requested();
     callback download-update();
     callback open-release-notes();
@@ -777,30 +822,29 @@ export component MainWindow inherits Window {
 
         // ---------- Header ----------
         HorizontalLayout {
-            padding-left: 14px;
-            padding-right: 10px;
-            padding-top: 9px;
-            padding-bottom: 3px;
-            spacing: 7px;
+            height: 38px;
+            padding-left: 10px;
+            padding-right: 6px;
+            spacing: 5px;
             cross-axis-alignment: center;
 
             Rectangle {
-                width: 22px;
-                height: 22px;
-                border-radius: 11px;
+                width: 20px;
+                height: 20px;
+                border-radius: 5px;
                 clip: true;
 
                 Image {
                     source: @image-url("../../../Resources/AppIcon-circle.png");
-                    width: 22px;
-                    height: 22px;
+                    width: 20px;
+                    height: 20px;
                 }
             }
 
             Text {
                 text: "Legend";
                 color: Theme.text;
-                font-size: 14px;
+                font-size: 13px;
                 font-weight: 600;
                 vertical-alignment: center;
             }
@@ -812,8 +856,8 @@ export component MainWindow inherits Window {
                 cross-axis-alignment: center;
 
                 Rectangle {
-                    width: 5px;
-                    height: 5px;
+                    width: 6px;
+                    height: 6px;
                     border-radius: 3px;
                     background: root.recording
                         ? (root.paused ? Theme.amber : Theme.record)
@@ -825,9 +869,9 @@ export component MainWindow inherits Window {
                         ? (root.paused ? "Paused" : "Recording")
                         : (root.permission-granted ? "Ready" : "Setup needed");
                     color: root.recording
-                        ? Theme.text-secondary
-                        : (root.permission-granted ? Theme.success-text : Theme.warning-text);
-                    font-size: 10px;
+                        ? (root.paused ? Theme.warn-ink : Theme.danger-ink)
+                        : (root.permission-granted ? Theme.text-secondary : Theme.warning-text);
+                    font-size: 10.5px;
                     font-weight: 500;
                     vertical-alignment: center;
                 }
@@ -843,125 +887,132 @@ export component MainWindow inherits Window {
                 icon: @image-url("../../../Resources/icons/gearshape.png");
                 accessible-name: "Settings";
                 badge: root.update-available;
-                active: root.tab == 6;
-                clicked => { root.tab = root.tab == 6 ? 0 : 6; }
+                active: root.tab == 5;
+                clicked => { root.tab = root.tab == 5 ? 0 : 5; }
             }
         }
 
-        // ---------- Tabs ----------
-        if !root.recording : HorizontalLayout {
-            padding-left: 8px;
-            padding-right: 8px;
-
-            TabButton {
-                text: "Capture";
-                selected: root.tab == 0;
-                horizontal-stretch: 1;
-                clicked => { root.tab = 0; }
-            }
-            TabButton {
-                text: "Audio";
-                selected: root.tab == 1;
-                horizontal-stretch: 1;
-                clicked => { root.tab = 1; }
-            }
-            TabButton {
-                text: "Video";
-                selected: root.tab == 2;
-                horizontal-stretch: 1;
-                clicked => { root.tab = 2; }
-            }
-            TabButton {
-                text: "Output";
-                selected: root.tab == 3;
-                horizontal-stretch: 1;
-                clicked => { root.tab = 3; }
-            }
-            TabButton {
-                text: "Guard";
-                selected: root.tab == 4;
-                horizontal-stretch: 1;
-                clicked => { root.tab = 4; }
-            }
-            TabButton {
-                text: "About";
-                selected: root.tab == 5;
-                horizontal-stretch: 1;
-                clicked => { root.tab = 5; }
-            }
-        }
-
-        if !root.recording : Rectangle {
+        Rectangle {
             height: 1px;
             background: Theme.border;
         }
 
-        // ---------- Live system meters ----------
-        if !root.recording && root.tab != 6 : Rectangle {
-            height: 30px;
-            vertical-stretch: 0;
-            background: transparent;
+        // ---------- Tabs ----------
+        if !root.recording : VerticalLayout {
+            spacing: 0px;
 
             HorizontalLayout {
-                padding-left: 14px;
-                padding-right: 14px;
-                padding-top: 5px;
-                padding-bottom: 6px;
-                spacing: 8px;
+                height: 30px;
+                padding-left: 6px;
+                padding-right: 6px;
+                spacing: 0px;
+
+                TabItem {
+                    text: "Capture";
+                    line-width: 38px;
+                    horizontal-stretch: 1;
+                    selected: root.tab == 0;
+                    clicked => { root.tab = 0; }
+                }
+                TabItem {
+                    text: "Audio";
+                    line-width: 28px;
+                    horizontal-stretch: 1;
+                    selected: root.tab == 1;
+                    clicked => { root.tab = 1; }
+                }
+                TabItem {
+                    text: "Video";
+                    line-width: 28px;
+                    horizontal-stretch: 1;
+                    selected: root.tab == 2;
+                    clicked => { root.tab = 2; }
+                }
+                TabItem {
+                    text: "Output";
+                    line-width: 32px;
+                    horizontal-stretch: 1;
+                    selected: root.tab == 3;
+                    clicked => { root.tab = 3; }
+                }
+                TabItem {
+                    text: "Guard";
+                    line-width: 30px;
+                    horizontal-stretch: 1;
+                    selected: root.tab == 4;
+                    clicked => { root.tab = 4; }
+                }
+            }
+
+            Rectangle {
+                height: 1px;
+                background: Theme.border;
+            }
+        }
+
+        // ---------- Status line ----------
+        if !root.recording && root.tab != 5 : VerticalLayout {
+            spacing: 0px;
+            height: 24px;
+
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                spacing: 6px;
+                alignment: space-between;
+                cross-axis-alignment: center;
+                vertical-stretch: 1;
 
                 MeterCell {
                     label: "CPU";
                     value: root.cpu-text;
-                    level: root.cpu-level;
                 }
 
                 MeterCell {
                     label: "GPU";
                     value: root.gpu-text;
-                    level: root.gpu-level;
                 }
 
                 MeterCell {
                     label: "RAM";
                     value: root.memory-text;
-                    level: root.memory-level;
                 }
 
                 MeterCell {
-                    label: "TEMP";
+                    label: "Temp";
                     value: root.thermal-text;
-                    level: root.thermal-level;
                     warn: root.thermal-warn;
                 }
             }
-        }
 
-        if !root.recording && root.tab != 6 : Rectangle {
-            height: 1px;
-            background: Theme.border;
+            Rectangle {
+                height: 1px;
+                background: Theme.border;
+            }
         }
 
         // ---------- Permission notice ----------
-        if !root.permission-granted : VerticalLayout {
-            padding-left: 12px;
-            padding-right: 12px;
-            padding-top: 10px;
+        if !root.permission-granted && !root.recording : VerticalLayout {
+            vertical-stretch: 0;
+            padding-left: 10px;
+            padding-right: 10px;
+            padding-top: 8px;
 
             Rectangle {
                 background: Theme.warning-bg;
-                border-radius: 9px;
+                border-radius: 8px;
                 border-width: 1px;
                 border-color: Theme.warning-border;
 
                 VerticalLayout {
                     padding-left: 10px;
                     padding-right: 10px;
-                    padding-top: 9px;
-                    padding-bottom: 9px;
+                    padding-top: 8px;
+                    padding-bottom: 8px;
                     spacing: 6px;
 
                     Text {
-                        text: "Screen Recording access is off";
+                        text: "Screen Recording is off";
                         color: Theme.warning-text;
                         font-size: 11px;
                         font-weight: 600;
@@ -982,21 +1033,21 @@ export component MainWindow inherits Window {
                         AppButton {
                             text: "Open Settings";
                             primary: true;
-                            width: 90px;
+                            horizontal-stretch: 1;
                             height: 24px;
                             text-size: 10px;
                             clicked => { root.grant-permission(); }
                         }
                         AppButton {
                             text: "Repair";
-                            width: 54px;
+                            width: 48px;
                             height: 24px;
                             text-size: 10px;
                             clicked => { root.repair-permission(); }
                         }
                         AppButton {
                             text: "Relaunch";
-                            width: 64px;
+                            width: 60px;
                             height: 24px;
                             text-size: 10px;
                             clicked => { root.relaunch-requested(); }
@@ -1014,21 +1065,21 @@ export component MainWindow inherits Window {
             vertical-stretch: 1;
             VerticalLayout {
                 width: parent.width;
-                padding-left: 12px;
-                padding-right: 12px;
-                padding-top: 10px;
-                padding-bottom: 12px;
-                spacing: 10px;
+                padding-left: 10px;
+                padding-right: 10px;
+                padding-top: 6px;
+                padding-bottom: 6px;
+                spacing: 8px;
                 alignment: start;
 
                 VerticalLayout {
-                    spacing: 6px;
+                    spacing: 4px;
 
-                    SectionLabel { text: "CAPTURE SOURCE"; }
+                    SectionLabel { text: "Source"; }
 
                     Panel {
                         Body {
-                            spacing: 8px;
+                            spacing: 7px;
 
                             Segmented {
                                 Segment {
@@ -1075,7 +1126,7 @@ export component MainWindow inherits Window {
                                 VerticalLayout {
                                     row: 0;
                                     col: 0;
-                                    spacing: 3px;
+                                    spacing: 2px;
                                     horizontal-stretch: 1;
                                     FieldLabel { text: "X"; }
                                     SpinBox {
@@ -1090,7 +1141,7 @@ export component MainWindow inherits Window {
                                 VerticalLayout {
                                     row: 0;
                                     col: 1;
-                                    spacing: 3px;
+                                    spacing: 2px;
                                     horizontal-stretch: 1;
                                     FieldLabel { text: "Y"; }
                                     SpinBox {
@@ -1105,7 +1156,7 @@ export component MainWindow inherits Window {
                                 VerticalLayout {
                                     row: 1;
                                     col: 0;
-                                    spacing: 3px;
+                                    spacing: 2px;
                                     horizontal-stretch: 1;
                                     FieldLabel { text: "Width"; }
                                     SpinBox {
@@ -1120,7 +1171,7 @@ export component MainWindow inherits Window {
                                 VerticalLayout {
                                     row: 1;
                                     col: 1;
-                                    spacing: 3px;
+                                    spacing: 2px;
                                     horizontal-stretch: 1;
                                     FieldLabel { text: "Height"; }
                                     SpinBox {
@@ -1141,23 +1192,11 @@ export component MainWindow inherits Window {
                                 wrap: word-wrap;
                             }
 
-                            if root.source-summary != "" : HorizontalLayout {
-                                spacing: 6px;
-                                cross-axis-alignment: center;
-
-                                Rectangle {
-                                    width: 5px;
-                                    height: 5px;
-                                    border-radius: 3px;
-                                    background: Theme.accent;
-                                }
-                                Text {
-                                    text: root.source-summary;
-                                    color: Theme.text-muted;
-                                    font-size: 10px;
-                                    wrap: word-wrap;
-                                    horizontal-stretch: 1;
-                                }
+                            if root.source-summary != "" : Text {
+                                text: root.source-summary;
+                                color: Theme.text-muted;
+                                font-size: 10px;
+                                wrap: word-wrap;
                             }
                         }
 
@@ -1165,7 +1204,6 @@ export component MainWindow inherits Window {
 
                         ToggleRow {
                             title: "Show cursor";
-                            hint: "Draw the pointer into the recording.";
                             checked: root.include-cursor;
                             toggled(value) => { root.include-cursor = value; }
                         }
@@ -1173,9 +1211,9 @@ export component MainWindow inherits Window {
                 }
 
                 VerticalLayout {
-                    spacing: 6px;
+                    spacing: 4px;
 
-                    SectionLabel { text: "SHORTCUTS · WORK IN ANY APP"; }
+                    SectionLabel { text: "Shortcuts" ; }
 
                     Panel {
                         ShortcutRow {
@@ -1189,10 +1227,6 @@ export component MainWindow inherits Window {
                         }
                     }
                 }
-
-                HintText {
-                    text: "The recording stays on this Mac. Turn on live broadcasting in Output to stream while you record.";
-                }
             }
         }
 
@@ -1202,17 +1236,17 @@ export component MainWindow inherits Window {
             vertical-stretch: 1;
             VerticalLayout {
                 width: parent.width;
-                padding-left: 12px;
-                padding-right: 12px;
-                padding-top: 10px;
-                padding-bottom: 12px;
+                padding-left: 10px;
+                padding-right: 10px;
+                padding-top: 8px;
+                padding-bottom: 8px;
                 spacing: 10px;
                 alignment: start;
 
                 VerticalLayout {
-                    spacing: 6px;
+                    spacing: 4px;
 
-                    SectionLabel { text: "SOUND"; }
+                    SectionLabel { text: "Sound"; }
 
                     Panel {
                         ToggleRow {
@@ -1245,7 +1279,7 @@ export component MainWindow inherits Window {
                                 }
 
                                 if root.mic-permission-missing : HorizontalLayout {
-                                    spacing: 7px;
+                                    spacing: 6px;
                                     cross-axis-alignment: center;
 
                                     Text {
@@ -1258,7 +1292,7 @@ export component MainWindow inherits Window {
 
                                     AppButton {
                                         text: "Allow";
-                                        width: 52px;
+                                        width: 48px;
                                         height: 24px;
                                         text-size: 10px;
                                         clicked => { root.grant-microphone(); }
@@ -1281,24 +1315,64 @@ export component MainWindow inherits Window {
             vertical-stretch: 1;
             VerticalLayout {
                 width: parent.width;
-                padding-left: 12px;
-                padding-right: 12px;
-                padding-top: 10px;
-                padding-bottom: 12px;
+                padding-left: 10px;
+                padding-right: 10px;
+                padding-top: 8px;
+                padding-bottom: 8px;
                 spacing: 10px;
                 alignment: start;
 
                 VerticalLayout {
-                    spacing: 6px;
+                    spacing: 4px;
 
-                    SectionLabel { text: "PICTURE"; }
+                    SectionLabel { text: "Picture"; }
 
                     Panel {
                         Body {
-                            spacing: 9px;
+                            spacing: 7px;
 
                             VerticalLayout {
-                                spacing: 3px;
+                                spacing: 2px;
+                                FieldLabel { text: "Presets"; }
+                                Segmented {
+                                    Segment {
+                                        text: "720p30";
+                                        selected: root.selected-resolution == 1 && root.fps-value == 30;
+                                        horizontal-stretch: 1;
+                                        clicked => {
+                                            root.selected-resolution = 1;
+                                            root.fps-value = 30;
+                                            root.resolution-changed(1);
+                                            root.fps-value-changed();
+                                        }
+                                    }
+                                    Segment {
+                                        text: "1080p60";
+                                        selected: root.selected-resolution == 2 && root.fps-value == 60;
+                                        horizontal-stretch: 1;
+                                        clicked => {
+                                            root.selected-resolution = 2;
+                                            root.fps-value = 60;
+                                            root.resolution-changed(2);
+                                            root.fps-value-changed();
+                                        }
+                                    }
+                                    Segment {
+                                        text: "4K60";
+                                        selected: root.selected-resolution == 4 && root.fps-value == 60;
+                                        horizontal-stretch: 1;
+                                        clicked => {
+                                            root.selected-resolution = 4;
+                                            root.fps-value = 60;
+                                            root.resolution-changed(4);
+                                            root.fps-value-changed();
+                                        }
+                                    }
+                                }
+                            }
+
+                            VerticalLayout {
+                                spacing: 2px;
                                 FieldLabel { text: "Resolution"; }
                                 ComboBox {
                                     model: root.resolution-options;
@@ -1314,7 +1388,7 @@ export component MainWindow inherits Window {
                                 spacing: 6px;
 
                                 VerticalLayout {
-                                    spacing: 3px;
+                                    spacing: 2px;
                                     horizontal-stretch: 1;
                                     FieldLabel { text: "Width"; }
                                     SpinBox {
@@ -1328,7 +1402,7 @@ export component MainWindow inherits Window {
                                 }
 
                                 VerticalLayout {
-                                    spacing: 3px;
+                                    spacing: 2px;
                                     horizontal-stretch: 1;
                                     FieldLabel { text: "Height"; }
                                     SpinBox {
@@ -1343,24 +1417,22 @@ export component MainWindow inherits Window {
                             }
 
                             VerticalLayout {
-                                spacing: 3px;
-                                FieldLabel { text: "Frame rate (1-240 FPS)"; }
+                                spacing: 2px;
+                                FieldLabel { text: "Frame rate (1–240 FPS)" ; }
                                 HorizontalLayout {
                                     spacing: 6px;
                                     cross-axis-alignment: center;
 
-                                    SpinBox {
+                                    CompactSpin {
                                         value <=> root.fps-value;
                                         minimum: 1;
                                         maximum: 240;
-                                        min-width: 0px;
-                                        height: 28px;
-                                        horizontal-stretch: 1;
-                                        edited(value) => { root.fps-value-changed(); }
+                                        field-width: 72px;
+                                        edited(v) => { root.fps-value-changed(); }
                                     }
 
                                     Segmented {
-                                        width: 112px;
+                                        horizontal-stretch: 1;
 
                                         Segment {
                                             text: "30";
@@ -1385,7 +1457,7 @@ export component MainWindow inherits Window {
                             }
 
                             VerticalLayout {
-                                spacing: 3px;
+                                spacing: 2px;
                                 FieldLabel { text: "Codec"; }
                                 ComboBox {
                                     model: root.codec-options;
@@ -1401,9 +1473,9 @@ export component MainWindow inherits Window {
                 }
 
                 VerticalLayout {
-                    spacing: 6px;
+                    spacing: 4px;
 
-                    SectionLabel { text: "ENCODING"; }
+                    SectionLabel { text: "Encoding"; }
 
                     Panel {
                         ToggleRow {
@@ -1420,8 +1492,8 @@ export component MainWindow inherits Window {
                             RowDivider { }
 
                             Body {
-                                padding-top: 9px;
-                                padding-bottom: 9px;
+                                padding-top: 8px;
+                                padding-bottom: 8px;
 
                                 HorizontalLayout {
                                     spacing: 6px;
@@ -1430,19 +1502,18 @@ export component MainWindow inherits Window {
                                     Text {
                                         text: "Bitrate";
                                         color: Theme.text;
-                                        font-size: 12px;
+                                        font-size: 11.5px;
                                         font-weight: 500;
                                         vertical-alignment: center;
                                         horizontal-stretch: 1;
                                     }
 
-                                    SpinBox {
+                                    CompactSpin {
                                         value <=> root.bitrate-mbps;
                                         minimum: 1;
                                         maximum: 600;
-                                        width: 74px;
-                                        height: 28px;
-                                        edited(value) => { root.bitrate-changed(); }
+                                        field-width: 64px;
+                                        edited(v) => { root.bitrate-changed(); }
                                     }
 
                                     Text {
@@ -1470,7 +1541,7 @@ export component MainWindow inherits Window {
                 }
 
                 HintText {
-                    text: "Tip: open Guard to keep other apps smooth. Frame Guard lowers the capture rate only when the CPU or GPU stays busy.";
+                    text: "Open Guard to keep other apps smooth. Frame Guard lowers the capture rate only when the CPU or GPU stays busy.";
                 }
             }
         }
@@ -1481,27 +1552,27 @@ export component MainWindow inherits Window {
             vertical-stretch: 1;
             VerticalLayout {
                 width: parent.width;
-                padding-left: 12px;
-                padding-right: 12px;
-                padding-top: 10px;
-                padding-bottom: 12px;
+                padding-left: 10px;
+                padding-right: 10px;
+                padding-top: 8px;
+                padding-bottom: 8px;
                 spacing: 10px;
                 alignment: start;
 
                 VerticalLayout {
-                    spacing: 6px;
+                    spacing: 4px;
 
-                    SectionLabel { text: "RECORDING FILE"; }
+                    SectionLabel { text: "Recording file"; }
 
                     Panel {
                         Body {
-                            spacing: 8px;
+                            spacing: 7px;
 
                             VerticalLayout {
-                                spacing: 3px;
+                                spacing: 2px;
                                 FieldLabel { text: "Save to folder"; }
                                 HorizontalLayout {
-                                    spacing: 6px;
+                                    spacing: 5px;
 
                                     LineEdit {
                                         text <=> root.output-directory;
@@ -1511,7 +1582,7 @@ export component MainWindow inherits Window {
 
                                     AppButton {
                                         text: "Open folder";
-                                        width: 76px;
+                                        width: 70px;
                                         height: 28px;
                                         text-size: 10px;
                                         clicked => { root.open-folder(); }
@@ -1520,7 +1591,7 @@ export component MainWindow inherits Window {
                             }
 
                             VerticalLayout {
-                                spacing: 3px;
+                                spacing: 2px;
                                 FieldLabel { text: "File name template"; }
                                 LineEdit {
                                     text <=> root.filename-template;
@@ -1535,19 +1606,18 @@ export component MainWindow inherits Window {
                                 Text {
                                     text: "Auto-stop after";
                                     color: Theme.text;
-                                    font-size: 12px;
+                                    font-size: 11.5px;
                                     font-weight: 500;
                                     vertical-alignment: center;
                                     horizontal-stretch: 1;
                                 }
 
-                                SpinBox {
+                                CompactSpin {
                                     value <=> root.auto-stop-minutes;
                                     minimum: 0;
                                     maximum: 480;
-                                    width: 72px;
-                                    height: 28px;
-                                    edited(value) => { root.settings-changed(); }
+                                    field-width: 62px;
+                                    edited(v) => { root.settings-changed(); }
                                 }
 
                                 Text {
@@ -1567,16 +1637,16 @@ export component MainWindow inherits Window {
 
                 if root.last-saved : Rectangle {
                     background: Theme.success-bg;
-                    border-radius: 10px;
+                    border-radius: 8px;
                     border-width: 1px;
                     border-color: Theme.success-border;
 
                     VerticalLayout {
                         padding-left: 10px;
                         padding-right: 10px;
-                        padding-top: 9px;
-                        padding-bottom: 9px;
-                        spacing: 5px;
+                        padding-top: 8px;
+                        padding-bottom: 8px;
+                        spacing: 4px;
 
                         Text {
                             text: root.last-file;
@@ -1594,31 +1664,38 @@ export component MainWindow inherits Window {
                         }
 
                         HorizontalLayout {
-                            spacing: 6px;
-                            padding-top: 2px;
+                            spacing: 5px;
+                            padding-top: 3px;
 
                             AppButton {
                                 text: "Open video";
-                                width: 76px;
+                                width: 70px;
                                 height: 24px;
                                 text-size: 10px;
                                 clicked => { root.open-last-recording(); }
                             }
                             AppButton {
                                 text: "Show in Finder";
-                                width: 88px;
+                                width: 84px;
                                 height: 24px;
                                 text-size: 10px;
                                 clicked => { root.reveal-last-recording(); }
+                            }
+                            AppButton {
+                                text: "Copy path";
+                                width: 64px;
+                                height: 24px;
+                                text-size: 10px;
+                                clicked => { root.copy-last-path(); }
                             }
                         }
                     }
                 }
 
                 VerticalLayout {
-                    spacing: 6px;
+                    spacing: 4px;
 
-                    SectionLabel { text: "LIVE BROADCASTING"; }
+                    SectionLabel { text: "Live streaming"; }
 
                     Panel {
                         ToggleRow {
@@ -1635,10 +1712,10 @@ export component MainWindow inherits Window {
                             RowDivider { }
 
                             Body {
-                                spacing: 9px;
+                                spacing: 8px;
 
                                 VerticalLayout {
-                                    spacing: 3px;
+                                    spacing: 2px;
 
                                     FieldLabel { text: "Live quality preset"; }
                                     ComboBox {
@@ -1657,9 +1734,9 @@ export component MainWindow inherits Window {
                                 }
 
                                 VerticalLayout {
-                                    spacing: 3px;
+                                    spacing: 2px;
 
-                                    FieldLabel { text: "Server address (without stream key)"; }
+                                    FieldLabel { text: "Server address (without stream key)" ; }
                                     LineEdit {
                                         text <=> root.live-server-url;
                                         placeholder-text: "rtmps://ingest.example.com/live";
@@ -1669,11 +1746,11 @@ export component MainWindow inherits Window {
                                 }
 
                                 VerticalLayout {
-                                    spacing: 3px;
+                                    spacing: 2px;
 
                                     FieldLabel { text: "Stream key"; }
                                     HorizontalLayout {
-                                        spacing: 6px;
+                                        spacing: 5px;
 
                                         LineEdit {
                                             horizontal-stretch: 1;
@@ -1685,7 +1762,7 @@ export component MainWindow inherits Window {
 
                                         AppButton {
                                             text: root.live-key-visible ? "Hide" : "Show";
-                                            width: 48px;
+                                            width: 46px;
                                             height: 28px;
                                             text-size: 10px;
                                             clicked => { root.live-key-visible = !root.live-key-visible; }
@@ -1701,12 +1778,12 @@ export component MainWindow inherits Window {
                                 }
 
                                 HorizontalLayout {
-                                    spacing: 6px;
+                                    spacing: 5px;
 
                                     AppButton {
                                         text: root.live-test-busy ? "Checking..." : "Test server";
-                                        width: 82px;
-                                        height: 26px;
+                                        width: 80px;
+                                        height: 25px;
                                         text-size: 10px;
                                         enabled: !root.live-test-busy && root.live-server-url != "";
                                         clicked => { root.live-test-requested(); }
@@ -1714,8 +1791,8 @@ export component MainWindow inherits Window {
 
                                     AppButton {
                                         text: "Forget saved key";
-                                        width: 102px;
-                                        height: 26px;
+                                        width: 104px;
+                                        height: 25px;
                                         text-size: 10px;
                                         clicked => { root.live-forget-key-requested(); }
                                     }
@@ -1741,10 +1818,10 @@ export component MainWindow inherits Window {
                                 }
 
                                 if root.live-preset-index == 4 : VerticalLayout {
-                                    spacing: 9px;
+                                    spacing: 8px;
 
                                     VerticalLayout {
-                                        spacing: 3px;
+                                        spacing: 2px;
 
                                         FieldLabel { text: "Live size"; }
                                         ComboBox {
@@ -1762,19 +1839,18 @@ export component MainWindow inherits Window {
                                         Text {
                                             text: "Live frame rate cap";
                                             color: Theme.text;
-                                            font-size: 12px;
+                                            font-size: 11.5px;
                                             font-weight: 500;
                                             vertical-alignment: center;
                                             horizontal-stretch: 1;
                                         }
 
-                                        SpinBox {
+                                        CompactSpin {
                                             value <=> root.live-fps;
                                             minimum: 15;
                                             maximum: 60;
-                                            width: 74px;
-                                            height: 28px;
-                                            edited(value) => { root.live-settings-changed(); }
+                                            field-width: 62px;
+                                            edited(v) => { root.live-settings-changed(); }
                                         }
 
                                         Text {
@@ -1804,19 +1880,18 @@ export component MainWindow inherits Window {
                                     Text {
                                         text: "Live video bitrate";
                                         color: Theme.text;
-                                        font-size: 12px;
+                                        font-size: 11.5px;
                                         font-weight: 500;
                                         vertical-alignment: center;
                                         horizontal-stretch: 1;
                                     }
 
-                                    SpinBox {
+                                    CompactSpin {
                                         value <=> root.live-bitrate-mbps;
                                         minimum: 1;
                                         maximum: 200;
-                                        width: 74px;
-                                        height: 28px;
-                                        edited(value) => { root.live-settings-changed(); }
+                                        field-width: 62px;
+                                        edited(v) => { root.live-settings-changed(); }
                                     }
 
                                     Text {
@@ -1834,19 +1909,18 @@ export component MainWindow inherits Window {
                                     Text {
                                         text: "Live audio bitrate";
                                         color: Theme.text;
-                                        font-size: 12px;
+                                        font-size: 11.5px;
                                         font-weight: 500;
                                         vertical-alignment: center;
                                         horizontal-stretch: 1;
                                     }
 
-                                    SpinBox {
+                                    CompactSpin {
                                         value <=> root.live-audio-bitrate-kbps;
                                         minimum: 32;
                                         maximum: 320;
-                                        width: 74px;
-                                        height: 28px;
-                                        edited(value) => { root.live-settings-changed(); }
+                                        field-width: 62px;
+                                        edited(v) => { root.live-settings-changed(); }
                                     }
 
                                     Text {
@@ -1864,19 +1938,18 @@ export component MainWindow inherits Window {
                                     Text {
                                         text: "Keyframe every";
                                         color: Theme.text;
-                                        font-size: 12px;
+                                        font-size: 11.5px;
                                         font-weight: 500;
                                         vertical-alignment: center;
                                         horizontal-stretch: 1;
                                     }
 
-                                    SpinBox {
+                                    CompactSpin {
                                         value <=> root.live-keyframe-seconds;
                                         minimum: 1;
                                         maximum: 10;
-                                        width: 74px;
-                                        height: 28px;
-                                        edited(value) => { root.live-settings-changed(); }
+                                        field-width: 62px;
+                                        edited(v) => { root.live-settings-changed(); }
                                     }
 
                                     Text {
@@ -1915,16 +1988,16 @@ export component MainWindow inherits Window {
                                 }
 
                                 if root.live-preflight-text != "" : Rectangle {
-                                    background: Theme.accent-soft;
-                                    border-radius: 7px;
+                                    background: Theme.surface-hover;
+                                    border-radius: 6px;
                                     border-width: 1px;
-                                    border-color: Theme.accent-border;
+                                    border-color: Theme.border;
 
                                     HorizontalLayout {
                                         padding-left: 8px;
                                         padding-right: 8px;
-                                        padding-top: 7px;
-                                        padding-bottom: 7px;
+                                        padding-top: 6px;
+                                        padding-bottom: 6px;
 
                                         Text {
                                             text: root.live-preflight-text;
@@ -1941,11 +2014,11 @@ export component MainWindow inherits Window {
                         if !root.live-enabled : VerticalLayout {
                             Body {
                                 padding-top: 0px;
-                                padding-bottom: 11px;
+                                padding-bottom: 9px;
                                 spacing: 0px;
 
                                 Text {
-                                    text: "Live broadcasting is off. Recording stays on this Mac.";
+                                    text: "Live streaming is off. Recording stays on this Mac.";
                                     color: Theme.text-muted;
                                     font-size: 10px;
                                     wrap: word-wrap;
@@ -1956,23 +2029,23 @@ export component MainWindow inherits Window {
                 }
 
                 if root.live-status-text != "" : VerticalLayout {
-                    spacing: 6px;
+                    spacing: 4px;
 
-                    SectionLabel { text: "STREAM STATUS"; }
+                    SectionLabel { text: "Stream status"; }
 
                     Panel {
                         HorizontalLayout {
-                            padding-left: 12px;
-                            padding-right: 12px;
-                            padding-top: 9px;
-                            padding-bottom: 9px;
+                            padding-left: 10px;
+                            padding-right: 10px;
+                            padding-top: 8px;
+                            padding-bottom: 8px;
                             spacing: 7px;
 
                             Rectangle {
                                 width: 6px;
                                 height: 6px;
                                 border-radius: 3px;
-                                y: 3px;
+                                y: 4px;
                                 background: root.live-active ? Theme.green : Theme.text-faint;
                             }
 
@@ -1999,17 +2072,17 @@ export component MainWindow inherits Window {
             vertical-stretch: 1;
             VerticalLayout {
                 width: parent.width;
-                padding-left: 12px;
-                padding-right: 12px;
-                padding-top: 10px;
-                padding-bottom: 12px;
+                padding-left: 10px;
+                padding-right: 10px;
+                padding-top: 8px;
+                padding-bottom: 8px;
                 spacing: 10px;
                 alignment: start;
 
                 VerticalLayout {
-                    spacing: 6px;
+                    spacing: 4px;
 
-                    SectionLabel { text: "FRAME GUARD"; }
+                    SectionLabel { text: "Frame Guard"; }
 
                     Panel {
                         ToggleRow {
@@ -2025,7 +2098,7 @@ export component MainWindow inherits Window {
                         RowDivider { }
 
                         Body {
-                            spacing: 7px;
+                            spacing: 6px;
 
                             FieldLabel { text: "Capture profile"; }
 
@@ -2065,9 +2138,9 @@ export component MainWindow inherits Window {
                 }
 
                 VerticalLayout {
-                    spacing: 6px;
+                    spacing: 4px;
 
-                    SectionLabel { text: "SYSTEM NOW"; }
+                    SectionLabel { text: "System now"; }
 
                     GridLayout {
                         spacing: 6px;
@@ -2102,7 +2175,7 @@ export component MainWindow inherits Window {
                             horizontal-stretch: 1;
 
                             Gauge {
-                                label: "MEMORY";
+                                label: "Memory";
                                 value: root.memory-text;
                                 level: root.memory-level;
                             }
@@ -2114,7 +2187,7 @@ export component MainWindow inherits Window {
                             horizontal-stretch: 1;
 
                             Gauge {
-                                label: "THERMAL";
+                                label: "Thermal";
                                 value: root.thermal-text;
                                 level: root.thermal-level;
                                 warn: root.thermal-warn;
@@ -2131,13 +2204,13 @@ export component MainWindow inherits Window {
                 }
 
                 VerticalLayout {
-                    spacing: 6px;
+                    spacing: 4px;
 
-                    SectionLabel { text: "HOW IT YIELDS" ; }
+                    SectionLabel { text: "How it works" ; }
 
                     Panel {
                         Body {
-                            spacing: 6px;
+                            spacing: 5px;
 
                             Bullet { text: "Live first: adaptive bitrate and the live FPS cap drop under load, on utility-priority queues."; }
                             Bullet { text: "Then Frame Guard steps the capture rate down by 25% at a time, never below one third of your FPS (5 FPS minimum)."; }
@@ -2152,108 +2225,16 @@ export component MainWindow inherits Window {
             }
         }
 
-        // ===== About =====
+        // ===== Settings & About =====
 
         if !root.recording && root.tab == 5 : ScrollView {
             vertical-stretch: 1;
             VerticalLayout {
                 width: parent.width;
-                padding-left: 12px;
-                padding-right: 12px;
-                padding-top: 10px;
-                padding-bottom: 12px;
-                spacing: 10px;
-                alignment: start;
-
-                Panel {
-                    Body {
-                        padding-top: 16px;
-                        padding-bottom: 16px;
-                        spacing: 5px;
-
-                        HorizontalLayout {
-                            alignment: center;
-
-                            Rectangle {
-                                width: 44px;
-                                height: 44px;
-                                border-radius: 22px;
-                                clip: true;
-
-                                Image {
-                                    source: @image-url("../../../Resources/AppIcon-circle.png");
-                                    width: 44px;
-                                    height: 44px;
-                                }
-                            }
-                        }
-
-                        Text {
-                            text: "Legend";
-                            color: Theme.text;
-                            font-size: 15px;
-                            font-weight: 600;
-                            horizontal-alignment: center;
-                        }
-
-                        Text {
-                            text: "Version " + root.app-version;
-                            color: Theme.text-muted;
-                            font-size: 10px;
-                            horizontal-alignment: center;
-                        }
-
-                        Text {
-                            text: "Screen recorder and live studio for macOS.";
-                            color: Theme.text-muted;
-                            font-size: 10px;
-                            horizontal-alignment: center;
-                        }
-                    }
-                }
-
-                Panel {
-                    Body {
-                        padding: 8px;
-                        spacing: 0px;
-
-                        // Slint's royalty-free license asks for the AboutSlint
-                        // widget in an About screen. This top-level tab is that
-                        // screen; see LICENSING.md for the exact license choice.
-                        AboutSlint {
-                            height: 86px;
-                        }
-                    }
-                }
-
-                Text {
-                    text: "Rust engine · Slint UI · Objective-C and Swift capture · C load probe · Python doctor · shell scripts.";
-                    color: Theme.text-muted;
-                    font-size: 10px;
-                    wrap: word-wrap;
-                    horizontal-alignment: center;
-                }
-
-                Text {
-                    text: "App source: MIT OR Apache-2.0. Third-party notices and the Slint license are in the repository's LICENSING.md and THIRD_PARTY_NOTICES.md.";
-                    color: Theme.text-muted;
-                    font-size: 10px;
-                    wrap: word-wrap;
-                    horizontal-alignment: center;
-                }
-            }
-        }
-
-        // ===== Settings =====
-
-        if !root.recording && root.tab == 6 : ScrollView {
-            vertical-stretch: 1;
-            VerticalLayout {
-                width: parent.width;
-                padding-left: 12px;
-                padding-right: 12px;
-                padding-top: 10px;
-                padding-bottom: 12px;
+                padding-left: 10px;
+                padding-right: 10px;
+                padding-top: 8px;
+                padding-bottom: 8px;
                 spacing: 10px;
                 alignment: start;
 
@@ -2270,19 +2251,18 @@ export component MainWindow inherits Window {
                         horizontal-stretch: 1;
                     }
 
-                    AppButton {
+                    TextButton {
                         text: "Done";
-                        width: 54px;
-                        height: 26px;
-                        text-size: 10px;
+                        width: 48px;
+                        height: 24px;
                         clicked => { root.tab = 0; }
                     }
                 }
 
                 VerticalLayout {
-                    spacing: 6px;
+                    spacing: 4px;
 
-                    SectionLabel { text: "GENERAL"; }
+                    SectionLabel { text: "General"; }
 
                     Panel {
                         ToggleRow {
@@ -2291,6 +2271,18 @@ export component MainWindow inherits Window {
                             checked: root.pinned;
                             toggled(value) => {
                                 root.pinned = value;
+                                root.settings-changed();
+                            }
+                        }
+
+                        RowDivider { }
+
+                        ToggleRow {
+                            title: "Show floating HUD";
+                            hint: "Show the small recorder bar while recording.";
+                            checked: root.show-hud;
+                            toggled(value) => {
+                                root.show-hud = value;
                                 root.settings-changed();
                             }
                         }
@@ -2334,13 +2326,13 @@ export component MainWindow inherits Window {
                 }
 
                 VerticalLayout {
-                    spacing: 6px;
+                    spacing: 4px;
 
-                    SectionLabel { text: "UPDATES"; }
+                    SectionLabel { text: "Updates"; }
 
                     Panel {
                         Body {
-                            spacing: 8px;
+                            spacing: 7px;
 
                             HorizontalLayout {
                                 spacing: 6px;
@@ -2349,16 +2341,16 @@ export component MainWindow inherits Window {
                                 Text {
                                     text: "Legend " + root.app-version;
                                     color: Theme.text;
-                                    font-size: 12px;
-                                    font-weight: 600;
+                                    font-size: 11.5px;
+                                    font-weight: 500;
                                     vertical-alignment: center;
                                     horizontal-stretch: 1;
                                 }
 
                                 AppButton {
                                     text: root.update-busy ? "Checking..." : "Check now";
-                                    width: 80px;
-                                    height: 26px;
+                                    width: 76px;
+                                    height: 25px;
                                     text-size: 10px;
                                     enabled: !root.update-busy;
                                     clicked => { root.check-updates-requested(); }
@@ -2387,13 +2379,13 @@ export component MainWindow inherits Window {
                                 }
 
                                 HorizontalLayout {
-                                    spacing: 6px;
+                                    spacing: 5px;
 
                                     AppButton {
                                         text: "Download " + root.update-version;
                                         primary: true;
-                                        width: 118px;
-                                        height: 26px;
+                                        width: 112px;
+                                        height: 25px;
                                         text-size: 10px;
                                         enabled: !root.update-busy;
                                         clicked => { root.download-update(); }
@@ -2402,7 +2394,7 @@ export component MainWindow inherits Window {
                                     AppButton {
                                         text: "Release notes";
                                         width: 86px;
-                                        height: 26px;
+                                        height: 25px;
                                         text-size: 10px;
                                         clicked => { root.open-release-notes(); }
                                     }
@@ -2427,25 +2419,25 @@ export component MainWindow inherits Window {
                             }
                         }
                     }
-                }
 
-                HintText {
-                    text: "Update checks ask github.com for the latest release. No account, identifier, or recording data is sent.";
+                    HintText {
+                        text: "Update checks ask github.com for the latest release. No account, identifier, or recording data is sent.";
+                    }
                 }
 
                 VerticalLayout {
-                    spacing: 6px;
+                    spacing: 4px;
 
-                    SectionLabel { text: "QUALITY"; }
+                    SectionLabel { text: "Quality"; }
 
                     Panel {
                         Body {
-                            spacing: 7px;
+                            spacing: 6px;
 
                             AppButton {
                                 text: "Use maximum quality (8K · 120 FPS)";
                                 height: 30px;
-                                text-size: 11px;
+                                text-size: 10.5px;
                                 clicked => {
                                     root.selected-resolution = 5;
                                     root.fps-value = 120;
@@ -2465,13 +2457,110 @@ export component MainWindow inherits Window {
                         }
                     }
                 }
+
+                VerticalLayout {
+                    spacing: 4px;
+
+                    SectionLabel { text: "About"; }
+
+                    Panel {
+                        Body {
+                            padding-top: 10px;
+                            padding-bottom: 10px;
+                            spacing: 6px;
+
+                            HorizontalLayout {
+                                spacing: 9px;
+                                cross-axis-alignment: center;
+
+                                Rectangle {
+                                    width: 32px;
+                                    height: 32px;
+                                    border-radius: 7px;
+                                    clip: true;
+
+                                    Image {
+                                        source: @image-url("../../../Resources/AppIcon-circle.png");
+                                        width: 32px;
+                                        height: 32px;
+                                    }
+                                }
+
+                                VerticalLayout {
+                                    spacing: 1px;
+                                    horizontal-stretch: 1;
+
+                                    Text {
+                                        text: "Legend";
+                                        color: Theme.text;
+                                        font-size: 12.5px;
+                                        font-weight: 600;
+                                    }
+
+                                    Text {
+                                        text: "Version " + root.app-version;
+                                        color: Theme.text-muted;
+                                        font-size: 10px;
+                                    }
+
+                                    if root.status-line != "" : Text {
+                                        text: root.status-line;
+                                        color: Theme.text-muted;
+                                        font-size: 10px;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                            }
+
+                            Text {
+                                text: "Screen recorder for macOS.";
+                                color: Theme.text-secondary;
+                                font-size: 10px;
+                                wrap: word-wrap;
+                            }
+
+                            // Slint's royalty-free license asks for the AboutSlint
+                            // widget in an About screen. This is that screen; see
+                            // LICENSING.md for the license choice.
+                            Rectangle {
+                                background: Theme.surface-hover;
+                                border-radius: 6px;
+                                border-width: 1px;
+                                border-color: Theme.border;
+
+                                VerticalLayout {
+                                    padding: 4px;
+                                    spacing: 0px;
+
+                                    AboutSlint {
+                                        height: 84px;
+                                    }
+                                }
+                            }
+
+                            Text {
+                                text: "Rust engine · Slint UI · Objective-C and Swift capture · C load probe · Python doctor · shell scripts.";
+                                color: Theme.text-muted;
+                                font-size: 10px;
+                                wrap: word-wrap;
+                            }
+
+                            Text {
+                                text: "App source: MIT OR Apache-2.0. Third-party notices and the Slint license are in LICENSING.md and THIRD_PARTY_NOTICES.md.";
+                                color: Theme.text-muted;
+                                font-size: 10px;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                }
             }
         }
 
         // ---------- Ready footer ----------
         if !root.recording : Rectangle {
             vertical-stretch: 0;
-            background: Theme.surface;
+            background: Theme.window;
 
             VerticalLayout {
                 spacing: 0px;
@@ -2482,15 +2571,15 @@ export component MainWindow inherits Window {
                 }
 
                 VerticalLayout {
-                    padding-left: 12px;
-                    padding-right: 12px;
-                    padding-top: 8px;
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    padding-top: 7px;
                     padding-bottom: 8px;
-                    spacing: 6px;
+                    spacing: 5px;
 
                     if root.error-text != "" : Text {
                         text: root.error-text;
-                        color: Theme.danger-hover;
+                        color: Theme.danger-ink;
                         font-size: 10px;
                         horizontal-alignment: center;
                         wrap: word-wrap;
@@ -2511,7 +2600,7 @@ export component MainWindow inherits Window {
                     if root.preflight-summary != "" : Text {
                         text: root.preflight-summary;
                         color: Theme.text-muted;
-                        font-size: 9px;
+                        font-size: 10px;
                         horizontal-alignment: center;
                         wrap: word-wrap;
                         max-lines: 2;
@@ -2523,20 +2612,10 @@ export component MainWindow inherits Window {
                             ? (root.live-enabled ? "Start recording and go live" : "Start recording")
                             : "Screen Recording access needed";
                         primary: true;
-                        height: 36px;
+                        height: 34px;
                         text-size: 12px;
                         enabled: root.permission-granted && root.capture-enabled;
                         clicked => { root.start-requested(); }
-                    }
-
-                    if root.status-line != "" : Text {
-                        text: root.status-line;
-                        color: Theme.text-faint;
-                        font-size: 9px;
-                        horizontal-alignment: center;
-                        wrap: word-wrap;
-                        max-lines: 1;
-                        overflow: elide;
                     }
                 }
             }
@@ -2545,93 +2624,79 @@ export component MainWindow inherits Window {
         // ---------- Recording dashboard ----------
         if root.recording : VerticalLayout {
             vertical-stretch: 1;
-            alignment: center;
+            alignment: start;
             padding-left: 12px;
             padding-right: 12px;
-            padding-top: 10px;
+            padding-top: 14px;
             padding-bottom: 10px;
             spacing: 9px;
 
-            Panel {
-                vertical-stretch: 0;
+            HorizontalLayout {
+                alignment: center;
+                spacing: 6px;
+                cross-axis-alignment: center;
 
-                VerticalLayout {
-                    padding-left: 12px;
-                    padding-right: 12px;
-                    padding-top: 12px;
-                    padding-bottom: 12px;
-                    spacing: 6px;
+                Rectangle {
+                    width: 7px;
+                    height: 7px;
+                    border-radius: 4px;
+                    background: root.paused ? Theme.amber : Theme.record;
+                }
 
-                    HorizontalLayout {
-                        alignment: center;
-                        spacing: 6px;
-                        cross-axis-alignment: center;
+                Text {
+                    text: root.paused ? "Paused" : root.state-text;
+                    color: root.paused ? Theme.warn-ink : Theme.text-secondary;
+                    font-size: 11px;
+                    font-weight: 500;
+                    vertical-alignment: center;
+                }
+            }
 
-                        Rectangle {
-                            width: 7px;
-                            height: 7px;
-                            border-radius: 4px;
-                            background: root.paused ? Theme.amber : Theme.record;
-                        }
+            Text {
+                width: parent.width;
+                text: root.elapsed-text;
+                color: Theme.text;
+                font-size: 40px;
+                font-weight: 600;
+                font-family: "Menlo";
+                horizontal-alignment: center;
+            }
 
-                        Text {
-                            text: root.paused ? "Paused" : root.state-text;
-                            color: Theme.text-secondary;
-                            font-size: 10px;
-                            font-weight: 600;
-                            vertical-alignment: center;
-                        }
-                    }
+            Text {
+                text: root.output-file;
+                color: Theme.text-muted;
+                font-size: 10px;
+                horizontal-alignment: left;
+                overflow: elide;
+            }
 
-                    Text {
-                        width: parent.width;
-                        text: root.elapsed-text;
-                        color: Theme.text;
-                        font-size: 38px;
-                        font-weight: 600;
-                        font-family: "Menlo";
-                        horizontal-alignment: center;
-                    }
+            if root.live-status-text != "" : Text {
+                width: parent.width;
+                text: root.live-status-text;
+                color: Theme.text-muted;
+                font-size: 10px;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+                max-lines: 4;
+                overflow: elide;
+            }
 
-                    Text {
-                        width: parent.width;
-                        text: root.output-file;
-                        color: Theme.text-muted;
-                        font-size: 10px;
-                        horizontal-alignment: center;
-                        overflow: elide;
-                    }
+            if root.live-active : HorizontalLayout {
+                alignment: center;
 
-                    if root.live-status-text != "" : Text {
-                        width: parent.width;
-                        text: root.live-status-text;
-                        color: Theme.text-muted;
-                        font-size: 10px;
-                        horizontal-alignment: center;
-                        wrap: word-wrap;
-                        max-lines: 4;
-                        overflow: elide;
-                    }
-
-                    if root.live-active : HorizontalLayout {
-                        alignment: center;
-                        padding-top: 2px;
-
-                        AppButton {
-                            text: "Stop live stream";
-                            width: 128px;
-                            height: 26px;
-                            text-size: 10px;
-                            clicked => { root.stop-live-requested(); }
-                        }
-                    }
+                AppButton {
+                    text: "Stop live stream";
+                    width: 118px;
+                    height: 25px;
+                    text-size: 10px;
+                    clicked => { root.stop-live-requested(); }
                 }
             }
 
             Rectangle {
                 vertical-stretch: 0;
                 background: Theme.surface;
-                border-radius: 10px;
+                border-radius: 8px;
                 border-width: 1px;
                 border-color: Theme.border;
 
@@ -2683,24 +2748,24 @@ export component MainWindow inherits Window {
                 border-color: root.guard-active ? Theme.warning-border : Theme.border;
 
                 HorizontalLayout {
-                    padding-left: 9px;
-                    padding-right: 9px;
+                    padding-left: 10px;
+                    padding-right: 10px;
                     padding-top: 7px;
                     padding-bottom: 7px;
-                    spacing: 6px;
+                    spacing: 7px;
                     cross-axis-alignment: center;
 
                     Rectangle {
                         width: 5px;
                         height: 5px;
                         border-radius: 3px;
-                        background: root.guard-active ? Theme.amber : Theme.accent;
+                        background: root.guard-active ? Theme.amber : Theme.green;
                     }
 
                     Text {
                         text: root.guard-text;
                         color: root.guard-active ? Theme.warning-text : Theme.text-secondary;
-                        font-size: 9px;
+                        font-size: 10px;
                         wrap: word-wrap;
                         horizontal-stretch: 1;
                     }
@@ -2709,9 +2774,10 @@ export component MainWindow inherits Window {
 
             if root.error-text != "" : Text {
                 text: root.error-text;
-                color: Theme.danger-hover;
+                color: Theme.danger-ink;
                 font-size: 10px;
                 wrap: word-wrap;
+                horizontal-alignment: center;
             }
 
             if root.notice-text != "" : Text {
@@ -2719,13 +2785,14 @@ export component MainWindow inherits Window {
                 color: Theme.warning-text;
                 font-size: 10px;
                 wrap: word-wrap;
+                horizontal-alignment: center;
             }
         }
 
         // ---------- Recording controls ----------
         if root.recording : Rectangle {
             vertical-stretch: 0;
-            background: Theme.surface;
+            background: Theme.window;
 
             VerticalLayout {
                 spacing: 0px;
@@ -2735,44 +2802,30 @@ export component MainWindow inherits Window {
                     background: Theme.border;
                 }
 
-                VerticalLayout {
-                    padding-left: 12px;
-                    padding-right: 12px;
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 10px;
                     padding-top: 9px;
-                    padding-bottom: 9px;
-                    spacing: 6px;
+                    padding-bottom: 10px;
+                    spacing: 7px;
 
-                    HorizontalLayout {
-                        spacing: 8px;
-
-                        AppButton {
-                            text: root.paused ? "Resume" : "Pause";
-                            enabled: root.can-pause;
-                            horizontal-stretch: 1;
-                            height: 38px;
-                            text-size: 12px;
-                            clicked => { root.pause-requested(); }
-                        }
-
-                        AppButton {
-                            text: "Stop";
-                            danger: true;
-                            enabled: root.can-stop;
-                            horizontal-stretch: 1;
-                            height: 38px;
-                            text-size: 12px;
-                            clicked => { root.stop-requested(); }
-                        }
+                    AppButton {
+                        text: root.paused ? "Resume" : "Pause";
+                        enabled: root.can-pause;
+                        horizontal-stretch: 1;
+                        height: 34px;
+                        text-size: 11.5px;
+                        clicked => { root.pause-requested(); }
                     }
 
-                    if root.status-line != "" : Text {
-                        text: root.status-line;
-                        color: Theme.text-muted;
-                        font-size: 9px;
-                        horizontal-alignment: center;
-                        wrap: word-wrap;
-                        max-lines: 2;
-                        overflow: elide;
+                    AppButton {
+                        text: "Stop";
+                        danger: true;
+                        enabled: root.can-stop;
+                        horizontal-stretch: 1;
+                        height: 34px;
+                        text-size: 11.5px;
+                        clicked => { root.stop-requested(); }
                     }
                 }
             }
@@ -2785,14 +2838,10 @@ export component HudWindow inherits Window {
     // A frameless, transparent window lets the recording bar render as a
     // floating rounded bar instead of a tiny window with a native title bar.
     no-frame: true;
-    width: 312px;
-    height: 58px;
+    width: 284px;
+    height: 48px;
     always-on-top: true;
     background: transparent;
-
-    init => {
-        Palette.color-scheme = ColorScheme.light;
-    }
 
     in property <bool> paused: false;
     in property <string> state-text: "Recording";
@@ -2811,14 +2860,14 @@ export component HudWindow inherits Window {
     Rectangle {
         width: parent.width;
         height: parent.height;
-        background: Theme.surface;
-        border-radius: 12px;
+        background: #202022F0;
+        border-radius: 10px;
         border-width: 1px;
-        border-color: Theme.border;
+        border-color: #FFFFFF24;
         clip: true;
-        drop-shadow-color: #10182826;
-        drop-shadow-blur: 16px;
-        drop-shadow-offset-y: 4px;
+        drop-shadow-color: #00000059;
+        drop-shadow-blur: 12px;
+        drop-shadow-offset-y: 3px;
 
         // Drag anywhere on the bar; the buttons above it keep their clicks.
         WindowMoveArea { }
@@ -2827,16 +2876,16 @@ export component HudWindow inherits Window {
             width: parent.width;
             height: parent.height;
             padding-left: 11px;
-            padding-right: 8px;
-            spacing: 8px;
-            alignment: center;
+            padding-right: 6px;
+            spacing: 7px;
+            alignment: start;
             cross-axis-alignment: center;
 
             Rectangle {
                 width: 8px;
                 height: 8px;
                 border-radius: 4px;
-                background: root.paused ? Theme.amber : Theme.record;
+                background: root.paused ? #FFB340 : #FF453A;
             }
 
             VerticalLayout {
@@ -2845,54 +2894,41 @@ export component HudWindow inherits Window {
                 alignment: center;
 
                 HorizontalLayout {
-                    spacing: 6px;
+                    spacing: 5px;
                     cross-axis-alignment: center;
 
                     Text {
                         text: root.elapsed-text;
-                        color: Theme.text;
-                        font-size: 18px;
+                        color: #FFFFFF;
+                        font-size: 16px;
                         font-weight: 600;
                         font-family: "Menlo";
                         vertical-alignment: center;
                     }
 
-                    if root.live-text != "" : Rectangle {
-                        height: 15px;
-                        border-radius: 8px;
-                        background: Theme.accent-soft;
-                        border-width: 1px;
-                        border-color: Theme.accent-border;
+                    Rectangle { horizontal-stretch: 1; }
 
-                        HorizontalLayout {
-                            padding-left: 5px;
-                            padding-right: 5px;
-                            alignment: center;
-
-                            Text {
-                                text: root.live-text;
-                                color: Theme.accent-hover;
-                                font-size: 7px;
-                                font-weight: 700;
-                                vertical-alignment: center;
-                                horizontal-alignment: center;
-                            }
-                        }
+                    if root.live-text != "" : Text {
+                        text: root.live-text;
+                        color: #5CE0A0;
+                        font-size: 9px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                        overflow: elide;
                     }
                 }
 
                 Text {
-                    text: (root.paused ? "Paused" : root.state-text) + " · " + root.fps-text + " FPS";
-                    color: root.paused ? Theme.warning-text : Theme.text-secondary;
+                    text: (root.paused ? "Paused" : root.state-text) + " · " + root.fps-text + " FPS · " + root.frames-text + " frames";
+                    color: #C7C7CC;
                     font-size: 9px;
-                    font-weight: 500;
                     overflow: elide;
                 }
 
-                Text {
-                    text: root.frames-text + " frames · " + root.dropped-text + " dropped · " + root.skipped-text + " skipped";
-                    color: Theme.text-faint;
-                    font-size: 8px;
+                if root.dropped-text != "0" || root.skipped-text != "0" : Text {
+                    text: root.dropped-text + " dropped · " + root.skipped-text + " skipped";
+                    color: #98989F;
+                    font-size: 8.5px;
                     overflow: elide;
                 }
             }
@@ -2906,7 +2942,7 @@ export component HudWindow inherits Window {
             HudButton {
                 text: "Stop";
                 danger: true;
-                width: 44px;
+                width: 40px;
                 enabled: root.can-stop;
                 clicked => { root.stop-requested(); }
             }

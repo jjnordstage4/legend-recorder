@@ -120,13 +120,35 @@ fn read_memory() -> Option<(u64, u64)> {
 /// Samples local CPU, GPU, and memory load. The first call records the CPU
 /// baseline; later calls return the busy percentage since the previous call.
 /// GPU and memory values are available from the first call.
+///
+/// CPU ticks and memory page counts cost a few microseconds to read. The GPU
+/// driver's statistics dictionary costs a few hundred microseconds, so a
+/// sampler can reuse its GPU reading for a chosen interval while CPU and
+/// memory stay fresh on every call.
 pub struct LoadSampler {
     previous: Option<CpuTicks>,
+    gpu_cache: Option<(Instant, Option<f32>)>,
+    gpu_interval: Duration,
 }
 
 impl LoadSampler {
+    /// Fresh CPU, GPU, and memory values on every call.
     pub fn new() -> Self {
-        Self { previous: None }
+        Self {
+            previous: None,
+            gpu_cache: None,
+            gpu_interval: Duration::ZERO,
+        }
+    }
+
+    /// CPU and memory on every call; the GPU driver is read at most once per
+    /// `interval` and the last reading is reused in between.
+    pub fn with_gpu_interval(interval: Duration) -> Self {
+        Self {
+            previous: None,
+            gpu_cache: None,
+            gpu_interval: interval,
+        }
     }
 
     pub fn sample(&mut self) -> LoadSample {
@@ -148,9 +170,22 @@ impl LoadSampler {
             ),
             None => (None, 0, 0),
         };
+        let gpu_percent = match self.gpu_cache {
+            Some((sampled_at, value))
+                if self.gpu_interval > Duration::ZERO
+                    && sampled_at.elapsed() < self.gpu_interval =>
+            {
+                value
+            }
+            _ => {
+                let value = read_gpu_percent();
+                self.gpu_cache = Some((Instant::now(), value));
+                value
+            }
+        };
         LoadSample {
             cpu_percent,
-            gpu_percent: read_gpu_percent(),
+            gpu_percent,
             memory_percent,
             memory_used_bytes,
             memory_total_bytes,

@@ -28,7 +28,8 @@ It is therefore inaccurate to describe the shipped executable as simply
 - `LICENSES/LicenseRef-Slint-Royalty-free-2.0.md`
 
 This repository uses the Slint **Royalty-free 2.0** attribution route: the
-desktop UI has an **About** tab that displays the `AboutSlint` widget. If you
+desktop UI has an **About** section (Settings → About) that displays the
+`AboutSlint` widget. If you
 fork or redistribute the app, either keep that attribution and follow the
 royalty-free terms, or choose GPL-3.0/commercial licensing for Slint and comply
 with that license. This is a product/legal decision that should be confirmed

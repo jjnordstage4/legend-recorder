@@ -602,7 +602,11 @@ fn run_worker(
     let mut governor = config
         .load_balance
         .map(|balance| LoadGovernor::new(balance, Instant::now()));
-    let mut load_sampler = governor.as_ref().map(|_| LoadSampler::new());
+    // The GPU driver read costs a few hundred microseconds; one reading per
+    // second is enough for a governor that holds overload for 1 s.
+    let mut load_sampler = governor
+        .as_ref()
+        .map(|_| LoadSampler::with_gpu_interval(Duration::from_secs(1)));
     let mut bitrate_changes: u64 = 0;
     let mut fps_changes: u64 = 0;
     let mut last_busy_percent: u32 = 0;
