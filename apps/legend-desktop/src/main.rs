@@ -238,16 +238,6 @@ fn main() -> anyhow::Result<()> {
     {
         let controller = controller.clone();
         let weak = ui.as_weak();
-        ui.on_hardware_changed(move |_| {
-            if let Some(ui) = weak.upgrade() {
-                controller.borrow_mut().refresh_preflight(&ui);
-            }
-        });
-    }
-
-    {
-        let controller = controller.clone();
-        let weak = ui.as_weak();
         ui.on_settings_changed(move || {
             if let Some(ui) = weak.upgrade() {
                 controller.borrow_mut().on_settings_changed(&ui);
@@ -339,6 +329,16 @@ fn main() -> anyhow::Result<()> {
         ui.on_copy_last_path(move || {
             if let Some(ui) = weak.upgrade() {
                 controller.borrow().copy_last_path(&ui);
+            }
+        });
+    }
+
+    {
+        let controller = controller.clone();
+        let weak = ui.as_weak();
+        ui.on_open_recent(move |index| {
+            if let Some(ui) = weak.upgrade() {
+                controller.borrow().open_recent(&ui, index);
             }
         });
     }
@@ -507,11 +507,6 @@ fn main() -> anyhow::Result<()> {
     if ui.get_check_updates() {
         updates::spawn_check(&ui, env!("CARGO_PKG_VERSION"));
     }
-
-    // Keep the native title bar light to match the light interface.
-    slint::invoke_from_event_loop(move || {
-        legend_platform_macos::apply_app_appearance(false);
-    })?;
 
     // System-wide hotkeys work while another app is frontmost and need no
     // Accessibility access. Option-Command-R toggles recording;

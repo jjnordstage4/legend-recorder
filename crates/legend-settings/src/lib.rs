@@ -13,7 +13,8 @@ pub use settings::{
     default_profile_path, default_recordings_dir, expand_path, AudioSettings, CaptureMode,
     CaptureSettings, EncoderSettings, LivePreset, LiveResolution, LiveSettings, OutputSettings,
     PerformanceSettings, RecordingSettings, RegionSettings, ResolutionPreset, VideoSettings,
-    MAX_FPS, MAX_RESOLUTION_DIMENSION, MIN_RESOLUTION_DIMENSION,
+    DEFAULT_AUDIO_BITRATE_KBPS, MAX_AUDIO_BITRATE_KBPS, MAX_FPS, MAX_RESOLUTION_DIMENSION,
+    MIN_AUDIO_BITRATE_KBPS, MIN_RESOLUTION_DIMENSION,
 };
 pub use validation::{
     resolve_dimensions, resolve_dimensions_for, validate, validate_live, LivePlan,

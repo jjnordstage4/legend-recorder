@@ -20,6 +20,10 @@ pub const DEFAULT_FILENAME_TEMPLATE: &str = "{source} {date} {time}";
 /// The template shipped before 0.2. Migrated to the source-aware default so
 /// existing profiles also get descriptive names after upgrading.
 pub const LEGACY_FILENAME_TEMPLATE: &str = "Recording_{date}_{time}";
+/// Default AAC bitrate for each audio track written to the MP4 or MOV file.
+pub const DEFAULT_AUDIO_BITRATE_KBPS: u32 = 128;
+pub const MIN_AUDIO_BITRATE_KBPS: u32 = 64;
+pub const MAX_AUDIO_BITRATE_KBPS: u32 = 320;
 
 /// User preferences for a recording. Every field has a default so older or
 /// partial profile files keep loading as the schema grows.
@@ -312,6 +316,8 @@ pub struct AudioSettings {
     pub system_audio: bool,
     pub microphone: bool,
     pub microphone_id: Option<String>,
+    /// AAC bitrate for each audio track in the recording, in kbps.
+    pub audio_bitrate_kbps: u32,
 }
 
 impl Default for AudioSettings {
@@ -320,6 +326,7 @@ impl Default for AudioSettings {
             system_audio: true,
             microphone: false,
             microphone_id: None,
+            audio_bitrate_kbps: DEFAULT_AUDIO_BITRATE_KBPS,
         }
     }
 }

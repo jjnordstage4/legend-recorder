@@ -441,6 +441,43 @@ static void LegendNoopEncodeOutput(void *refCon,
     (void)sampleBuffer;
 }
 
+// Translate Legend's hardware modes into a VideoToolbox encoder
+// specification. 0 = automatic, 1 = allow hardware, 2 = require hardware
+// (GPU), 3 = software only (CPU). For software-only, pin the encoder id of a
+// listed software encoder so a hardware encoder is never selected.
+static NSDictionary *LegendEncoderSpecification(CMVideoCodecType codec, int hardwareMode) {
+    if (hardwareMode == 2) {
+        return @{
+            (__bridge NSString *)kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder: @YES,
+        };
+    }
+    if (hardwareMode == 1) {
+        return @{
+            (__bridge NSString *)kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder: @YES,
+        };
+    }
+    if (hardwareMode != 3) {
+        return nil;
+    }
+
+    NSMutableDictionary *specification = [NSMutableDictionary dictionary];
+    specification[(__bridge NSString *)kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder] = @NO;
+    CFArrayRef encoderList = NULL;
+    if (VTCopyVideoEncoderList(NULL, &encoderList) == noErr && encoderList != NULL) {
+        NSArray *encoders = CFBridgingRelease(encoderList);
+        for (NSDictionary *encoder in encoders) {
+            NSNumber *codecType = encoder[(__bridge NSString *)kVTVideoEncoderList_CodecType];
+            NSNumber *accelerated = encoder[(__bridge NSString *)kVTVideoEncoderList_IsHardwareAccelerated];
+            NSString *encoderID = encoder[(__bridge NSString *)kVTVideoEncoderList_EncoderID];
+            if ([codecType unsignedIntValue] == codec && ![accelerated boolValue] && encoderID.length > 0) {
+                specification[(__bridge NSString *)kVTVideoEncoderSpecification_EncoderID] = encoderID;
+                break;
+            }
+        }
+    }
+    return specification;
+}
+
 static BOOL LegendVideoToolboxSupports(CMVideoCodecType codec, BOOL requireHardware, BOOL *hardwareOut) {
     VTCompressionSessionRef session = NULL;
     // Keep the specification dictionary alive for the whole call. Bridging a
@@ -479,12 +516,23 @@ static BOOL LegendVideoToolboxSupports(CMVideoCodecType codec, BOOL requireHardw
     return YES;
 }
 
+static BOOL LegendCodecIsProRes(NSString *codec) {
+    return [codec isEqualToString:@"prores422lt"] ||
+           [codec isEqualToString:@"prores422"] ||
+           [codec isEqualToString:@"prores422hq"] ||
+           [codec isEqualToString:@"prores4444"];
+}
+
 static NSArray<NSDictionary *> *LegendEncoders(void) {
     NSMutableArray<NSDictionary *> *result = [NSMutableArray array];
 
     NSArray<NSDictionary *> *codecs = @[
         @{@"id": @"h264", @"name": @"H.264", @"type": @(kCMVideoCodecType_H264)},
         @{@"id": @"hevc", @"name": @"HEVC", @"type": @(kCMVideoCodecType_HEVC)},
+        @{@"id": @"prores422lt", @"name": @"ProRes 422 LT", @"type": @(kCMVideoCodecType_AppleProRes422LT)},
+        @{@"id": @"prores422", @"name": @"ProRes 422", @"type": @(kCMVideoCodecType_AppleProRes422)},
+        @{@"id": @"prores422hq", @"name": @"ProRes 422 HQ", @"type": @(kCMVideoCodecType_AppleProRes422HQ)},
+        @{@"id": @"prores4444", @"name": @"ProRes 4444", @"type": @(kCMVideoCodecType_AppleProRes4444)},
     ];
 
     for (NSDictionary *codec in codecs) {
@@ -547,10 +595,10 @@ static NSDictionary *LegendCapabilities(void) {
     }
 
     NSMutableArray<NSString *> *limitations = [NSMutableArray arrayWithArray:@[
-        @"MP4 output is the only implemented container in this build.",
+        @"H.264 and HEVC write MP4; ProRes 422 LT, 422, 422 HQ, and 4444 write QuickTime MOV with constant quality.",
         @"Legend can hide its own windows from display capture, including the recording HUD; this is on by default.",
         @"Pause removes paused time from the timeline; a short frame gap is possible.",
-        @"Software-only encoder selection is not exposed; AVFoundation selects the encoder unless hardware is required.",
+        @"H.264 uses the GPU hardware encoder when one is present; HEVC uses the CPU software encoder; ProRes uses VideoToolbox's ProRes encoder.",
         @"The macOS 12.0–12.2 compatibility capture path is not implemented; this backend uses ScreenCaptureKit (12.3+).",
     ]];
     if (!LegendHasScreenPermission()) {
@@ -690,16 +738,6 @@ int legend_repair_screen_capture_permission(void) {
 
 /// Restart Legend from its own app bundle. Used after granting Screen
 /// Recording, because macOS activates some permissions only on relaunch.
-void legend_apply_app_appearance(int dark) {
-    dispatch_async(dispatch_get_main_queue(), ^{
-        NSAppearance *appearance = [NSAppearance
-            appearanceNamed:dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
-        for (NSWindow *window in NSApp.windows) {
-            window.appearance = appearance;
-        }
-    });
-}
-
 void legend_clipboard_set(const char *text) {
     if (!text) {
         return;
@@ -989,13 +1027,7 @@ static void LegendStreamEncoderOutput(void *outputCallbackRefCon,
         DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0);
     _liveQueue = dispatch_queue_create("so.legend.live-encode", attributes);
 
-    NSDictionary *specification = nil;
-    if (hardwareMode >= 1) {
-        NSString *key = hardwareMode == 2
-            ? (__bridge NSString *)kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder
-            : (__bridge NSString *)kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder;
-        specification = @{key: @YES};
-    }
+    NSDictionary *specification = LegendEncoderSpecification(kCMVideoCodecType_H264, hardwareMode);
 
     VTCompressionSessionRef session = NULL;
     OSStatus status = VTCompressionSessionCreate(kCFAllocatorDefault,
@@ -1955,6 +1987,7 @@ API_AVAILABLE(macos(12.3))
 @property (nonatomic, assign) uint32_t outHeight;
 @property (nonatomic, assign) uint32_t fps;
 @property (nonatomic, assign) uint32_t bitrate;
+@property (nonatomic, assign) uint32_t audioBitrate;
 @property (nonatomic, assign) uint64_t framesAppended;
 @property (nonatomic, assign) uint64_t framesDropped;
 @property (nonatomic, assign) uint64_t framesSkipped;
@@ -2012,6 +2045,7 @@ API_AVAILABLE(macos(12.3))
            systemAudio:(BOOL)systemAudio
             microphone:(NSString *)microphoneUID
                bitrate:(uint32_t)bitrate
+          audioBitrate:(uint32_t)audioBitrate
           includeCursor:(BOOL)includeCursor
        excludeOwnWindows:(BOOL)excludeOwnWindows
              lowImpact:(BOOL)lowImpact {
@@ -2027,13 +2061,17 @@ API_AVAILABLE(macos(12.3))
         [self failWithMessage:@"Frame rate must be between 1 and 240 FPS."];
         return -4;
     }
-    if (bitrate == 0) {
+    BOOL prores = LegendCodecIsProRes(codec);
+    if (![codec isEqualToString:@"h264"] && ![codec isEqualToString:@"hevc"] && !prores) {
+        [self failWithMessage:@"AV1 encoding is not available in this build. Choose H.264, HEVC, or ProRes."];
+        return -5;
+    }
+    if (bitrate == 0 && !prores) {
         [self failWithMessage:@"Bitrate must be greater than zero."];
         return -4;
     }
-    if (![codec isEqualToString:@"h264"] && ![codec isEqualToString:@"hevc"]) {
-        [self failWithMessage:@"AV1 encoding is not available in this build. Choose H.264 or HEVC."];
-        return -5;
+    if (audioBitrate == 0) {
+        audioBitrate = 128000;
     }
 
     [self stopFramePacer];
@@ -2062,6 +2100,7 @@ API_AVAILABLE(macos(12.3))
         self.micUID = microphoneUID;
         self.captureMicrophone = microphoneUID.length > 0;
         self.bitrate = bitrate;
+        self.audioBitrate = audioBitrate;
         self.includeCursor = includeCursor;
         self.excludeOwnWindows = excludeOwnWindows;
         self.lowImpact = lowImpact;
@@ -2248,37 +2287,63 @@ API_AVAILABLE(macos(12.3))
         }
 
         NSURL *url = [NSURL fileURLWithPath:self.path];
-        self.writer = [AVAssetWriter assetWriterWithURL:url fileType:AVFileTypeMPEG4 error:&error];
+        BOOL prores = LegendCodecIsProRes(self.codec);
+        // ProRes needs a QuickTime movie; MP4 is the container for H.264/HEVC.
+        self.writer = [AVAssetWriter assetWriterWithURL:url
+                                               fileType:prores ? AVFileTypeQuickTimeMovie : AVFileTypeMPEG4
+                                                  error:&error];
         if (!self.writer) {
             [self failWithMessage:error.localizedDescription ?: @"The output file could not be created."];
             return;
         }
 
         BOOL hevc = [self.codec isEqualToString:@"hevc"];
-        AVVideoCodecType codecType = hevc ? AVVideoCodecTypeHEVC : AVVideoCodecTypeH264;
-
-        NSMutableDictionary *compression = [@{
-            AVVideoAverageBitRateKey: @(self.bitrate),
-            AVVideoExpectedSourceFrameRateKey: @(self.fps),
-            AVVideoMaxKeyFrameIntervalKey: @(self.fps * 2),
-            AVVideoAllowFrameReorderingKey: @NO,
-        } mutableCopy];
-        if (!hevc) {
-            compression[AVVideoProfileLevelKey] = AVVideoProfileLevelH264HighAutoLevel;
+        AVVideoCodecType codecType = AVVideoCodecTypeH264;
+        CMVideoCodecType codecKind = kCMVideoCodecType_H264;
+        NSString *codecLabel = @"H.264";
+        if (hevc) {
+            codecType = AVVideoCodecTypeHEVC;
+            codecKind = kCMVideoCodecType_HEVC;
+            codecLabel = @"HEVC";
+        } else if ([self.codec isEqualToString:@"prores422lt"]) {
+            codecType = AVVideoCodecTypeAppleProRes422LT;
+            codecKind = kCMVideoCodecType_AppleProRes422LT;
+            codecLabel = @"ProRes 422 LT";
+        } else if ([self.codec isEqualToString:@"prores422"]) {
+            codecType = AVVideoCodecTypeAppleProRes422;
+            codecKind = kCMVideoCodecType_AppleProRes422;
+            codecLabel = @"ProRes 422";
+        } else if ([self.codec isEqualToString:@"prores422hq"]) {
+            codecType = AVVideoCodecTypeAppleProRes422HQ;
+            codecKind = kCMVideoCodecType_AppleProRes422HQ;
+            codecLabel = @"ProRes 422 HQ";
+        } else if ([self.codec isEqualToString:@"prores4444"]) {
+            codecType = AVVideoCodecTypeAppleProRes4444;
+            codecKind = kCMVideoCodecType_AppleProRes4444;
+            codecLabel = @"ProRes 4444";
         }
 
         NSMutableDictionary *videoSettings = [@{
             AVVideoCodecKey: codecType,
             AVVideoWidthKey: @(self.outWidth),
             AVVideoHeightKey: @(self.outHeight),
-            AVVideoCompressionPropertiesKey: compression,
         } mutableCopy];
+        if (!prores) {
+            NSMutableDictionary *compression = [@{
+                AVVideoAverageBitRateKey: @(self.bitrate),
+                AVVideoExpectedSourceFrameRateKey: @(self.fps),
+                AVVideoMaxKeyFrameIntervalKey: @(self.fps * 2),
+                AVVideoAllowFrameReorderingKey: @NO,
+            } mutableCopy];
+            if (!hevc) {
+                compression[AVVideoProfileLevelKey] = AVVideoProfileLevelH264HighAutoLevel;
+            }
+            videoSettings[AVVideoCompressionPropertiesKey] = compression;
 
-        if (self.hardwareMode >= 1) {
-            NSString *key = self.hardwareMode == 2
-                ? (__bridge NSString *)kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder
-                : (__bridge NSString *)kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder;
-            videoSettings[AVVideoEncoderSpecificationKey] = @{key: @YES};
+            NSDictionary *encoderSpecification = LegendEncoderSpecification(codecKind, self.hardwareMode);
+            if (encoderSpecification) {
+                videoSettings[AVVideoEncoderSpecificationKey] = encoderSpecification;
+            }
         }
 
         self.videoInput = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeVideo
@@ -2301,7 +2366,7 @@ API_AVAILABLE(macos(12.3))
             AVFormatIDKey: @(kAudioFormatMPEG4AAC),
             AVSampleRateKey: @48000,
             AVNumberOfChannelsKey: @2,
-            AVEncoderBitRateKey: @(160000),
+            AVEncoderBitRateKey: @(self.audioBitrate),
         };
 
         if (self.captureSystemAudio) {
@@ -2331,11 +2396,19 @@ API_AVAILABLE(macos(12.3))
             return;
         }
 
-        NSString *codecLabel = hevc ? @"HEVC" : @"H.264";
-        NSString *hardwareLabel = self.hardwareMode == 2
-            ? @"hardware required"
-            : (self.hardwareMode == 1 ? @"hardware preferred" : @"system-selected");
-        self.encoderLabel = [NSString stringWithFormat:@"%@ • %@", codecLabel, hardwareLabel];
+        if (LegendCodecIsProRes(self.codec)) {
+            self.encoderLabel = codecLabel;
+        } else {
+            NSString *hardwareLabel = self.hardwareMode == 3
+                ? @"CPU software"
+                : (self.hardwareMode == 2
+                    ? @"GPU hardware required"
+                    : (self.hardwareMode == 1 ? @"hardware preferred" : @"system-selected"));
+            self.encoderLabel = [NSString stringWithFormat:@"%@, %@", codecLabel, hardwareLabel];
+        }
+        if (getenv("LEGEND_DEBUG")) {
+            fprintf(stderr, "legend: recording encoder %s\n", self.encoderLabel.UTF8String);
+        }
 
         if (self.captureMicrophone && ![self startMicrophone:&error]) {
             [self failWithMessage:error.localizedDescription ?: @"The microphone could not be started."];
@@ -3268,6 +3341,7 @@ int legend_recorder_start(void *handle,
                           int capture_system_audio,
                           const char *microphone_uid,
                           uint32_t bitrate_bps,
+                          uint32_t audio_bitrate_bps,
                           int include_cursor,
                           int exclude_legend_windows,
                           int low_impact) {
@@ -3294,6 +3368,7 @@ int legend_recorder_start(void *handle,
                        systemAudio:capture_system_audio != 0
                         microphone:microphoneString
                            bitrate:bitrate_bps
+                    audioBitrate:audio_bitrate_bps
                       includeCursor:include_cursor != 0
                    excludeOwnWindows:exclude_legend_windows != 0
                          lowImpact:low_impact != 0];

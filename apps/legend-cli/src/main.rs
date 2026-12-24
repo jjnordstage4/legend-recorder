@@ -15,7 +15,8 @@ use legend_live::{
 use legend_platform_macos::{MacRecorder as Recorder, StreamEncoderConfig};
 use legend_settings::{
     validate, validate_live, CaptureMode, LivePreset, LiveResolution, RecordingSettings,
-    RegionSettings, ResolutionPreset, Severity, LIVE_MAX_FPS, LIVE_MIN_FPS,
+    RegionSettings, ResolutionPreset, Severity, DEFAULT_AUDIO_BITRATE_KBPS, LIVE_MAX_FPS,
+    LIVE_MIN_FPS, MAX_AUDIO_BITRATE_KBPS, MIN_AUDIO_BITRATE_KBPS,
 };
 
 fn main() -> ExitCode {
@@ -59,15 +60,22 @@ fn print_help() {
            --fps N            Frame rate, 1–240 (default 60; 120 works on any display)\n\
            --height N         Output height: 720, 1080, 1440, 2160, 4320 (8K), or 0 for native\n\
            --width N          Custom output width; use with --height (up to 8192)\n\
-           --codec h264|hevc  Video codec (default h264)\n\
-           --bitrate MBPS     Manual bitrate in Mbps (default: automatic, up to 600)\n\
+           --codec NAME       Video codec (default h264): h264, hevc, prores-lt,\n\
+                              prores, prores-hq, or prores4444. ProRes writes a\n\
+                              QuickTime .mov file with constant quality\n\
+           --bitrate MBPS     Manual video bitrate in Mbps for H.264/HEVC\n\
+                              (default: automatic, up to 600)\n\
+           --audio-bitrate KBPS  AAC bitrate for each MP4/MOV audio track, 64-320\n\
+                              (default 128)\n\
            --no-cursor        Do not draw the pointer into the recording\n\
            --system-audio     Capture the system output mix\n\
            --mic UID          Capture a microphone track by device uid / source name\n\
            --hardware-only    Fail instead of using a software encoder\n\
+           --software-only    Force the CPU (software) encoder\n\
            --low-impact       Record only screen changes, use lower-priority queues\n\
                               and a shorter capture queue to keep the Mac responsive\n\
-           --out PATH         Output file path (default ~/Movies/Legend)\n\
+           --out PATH         Output file path (default ~/Movies/Legend). ProRes\n\
+                              uses the .mov extension automatically\n\
            --rtmp URL         Also publish live to rtmp:// or rtmps:// while recording\n\
            --rtmp-preset NAME  recommended (default), youtube, instagram, tiktok, or custom\n\
            --rtmp-resolution SIZE  custom preset: 720p, 1080p, or source (match recording)\n\
@@ -88,9 +96,9 @@ fn print_help() {
          sent when --system-audio or --mic is on, mixed into one AAC-LC 48 kHz\n\
          stereo track.\n\n\
          INSPECT:\n\
-           Prints the duration, video dimensions, and audio tracks of an MP4\n\
-           without requiring ffprobe. Exits non-zero if the file cannot be\n\
-           parsed."
+           Prints the duration, video codec, dimensions, and audio tracks of\n\
+           an MP4 or MOV file without requiring ffprobe. Exits non-zero if the\n\
+           file cannot be parsed."
     );
 }
 
@@ -253,10 +261,12 @@ fn command_record(args: &[String]) -> Result<()> {
     let mut height: u32 = 1080;
     let mut codec = VideoCodec::H264;
     let mut bitrate_mbps: Option<u32> = None;
+    let mut audio_bitrate_kbps: u32 = DEFAULT_AUDIO_BITRATE_KBPS;
     let mut include_cursor = true;
     let mut capture_system_audio = false;
     let mut microphone_uid: Option<String> = None;
     let mut hardware_only = false;
+    let mut software_only = false;
     let mut output: Option<PathBuf> = None;
     let mut rtmp: Option<String> = None;
     let mut rtmp_bitrate_mbps: Option<u32> = None;
@@ -339,11 +349,21 @@ fn command_record(args: &[String]) -> Result<()> {
             }
             "--codec" => {
                 index += 1;
-                codec = match args.get(index).map(String::as_str) {
-                    Some("h264") => VideoCodec::H264,
-                    Some("hevc") => VideoCodec::Hevc,
-                    other => bail!("unsupported codec {other:?}; use h264 or hevc"),
-                };
+                codec = codec_from_flag(args.get(index).context("--codec needs a value")?)?;
+            }
+            "--audio-bitrate" => {
+                index += 1;
+                let kbps: u32 = args
+                    .get(index)
+                    .context("--audio-bitrate needs a value")?
+                    .parse()
+                    .context("--audio-bitrate must be a number in kbps")?;
+                if !(MIN_AUDIO_BITRATE_KBPS..=MAX_AUDIO_BITRATE_KBPS).contains(&kbps) {
+                    bail!(
+                        "--audio-bitrate must be between {MIN_AUDIO_BITRATE_KBPS} and {MAX_AUDIO_BITRATE_KBPS} kbps"
+                    );
+                }
+                audio_bitrate_kbps = kbps;
             }
             "--bitrate" => {
                 index += 1;
@@ -368,6 +388,7 @@ fn command_record(args: &[String]) -> Result<()> {
                 );
             }
             "--hardware-only" => hardware_only = true,
+            "--software-only" => software_only = true,
             "--low-impact" => low_impact = true,
             "--out" => {
                 index += 1;
@@ -522,10 +543,15 @@ fn command_record(args: &[String]) -> Result<()> {
     settings.audio.system_audio = capture_system_audio;
     settings.audio.microphone = microphone_uid.is_some();
     settings.audio.microphone_id = microphone_uid;
+    settings.audio.audio_bitrate_kbps = audio_bitrate_kbps;
     settings.capture.include_cursor = include_cursor;
     settings.encoder.bitrate_kbps = bitrate_mbps.map(|mbps| mbps.saturating_mul(1_000));
-    settings.encoder.hardware = if hardware_only {
+    settings.encoder.hardware = if software_only {
+        HardwarePreference::SoftwareOnly
+    } else if hardware_only {
         HardwarePreference::HardwareOnly
+    } else if codec.is_prores() {
+        HardwarePreference::Auto
     } else {
         HardwarePreference::PreferHardware
     };
@@ -593,19 +619,25 @@ fn command_record(args: &[String]) -> Result<()> {
         0
     };
 
+    let engine = if plan.codec.is_prores() {
+        "constant quality".to_string()
+    } else {
+        format!("{} Mbps", plan.bitrate_bps / 1_000_000)
+    };
     println!(
-        "Recording {}×{} @ {} FPS, {} ({}) for {}s\n  source: {}\n  display: {} ({})\n  system audio: {}\n  microphone: {}\n  output: {}",
+        "Recording {}×{} @ {} FPS, {} ({}) for {}s\n  source: {}\n  display: {} ({})\n  system audio: {}\n  microphone: {}\n  audio bitrate: {} kbps\n  output: {}",
         plan.width,
         plan.height,
         plan.fps,
         plan.codec.label(),
-        plan.hardware.label(),
+        engine,
         seconds,
         plan.source_label,
         plan.display_name,
         plan.display_id,
         if plan.capture_system_audio { "yes" } else { "no" },
         plan.microphone_uid.as_deref().unwrap_or("no"),
+        plan.audio_bitrate_kbps,
         plan.output_path.display(),
     );
     if let (Some(destination), Some(live), Some(target)) = (&destination, &live_plan, live_target) {
@@ -644,9 +676,12 @@ fn command_record(args: &[String]) -> Result<()> {
     let mut recorder = Recorder::new()?;
     let tap_feed = if let (Some(live), Some(target)) = (&live_plan, live_target) {
         let (tap, frames) = StreamTap::channel(120);
-        let live_hardware = match plan.hardware {
-            HardwarePreference::HardwareOnly => HardwarePreference::HardwareOnly,
-            _ => HardwarePreference::PreferHardware,
+        // Live video is always H.264: require the GPU encoder when this Mac
+        // has one, regardless of the recording codec.
+        let live_hardware = if snapshot.hardware_encoder_for(VideoCodec::H264).is_some() {
+            HardwarePreference::HardwareOnly
+        } else {
+            HardwarePreference::PreferHardware
         };
         recorder
             .configure_stream(
@@ -818,14 +853,14 @@ fn command_record(args: &[String]) -> Result<()> {
 }
 
 fn command_inspect(args: &[String]) -> Result<()> {
-    let path = args.first().context("inspect needs an MP4 path")?;
+    let path = args.first().context("inspect needs an MP4 or MOV path")?;
     if args.len() > 1 {
         bail!("inspect takes exactly one path");
     }
 
     let bytes = std::fs::read(path).with_context(|| format!("could not read {path}"))?;
     let info = legend_core::mp4::inspect(&bytes)
-        .with_context(|| format!("{path} is not a readable MP4"))?;
+        .with_context(|| format!("{path} is not a readable MP4 or MOV file"))?;
 
     println!("{path}");
     println!("  duration: {:.3} s", info.duration_ms as f64 / 1000.0);
@@ -852,6 +887,22 @@ fn command_inspect(args: &[String]) -> Result<()> {
     }
 
     Ok(())
+}
+
+/// Map the `--codec` flag to a codec. ProRes names are also accepted with
+/// their numeric suffix (for example `prores422hq`).
+fn codec_from_flag(value: &str) -> Result<VideoCodec> {
+    match value.to_ascii_lowercase().as_str() {
+        "h264" | "avc" => Ok(VideoCodec::H264),
+        "hevc" | "h265" => Ok(VideoCodec::Hevc),
+        "prores-lt" | "prores422lt" | "prores422-lt" => Ok(VideoCodec::ProRes422Lt),
+        "prores" | "prores422" => Ok(VideoCodec::ProRes422),
+        "prores-hq" | "prores422hq" | "prores422-hq" => Ok(VideoCodec::ProRes422Hq),
+        "prores4444" | "prores-4444" => Ok(VideoCodec::ProRes4444),
+        other => bail!(
+            "unsupported codec {other:?}; use h264, hevc, prores-lt, prores, prores-hq, or prores4444"
+        ),
+    }
 }
 
 /// Resolve the CLI's sizing flags. Preset heights keep their familiar names;
@@ -962,9 +1013,30 @@ fn print_completion(status: &legend_core::BackendStatus) {
 
 #[cfg(test)]
 mod tests {
-    use super::{output_directory, resolution_from_flags};
+    use super::{codec_from_flag, output_directory, resolution_from_flags};
+    use legend_core::VideoCodec;
     use legend_settings::ResolutionPreset;
     use std::path::{Path, PathBuf};
+
+    #[test]
+    fn codec_flags_include_prores_variants() {
+        assert_eq!(codec_from_flag("h264").unwrap(), VideoCodec::H264);
+        assert_eq!(codec_from_flag("hevc").unwrap(), VideoCodec::Hevc);
+        assert_eq!(
+            codec_from_flag("prores-lt").unwrap(),
+            VideoCodec::ProRes422Lt
+        );
+        assert_eq!(codec_from_flag("prores").unwrap(), VideoCodec::ProRes422);
+        assert_eq!(
+            codec_from_flag("prores-hq").unwrap(),
+            VideoCodec::ProRes422Hq
+        );
+        assert_eq!(
+            codec_from_flag("prores4444").unwrap(),
+            VideoCodec::ProRes4444
+        );
+        assert!(codec_from_flag("av1").is_err());
+    }
 
     #[test]
     fn custom_and_eight_k_sizes_parse() {

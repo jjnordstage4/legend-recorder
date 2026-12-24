@@ -44,9 +44,6 @@ void legend_open_screen_capture_settings(void);
 /* Starts a fresh instance from the current bundle. Returns 1 after the new
  * instance has been handed to LaunchServices; the caller should then quit. */
 int legend_relaunch_app(void);
-/* Applies Legend's light interface to the native window chrome so the title
- * bar does not follow macOS dark mode. */
-void legend_apply_app_appearance(int dark);
 /* Replaces the general pasteboard contents with a UTF-8 string. */
 void legend_clipboard_set(const char *text);
 /* Starts an asynchronous macOS permission request. The return value is the
@@ -72,11 +69,12 @@ int legend_recorder_start(void *recorder,
                           uint32_t width,
                           uint32_t height,
                           uint32_t fps,
-                          const char *codec,
-                          int hardware_mode,
+                          const char *codec, /* h264, hevc, prores422lt, prores422, prores422hq, prores4444 */
+                          int hardware_mode, /* 0 auto, 1 prefer, 2 require GPU, 3 software CPU */
                           int capture_system_audio,
                           const char *microphone_uid,
                           uint32_t bitrate_bps,
+                          uint32_t audio_bitrate_bps,
                           int include_cursor,
                           int exclude_legend_windows,
                           int low_impact);

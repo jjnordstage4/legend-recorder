@@ -11,7 +11,8 @@ use thiserror::Error;
 
 use crate::settings::{
     expand_path, CaptureMode, LivePreset, LiveResolution, RecordingSettings, ResolutionPreset,
-    MAX_FPS, MAX_RESOLUTION_DIMENSION, MIN_RESOLUTION_DIMENSION,
+    MAX_AUDIO_BITRATE_KBPS, MAX_FPS, MAX_RESOLUTION_DIMENSION, MIN_AUDIO_BITRATE_KBPS,
+    MIN_RESOLUTION_DIMENSION,
 };
 
 pub const MIN_FREE_SPACE_BYTES: u64 = 1_073_741_824; // 1 GiB
@@ -629,6 +630,7 @@ pub fn validate(
                 ),
             ));
         }
+        HardwarePreference::SoftwareOnly => {}
         _ => {}
     }
 
@@ -735,12 +737,33 @@ pub fn validate(
         }
     }
 
+    if !(MIN_AUDIO_BITRATE_KBPS..=MAX_AUDIO_BITRATE_KBPS)
+        .contains(&settings.audio.audio_bitrate_kbps)
+    {
+        issues.push(issue(
+            "audio_bitrate",
+            Severity::Error,
+            format!(
+                "MP4/MOV audio bitrate must be between {MIN_AUDIO_BITRATE_KBPS} and {MAX_AUDIO_BITRATE_KBPS} kbps."
+            ),
+        ));
+    }
+
     if let Some(kbps) = settings.encoder.bitrate_kbps {
         if kbps == 0 {
             issues.push(issue(
                 "bitrate",
                 Severity::Error,
                 "Bitrate must be greater than zero, or left automatic.",
+            ));
+        } else if codec.is_prores() {
+            issues.push(issue(
+                "bitrate",
+                Severity::Warning,
+                format!(
+                    "{} keeps constant quality; the manual bitrate is ignored.",
+                    codec.label()
+                ),
             ));
         }
     }
@@ -769,6 +792,7 @@ pub fn validate(
                     hardware: settings.encoder.hardware,
                     bitrate_bps,
                     capture_system_audio: settings.audio.system_audio,
+                    audio_bitrate_kbps: settings.audio.audio_bitrate_kbps,
                     microphone_uid,
                     include_cursor: settings.capture.include_cursor,
                     exclude_legend_windows: settings.capture.hide_hud_from_capture,
@@ -838,6 +862,10 @@ fn resolved_bitrate(
     height: u32,
     fps: u32,
 ) -> u32 {
+    // Apple ProRes keeps constant quality; a bitrate target does not apply.
+    if codec.is_prores() {
+        return 0;
+    }
     if let Some(kbps) = settings.encoder.bitrate_kbps {
         // 600 Mbps leaves room for 8K at high frame rates while keeping a
         // manual value inside what AVFoundation and common hardware encoders
@@ -853,6 +881,10 @@ fn resolved_bitrate(
         VideoCodec::H264 => 0.15,
         VideoCodec::Hevc => 0.11,
         VideoCodec::Av1 => 0.090,
+        VideoCodec::ProRes422Lt
+        | VideoCodec::ProRes422
+        | VideoCodec::ProRes422Hq
+        | VideoCodec::ProRes4444 => 0.0,
     };
     let raw = width as f64 * height as f64 * fps as f64 * bits_per_pixel;
     // 8K60 H.264 needs roughly 300 Mbps at this screen-tuned bpp, and 8K120
@@ -912,10 +944,11 @@ fn render_file_name(
         safe = "Recording".to_string();
     }
 
-    // Strip only a real `.mp4` suffix. `Path::file_stem` would also treat a
-    // dot inside a user filename (for example `after-0.2-settings`) as an
-    // extension and silently truncate it.
-    let stem = if safe.to_ascii_lowercase().ends_with(".mp4") {
+    // Strip only a real media suffix (`.mp4` or `.mov`). `Path::file_stem`
+    // would also treat a dot inside a user filename (for example
+    // `after-0.2-settings`) as an extension and silently truncate it.
+    let lower = safe.to_ascii_lowercase();
+    let stem = if lower.ends_with(".mp4") || lower.ends_with(".mov") {
         safe[..safe.len() - 4].trim_end_matches('.').to_string()
     } else {
         safe.trim_end_matches('.').to_string()
@@ -926,7 +959,7 @@ fn render_file_name(
         stem
     };
 
-    format!("{stem}.mp4")
+    format!("{stem}.{}", codec.container_extension())
 }
 
 fn unique_output_path(directory: &Path, file_name: &str) -> PathBuf {
@@ -935,19 +968,27 @@ fn unique_output_path(directory: &Path, file_name: &str) -> PathBuf {
         return candidate;
     }
 
+    // ProRes recordings use `.mov`; H.264, HEVC, and AV1 use `.mp4`.
+    let extension = Path::new(file_name)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .unwrap_or("mp4");
     let stem = Path::new(file_name)
         .file_stem()
         .and_then(|stem| stem.to_str())
         .unwrap_or("Recording");
 
     for suffix in 2..=999 {
-        let candidate = directory.join(format!("{stem}-{suffix}.mp4"));
+        let candidate = directory.join(format!("{stem}-{suffix}.{extension}"));
         if !candidate.exists() {
             return candidate;
         }
     }
 
-    directory.join(format!("{stem}-{}.mp4", Local::now().timestamp_millis()))
+    directory.join(format!(
+        "{stem}-{}.{extension}",
+        Local::now().timestamp_millis()
+    ))
 }
 
 fn even(value: u32) -> u32 {
@@ -1020,6 +1061,26 @@ mod tests {
                     name: "VideoToolbox HEVC".into(),
                     hardware: false,
                 },
+                EncoderInfo {
+                    codec: VideoCodec::ProRes422,
+                    name: "VideoToolbox ProRes 422".into(),
+                    hardware: false,
+                },
+                EncoderInfo {
+                    codec: VideoCodec::ProRes422Hq,
+                    name: "VideoToolbox ProRes 422 HQ".into(),
+                    hardware: false,
+                },
+                EncoderInfo {
+                    codec: VideoCodec::ProRes422Lt,
+                    name: "VideoToolbox ProRes 422 LT".into(),
+                    hardware: false,
+                },
+                EncoderInfo {
+                    codec: VideoCodec::ProRes4444,
+                    name: "VideoToolbox ProRes 4444".into(),
+                    hardware: false,
+                },
             ],
             limitations: vec![],
         }
@@ -1083,6 +1144,17 @@ mod tests {
         let report = validate(&settings, &capabilities(), Local::now());
         assert!(report.has_errors());
         assert!(report.issues.iter().any(|issue| issue.field == "hardware"));
+    }
+
+    #[test]
+    fn software_only_hevc_is_valid_even_without_hardware_hevc() {
+        let mut settings = settings_in("software");
+        settings.video.codec = VideoCodec::Hevc;
+        settings.encoder.hardware = HardwarePreference::SoftwareOnly;
+        let report = validate(&settings, &capabilities(), Local::now());
+        assert!(!report.has_errors(), "{:?}", report.issues);
+        let plan = report.plan.expect("plan");
+        assert_eq!(plan.hardware, HardwarePreference::SoftwareOnly);
     }
 
     #[test]
@@ -1582,6 +1654,49 @@ mod tests {
         let report = validate(&settings, &capabilities(), Local::now());
         assert!(!report.has_errors(), "{:?}", report.issues);
         assert!(report.plan.unwrap().low_impact);
+    }
+
+    #[test]
+    fn prores_uses_a_mov_container_and_ignores_the_bitrate() {
+        let mut settings = settings_in("prores");
+        settings.video.codec = VideoCodec::ProRes422Hq;
+        settings.encoder.bitrate_kbps = Some(20_000);
+        let report = validate(&settings, &capabilities(), Local::now());
+        assert!(!report.has_errors(), "{:?}", report.issues);
+        assert!(report
+            .issues
+            .iter()
+            .any(|issue| issue.field == "bitrate" && issue.severity == Severity::Warning));
+        let plan = report.plan.expect("plan");
+        assert_eq!(plan.codec, VideoCodec::ProRes422Hq);
+        assert_eq!(plan.bitrate_bps, 0);
+        assert!(plan.output_path.to_string_lossy().ends_with(".mov"));
+
+        settings.output.filename_template = "Clip {codec}".into();
+        let report = validate(&settings, &capabilities(), Local::now());
+        let plan = report.plan.expect("plan");
+        assert!(plan
+            .output_path
+            .to_string_lossy()
+            .ends_with("Clip prores422hq.mov"));
+        assert!(!plan.output_path.exists());
+    }
+
+    #[test]
+    fn audio_bitrate_reaches_the_plan_and_is_bounded() {
+        let mut settings = settings_in("audio-bitrate");
+        settings.audio.audio_bitrate_kbps = 192;
+        let report = validate(&settings, &capabilities(), Local::now());
+        assert!(!report.has_errors(), "{:?}", report.issues);
+        assert_eq!(report.plan.expect("plan").audio_bitrate_kbps, 192);
+
+        settings.audio.audio_bitrate_kbps = 32;
+        let report = validate(&settings, &capabilities(), Local::now());
+        assert!(report.has_errors());
+        assert!(report
+            .issues
+            .iter()
+            .any(|issue| issue.field == "audio_bitrate"));
     }
 
     #[test]

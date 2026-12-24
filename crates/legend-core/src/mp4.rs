@@ -356,7 +356,18 @@ fn parse_time_to_sample(payload: &[u8]) -> Result<u64, Mp4Error> {
 fn is_video_codec(kind: &[u8; 4]) -> bool {
     matches!(
         kind,
-        b"avc1" | b"avc3" | b"hvc1" | b"hev1" | b"av01" | b"vp09"
+        b"avc1"
+            | b"avc3"
+            | b"hvc1"
+            | b"hev1"
+            | b"av01"
+            | b"vp09"
+            | b"apcn"
+            | b"apch"
+            | b"apcs"
+            | b"apco"
+            | b"ap4h"
+            | b"ap4x"
     )
 }
 
@@ -370,6 +381,12 @@ fn video_codec(kind: &[u8; 4]) -> String {
         b"hvc1" | b"hev1" => "HEVC".into(),
         b"av01" => "AV1".into(),
         b"vp09" => "VP9".into(),
+        b"apcn" => "ProRes 422".into(),
+        b"apch" => "ProRes 422 HQ".into(),
+        b"apcs" => "ProRes 422 LT".into(),
+        b"apco" => "ProRes 422 Proxy".into(),
+        b"ap4h" => "ProRes 4444".into(),
+        b"ap4x" => "ProRes 4444 XQ".into(),
         other => type_label(other),
     }
 }
@@ -576,6 +593,27 @@ mod tests {
         assert_eq!(info.audio[0].packet_count, 100);
         assert_eq!(info.audio[1].channels, 1);
         assert_eq!(info.audio[1].sample_rate, 44_100);
+    }
+
+    #[test]
+    fn reads_prores_tracks_in_a_quicktime_movie() {
+        for (kind, label) in [
+            (&b"apcn"[..], "ProRes 422"),
+            (&b"apch"[..], "ProRes 422 HQ"),
+            (&b"apcs"[..], "ProRes 422 LT"),
+            (&b"ap4h"[..], "ProRes 4444"),
+            (&b"ap4x"[..], "ProRes 4444 XQ"),
+        ] {
+            let kind: &[u8; 4] = kind.try_into().unwrap();
+            let data = movie(
+                mvhd_v0(1_000, 1_200),
+                &[trak(b"vide", video_entry(kind, 1920, 1080), 30)],
+            );
+            let info = inspect(&data).expect("valid MOV");
+            let video = info.video.expect("video");
+            assert_eq!(video.codec, label);
+            assert_eq!((video.width, video.height), (1920, 1080));
+        }
     }
 
     #[test]

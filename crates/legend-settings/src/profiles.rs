@@ -10,10 +10,11 @@ use crate::settings::{
 };
 
 /// Schema 4 adds live presets with a separate low-load live size, frame-rate
-/// cap, adaptive bitrate, and the low-impact performance mode. Older files
-/// load with those defaults; older app builds refuse a newer schema instead
-/// of silently dropping saved settings.
-pub const SCHEMA_VERSION: u32 = 4;
+/// cap, adaptive bitrate, and the low-impact performance mode. Schema 5 adds
+/// the recording AAC bitrate and the ProRes MOV codecs. Older files load with
+/// those defaults; older app builds refuse a newer schema instead of silently
+/// dropping saved settings.
+pub const SCHEMA_VERSION: u32 = 5;
 pub const DEFAULT_PROFILE: &str = "default";
 
 #[derive(Debug, Error)]
@@ -71,9 +72,10 @@ impl ProfileStore {
         }
 
         // Migration hook. v2 added live settings; v3 added live keyframe and
-        // reconnect controls plus the low-impact mode; v4 adds live presets
-        // and adaptive bitrate. Serde defaults keep older profiles valid
-        // without rewriting saved values.
+        // reconnect controls plus the low-impact mode; v4 added live presets
+        // and adaptive bitrate; v5 adds the recording AAC bitrate and the
+        // ProRes MOV codecs. Serde defaults keep older profiles valid without
+        // rewriting saved values.
         let from_schema = store.schema_version;
         if store.schema_version < SCHEMA_VERSION {
             store.schema_version = SCHEMA_VERSION;

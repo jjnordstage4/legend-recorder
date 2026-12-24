@@ -43,7 +43,6 @@ extern "C" {
     fn legend_repair_screen_capture_permission() -> c_int;
     fn legend_open_screen_capture_settings();
     fn legend_relaunch_app() -> c_int;
-    fn legend_apply_app_appearance(dark: c_int);
     fn legend_clipboard_set(text: *const c_char);
     fn legend_request_microphone_permission() -> c_int;
 
@@ -70,6 +69,7 @@ extern "C" {
         capture_system_audio: c_int,
         microphone_uid: *const c_char,
         bitrate_bps: u32,
+        audio_bitrate_bps: u32,
         include_cursor: c_int,
         exclude_legend_windows: c_int,
         low_impact: c_int,
@@ -262,12 +262,6 @@ pub fn relaunch_app() -> bool {
     unsafe { legend_relaunch_app() != 0 }
 }
 
-/// Match the native window chrome to Legend's light interface, even when the
-/// system uses dark mode.
-pub fn apply_app_appearance(dark: bool) {
-    unsafe { legend_apply_app_appearance(dark as c_int) }
-}
-
 /// Replace the general pasteboard with plain text. The caller must run on the
 /// main thread; off-thread calls are forwarded to the main queue by the shim.
 pub fn clipboard_set(text: &str) {
@@ -441,6 +435,7 @@ impl MacRecorder {
             HardwarePreference::Auto => 0,
             HardwarePreference::PreferHardware => 1,
             HardwarePreference::HardwareOnly => 2,
+            HardwarePreference::SoftwareOnly => 3,
         };
         let context = Arc::as_ptr(&tap) as *mut c_void;
         let code = unsafe {
@@ -533,6 +528,7 @@ impl MacRecorder {
             HardwarePreference::Auto => 0,
             HardwarePreference::PreferHardware => 1,
             HardwarePreference::HardwareOnly => 2,
+            HardwarePreference::SoftwareOnly => 3,
         };
         let (source_kind, window_id, region_x, region_y, region_width, region_height) =
             match &plan.source {
@@ -568,6 +564,7 @@ impl MacRecorder {
                     .as_ref()
                     .map_or(std::ptr::null(), |value| value.as_ptr()),
                 plan.bitrate_bps,
+                plan.audio_bitrate_kbps.saturating_mul(1_000),
                 plan.include_cursor as c_int,
                 plan.exclude_legend_windows as c_int,
                 plan.low_impact as c_int,

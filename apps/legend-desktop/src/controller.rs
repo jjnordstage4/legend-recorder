@@ -1,8 +1,8 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use chrono::Local;
 use legend_capabilities as capabilities;
@@ -21,7 +21,8 @@ use legend_settings::{
     ResolutionPreset, LIVE_DEFAULT_AUDIO_BITRATE_KBPS, LIVE_MAX_AUDIO_BITRATE_KBPS,
     LIVE_MAX_FPS as LIVE_SETTINGS_MAX_FPS, LIVE_MAX_KEYFRAME_INTERVAL_SECS,
     LIVE_MIN_AUDIO_BITRATE_KBPS, LIVE_MIN_FPS as LIVE_SETTINGS_MIN_FPS,
-    LIVE_MIN_KEYFRAME_INTERVAL_SECS, MAX_FPS, MAX_RESOLUTION_DIMENSION, MIN_RESOLUTION_DIMENSION,
+    LIVE_MIN_KEYFRAME_INTERVAL_SECS, MAX_AUDIO_BITRATE_KBPS, MAX_FPS, MAX_RESOLUTION_DIMENSION,
+    MIN_AUDIO_BITRATE_KBPS, MIN_RESOLUTION_DIMENSION,
 };
 use legend_sysguard::{FrameGuard, FrameGuardConfig, LoadSampler, ThermalState};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
@@ -169,6 +170,7 @@ pub struct Controller {
     last_guard_active: bool,
     live_text: LiveText,
     auto_stop_note: String,
+    recent_files: Vec<PathBuf>,
 }
 
 impl Controller {
@@ -243,6 +245,7 @@ impl Controller {
             last_guard_active: false,
             live_text: LiveText::new(),
             auto_stop_note: String::new(),
+            recent_files: Vec::new(),
         })
     }
 
@@ -264,16 +267,9 @@ impl Controller {
             .iter()
             .map(|display| {
                 format!(
-                    "{}  ·  {}×{} @ {:.0} Hz{}",
+                    "{}{}",
                     display.name,
-                    display.width,
-                    display.height,
-                    display.refresh_hz,
-                    if display.is_primary {
-                        "  ·  primary"
-                    } else {
-                        ""
-                    }
+                    if display.is_primary { " (primary)" } else { "" }
                 )
             })
             .collect();
@@ -314,17 +310,17 @@ impl Controller {
         let codec_labels = self
             .codecs
             .iter()
-            .map(|codec| {
-                let hardware = self.capabilities.hardware_encoder_for(*codec).is_some();
-                format!(
-                    "{}  ·  {}",
-                    codec.label(),
-                    if hardware { "hardware" } else { "software" }
-                )
-            })
+            .map(|codec| self.codec_option_label(*codec))
             .collect();
         ui.set_codec_options(Self::string_model(codec_labels));
         ui.set_selected_codec(self.codec_index());
+        let selected_codec = self
+            .codecs
+            .get(self.codec_index().max(0) as usize)
+            .copied()
+            .unwrap_or(VideoCodec::H264);
+        ui.set_codec_uses_bitrate(!selected_codec.is_prores());
+        ui.set_codec_detail(self.codec_detail(selected_codec).into());
 
         let microphones: Vec<String> = self
             .capabilities
@@ -351,7 +347,7 @@ impl Controller {
             .get(self.display_index().max(0) as usize);
         ui.set_display_summary(
             display
-                .map(|display| format!("Entire screen · {}×{}", display.width, display.height))
+                .map(|display| format!("Entire screen, {}×{}", display.width, display.height))
                 .unwrap_or_else(|| "No display detected".to_string())
                 .into(),
         );
@@ -401,6 +397,12 @@ impl Controller {
             microphones_present && !self.capabilities.microphone_permission.is_granted(),
         );
         ui.set_mic_detail(self.mic_detail().into());
+        ui.set_audio_bitrate_kbps(
+            self.settings
+                .audio
+                .audio_bitrate_kbps
+                .clamp(MIN_AUDIO_BITRATE_KBPS, MAX_AUDIO_BITRATE_KBPS) as i32,
+        );
 
         ui.set_live_preset_options(Self::string_model(
             LivePreset::ALL
@@ -461,23 +463,17 @@ impl Controller {
         ui.set_guard_text("".into());
         self.live_test = None;
 
-        ui.set_hardware_preferred(!matches!(
-            self.settings.encoder.hardware,
-            HardwarePreference::Auto
-        ));
-
         let permission_granted = self.capabilities.screen_capture_permission.is_granted();
         ui.set_permission_granted(permission_granted);
         ui.set_permission_detail(
-            "Turn on Legend in System Settings → Privacy & Security → Screen Recording, then \
-             relaunch. If it is already on, choose Repair."
+            "Switch on Legend in System Settings → Screen Recording, then relaunch. If it is \
+             already on, press Repair."
                 .into(),
         );
         ui.set_capture_enabled(!self.capabilities.displays.is_empty());
         ui.set_output_directory(self.settings.output.directory.clone().into());
         ui.set_filename_template(self.settings.output.filename_template.clone().into());
-        // The interface is light; keep the native title bar light as well.
-        legend_platform_macos::apply_app_appearance(false);
+        self.refresh_recent_files(ui);
         ui.set_show_hud(self.settings.ui.show_hud);
         ui.set_hide_hud(self.settings.capture.hide_hud_from_capture);
         ui.set_open_video_on_finish(self.settings.ui.open_video_on_finish);
@@ -559,11 +555,13 @@ impl Controller {
                 .map(|microphone| microphone.id.clone())
                 .or_else(|| self.settings.audio.microphone_id.clone());
         }
-        self.settings.encoder.hardware = if ui.get_hardware_preferred() {
-            HardwarePreference::PreferHardware
-        } else {
-            HardwarePreference::Auto
-        };
+        self.settings.audio.audio_bitrate_kbps = ui
+            .get_audio_bitrate_kbps()
+            .clamp(MIN_AUDIO_BITRATE_KBPS as i32, MAX_AUDIO_BITRATE_KBPS as i32)
+            as u32;
+        // H.264 encodes on the GPU when hardware H.264 exists; HEVC uses the
+        // CPU software encoder; ProRes uses VideoToolbox's ProRes encoder.
+        self.settings.encoder.hardware = self.encoder_preference_for(codec);
         self.settings.performance.low_impact = ui.get_low_impact();
         self.settings.performance.guard_enabled = ui.get_guard_enabled();
         self.settings.ui.always_on_top = ui.get_pinned();
@@ -635,7 +633,7 @@ impl Controller {
                     )
                 })?;
                 let Some(key) = stored.filter(|key| !key.trim().is_empty()) else {
-                    return Err("Live broadcasting is on, but no stream key is saved. Enter the stream key under Output → Live broadcasting.".into());
+                    return Err("Live broadcasting is on, but no stream key is saved. Enter the stream key on the Stream tab.".into());
                 };
                 (key, false)
             } else {
@@ -665,9 +663,16 @@ impl Controller {
             // recording therefore does not force the same load onto the
             // stream or the uplink.
             let live_target = live_plan.resolve_target(plan.width, plan.height, plan.fps);
-            let live_hardware = match plan.hardware {
-                HardwarePreference::HardwareOnly => HardwarePreference::HardwareOnly,
-                _ => HardwarePreference::PreferHardware,
+            // Live video is always H.264, so it uses the GPU when the Mac
+            // has a hardware H.264 encoder.
+            let live_hardware = if self
+                .capabilities
+                .hardware_encoder_for(VideoCodec::H264)
+                .is_some()
+            {
+                HardwarePreference::HardwareOnly
+            } else {
+                HardwarePreference::PreferHardware
             };
             let adaptive = live_plan.adaptive_bitrate.then(|| AdaptiveBitrateConfig {
                 initial_bps: live_target.bitrate_bps,
@@ -794,7 +799,7 @@ impl Controller {
         ui.set_last_saved(false);
         ui.set_live_status_text("".into());
         ui.set_live_active(false);
-        ui.set_notice_text(warnings.join("   ·   ").into());
+        ui.set_notice_text(warnings.join(" ").into());
 
         Ok(())
     }
@@ -910,6 +915,7 @@ impl Controller {
                     .into(),
             );
             ui.set_last_summary(self.completion_summary(&status).into());
+            self.refresh_recent_files(ui);
             ui.set_error_text("".into());
             ui.set_live_status_text("".into());
             hud.set_live_text("".into());
@@ -921,7 +927,7 @@ impl Controller {
                 let notice = if existing.is_empty() {
                     warning
                 } else {
-                    format!("{existing}   ·   {warning}")
+                    format!("{existing} {warning}")
                 };
                 ui.set_notice_text(notice.into());
             }
@@ -931,7 +937,7 @@ impl Controller {
                 let notice = if existing.is_empty() {
                     note
                 } else {
-                    format!("{existing}   ·   {note}")
+                    format!("{existing} {note}")
                 };
                 ui.set_notice_text(notice.into());
             }
@@ -969,17 +975,21 @@ impl Controller {
     /// Persist the privacy and post-recording preferences immediately.
     pub fn on_settings_changed(&mut self, ui: &MainWindow) {
         self.settings.capture.hide_hud_from_capture = ui.get_hide_hud();
-        legend_platform_macos::apply_app_appearance(false);
         self.settings.ui.show_hud = ui.get_show_hud();
         self.settings.ui.open_video_on_finish = ui.get_open_video_on_finish();
         self.settings.ui.reveal_in_finder_on_finish = ui.get_reveal_in_finder_on_finish();
         self.settings.ui.check_updates_on_launch = ui.get_check_updates();
         self.settings.ui.always_on_top = ui.get_pinned();
         self.settings.output.auto_stop_minutes = ui.get_auto_stop_minutes().clamp(0, 1440) as u32;
+        self.settings.audio.audio_bitrate_kbps = ui
+            .get_audio_bitrate_kbps()
+            .clamp(MIN_AUDIO_BITRATE_KBPS as i32, MAX_AUDIO_BITRATE_KBPS as i32)
+            as u32;
         *self.profile_store.active_mut() = self.settings.clone();
         if let Err(error) = self.profile_store.save(&self.profile_path) {
             ui.set_notice_text(format!("Settings could not be saved: {error}").into());
         }
+        self.refresh_recent_files(ui);
     }
 
     /// Save live destination preferences as they are edited. The stream key is
@@ -1155,11 +1165,9 @@ impl Controller {
             (false, true) => "microphone",
             (false, false) => "no audio",
         };
-        let hardware = if ui.get_hardware_preferred() {
-            "hardware"
-        } else {
-            "auto encoder"
-        };
+        let codec_label = self.codec_summary_label(codec);
+        ui.set_codec_uses_bitrate(!codec.is_prores());
+        ui.set_codec_detail(self.codec_detail(codec).into());
 
         let performance = match (ui.get_low_impact(), ui.get_guard_enabled()) {
             (true, true) => "low impact + guard",
@@ -1179,11 +1187,10 @@ impl Controller {
             parts.push(dimensions);
         }
         parts.push(format!("{fps} FPS"));
-        parts.push(codec.label().to_string());
-        parts.push(hardware.to_string());
+        parts.push(codec_label);
         parts.push(audio.to_string());
         parts.push(performance.to_string());
-        ui.set_preflight_summary(parts.join(" · ").into());
+        ui.set_preflight_summary(parts.join(", ").into());
         ui.set_live_preset_detail(
             Self::live_preset_from_index(ui.get_live_preset_index())
                 .detail()
@@ -1235,7 +1242,7 @@ impl Controller {
                     "no live audio".into()
                 };
                 format!(
-                    "Live: {} · {} · {} · {} · keyframe every {}s · reconnect {}. The MP4 keeps your recording settings. The stream key stays in the macOS Keychain.",
+                    "Live: {} ({}; {}; {}). Keyframe every {}s, reconnect {}. The MP4 keeps your recording settings. The stream key stays in the macOS Keychain.",
                     plan.destination.redacted(),
                     video,
                     audio,
@@ -1308,7 +1315,7 @@ impl Controller {
                     "display rate unknown".into()
                 };
                 let status = format!(
-                    "{} cores · {} · thermal {} · Low Power Mode {} · C + Swift probes",
+                    "{} cores, {}, thermal {}, Low Power Mode {}, C + Swift probes",
                     snapshot.processor_count,
                     refresh,
                     thermal.label(),
@@ -1439,7 +1446,7 @@ impl Controller {
                     let target = guard.config().target_fps;
                     if guard.is_yielding() {
                         format!(
-                            "Frame Guard yielding · {} of {} FPS · {} · {}",
+                            "Frame Guard yielding, {} of {} FPS, {}, {}",
                             guard.current_fps(),
                             target,
                             cpu,
@@ -1447,14 +1454,14 @@ impl Controller {
                         )
                     } else {
                         format!(
-                            "Frame Guard ready · {} FPS · {} · {}",
+                            "Frame Guard ready, {} FPS, {}, {}",
                             guard.current_fps(),
                             cpu,
                             gpu
                         )
                     }
                 }
-                None => format!("Frame Guard off · {} · {}", cpu, gpu),
+                None => format!("Frame Guard off, {}, {}", cpu, gpu),
             }
         } else {
             String::new()
@@ -1549,7 +1556,7 @@ impl Controller {
         let status = session.status();
         ui.set_live_status_text(
             format!(
-                "Live: stopped manually · {} video frames · {} audio frames · {:.2} MB sent · {} reconnects. Recording continues.",
+                "Live: stopped manually. {} video frames, {} audio frames, {:.2} MB sent, {} reconnects. Recording continues.",
                 status.frames_sent,
                 status.audio_frames_sent,
                 status.bytes_sent as f64 / 1_000_000.0,
@@ -1636,7 +1643,7 @@ impl Controller {
         }
         ui.set_live_status_text(
             format!(
-                "Live stream {} · {} video frames · {} audio frames · {:.2} MB sent · {} reconnects",
+                "Live stream {}: {} video frames, {} audio frames, {:.2} MB sent, {} reconnects",
                 status.state.label(),
                 status.frames_sent,
                 status.audio_frames_sent,
@@ -1681,7 +1688,7 @@ impl Controller {
         self.settings.capture.display_id = Some(display.id);
         ui.set_selected_display(index as i32);
         ui.set_display_summary(
-            format!("Entire screen · {}×{}", display.width, display.height).into(),
+            format!("Entire screen, {}×{}", display.width, display.height).into(),
         );
 
         if self.settings.capture.mode == CaptureMode::Region {
@@ -1854,7 +1861,7 @@ impl Controller {
     }
 
     pub fn open_output_folder(&mut self, ui: &MainWindow) -> Result<(), String> {
-        // Pick up edits made in the Output tab without requiring a recording
+        // Pick up edits made on the Output page without requiring a recording
         // to be started first.
         self.settings.output.directory = ui.get_output_directory().trim().to_string();
         let directory = self
@@ -1936,16 +1943,16 @@ impl Controller {
                 .displays
                 .get(ui.get_selected_display().max(0) as usize)
                 .or_else(|| self.capabilities.default_display())
-                .map(|display| format!("Entire screen · {}×{}", display.width, display.height))
+                .map(|display| format!("Entire screen, {}×{}", display.width, display.height))
                 .unwrap_or_else(|| "No display detected".into()),
             CaptureMode::Window => self
                 .capabilities
                 .windows
                 .get(ui.get_selected_window().max(0) as usize)
-                .map(|window| format!("Window · {}", window.label()))
+                .map(|window| format!("Window: {}", window.label()))
                 .unwrap_or_else(|| "Choose a window to record".into()),
             CaptureMode::Region => format!(
-                "Area · {}×{} at {},{} · {}",
+                "Area: {}×{} at {}, {} on {}",
                 ui.get_area_width(),
                 ui.get_area_height(),
                 ui.get_area_x(),
@@ -2102,6 +2109,111 @@ impl Controller {
             .unwrap_or(0) as i32
     }
 
+    /// Engine used for a codec: H.264 runs on the GPU when hardware H.264 is
+    /// available; HEVC and AV1 run on the CPU; ProRes lets VideoToolbox pick
+    /// its constant-quality ProRes encoder.
+    fn encoder_preference_for(&self, codec: VideoCodec) -> HardwarePreference {
+        match codec {
+            VideoCodec::H264
+                if self
+                    .capabilities
+                    .hardware_encoder_for(VideoCodec::H264)
+                    .is_some() =>
+            {
+                HardwarePreference::HardwareOnly
+            }
+            VideoCodec::H264 => HardwarePreference::PreferHardware,
+            VideoCodec::Hevc | VideoCodec::Av1 => HardwarePreference::SoftwareOnly,
+            VideoCodec::ProRes422Lt
+            | VideoCodec::ProRes422
+            | VideoCodec::ProRes422Hq
+            | VideoCodec::ProRes4444 => HardwarePreference::Auto,
+        }
+    }
+
+    fn encoder_engine_label(&self, codec: VideoCodec) -> &'static str {
+        if codec.is_prores() {
+            return "";
+        }
+        match self.encoder_preference_for(codec) {
+            HardwarePreference::HardwareOnly => "GPU",
+            HardwarePreference::SoftwareOnly => "CPU",
+            _ => "software",
+        }
+    }
+
+    /// Codec list entry shown in the Video picker, for example "H.264 (GPU)".
+    fn codec_option_label(&self, codec: VideoCodec) -> String {
+        let engine = self.encoder_engine_label(codec);
+        if engine.is_empty() {
+            codec.label().to_string()
+        } else {
+            format!("{} ({})", codec.label(), engine)
+        }
+    }
+
+    /// Compact codec text for the footer summary and saved card.
+    fn codec_summary_label(&self, codec: VideoCodec) -> String {
+        let engine = self.encoder_engine_label(codec);
+        if engine.is_empty() {
+            codec.label().to_string()
+        } else {
+            format!("{} {engine}", codec.label())
+        }
+    }
+
+    /// One-line container and engine note under the Video codec picker.
+    fn codec_detail(&self, codec: VideoCodec) -> String {
+        if codec.is_prores() {
+            format!(
+                "QuickTime .mov file. {} keeps constant quality; bitrate controls do not apply.",
+                codec.label()
+            )
+        } else {
+            format!(
+                "MP4 file. {}",
+                match codec {
+                    VideoCodec::H264 =>
+                        "H.264 encodes on the GPU hardware encoder when one is present.",
+                    VideoCodec::Hevc => "HEVC encodes on the CPU software encoder.",
+                    _ => "This Mac reports a software encoder for this codec.",
+                }
+            )
+        }
+    }
+
+    /// Re-read the output folder and show its newest recordings on the Output
+    /// page. Missing folders simply show an empty list.
+    fn refresh_recent_files(&mut self, ui: &MainWindow) {
+        let typed = ui.get_output_directory().trim().to_string();
+        let directory = if typed.is_empty() {
+            expand_path(&self.settings.output.directory)
+        } else {
+            expand_path(&typed)
+        };
+        let recent = recent_recordings(&directory, 4);
+        self.recent_files = recent.iter().map(|item| item.path.clone()).collect();
+        let labels: Vec<String> = recent.into_iter().map(|item| item.label).collect();
+        ui.set_recent_options(Self::string_model(labels));
+    }
+
+    /// Open one of the recent recordings shown on the Output page.
+    pub fn open_recent(&self, ui: &MainWindow, index: i32) {
+        let Some(path) = self.recent_files.get(index.max(0) as usize) else {
+            ui.set_error_text("That recording is no longer in the folder.".into());
+            return;
+        };
+        if !path.exists() {
+            ui.set_error_text(
+                format!("The recording no longer exists at {}.", path.display()).into(),
+            );
+            return;
+        }
+        if let Err(error) = Command::new("open").arg(path).spawn() {
+            ui.set_error_text(format!("The recording could not be opened: {error}").into());
+        }
+    }
+
     fn mic_index(&self) -> i32 {
         self.settings
             .audio
@@ -2135,7 +2247,7 @@ impl Controller {
             return "Microphone permission is not granted.".into();
         }
         if let Some(microphone) = self.capabilities.default_microphone() {
-            return format!("{} · separate AAC track", microphone.name);
+            return format!("{} (separate AAC track)", microphone.name);
         }
         "Choose a microphone.".into()
     }
@@ -2150,9 +2262,9 @@ impl Controller {
 
     fn status_line(&self, permission_granted: bool) -> String {
         if !permission_granted {
-            return format!("Local only · {}", self.capabilities.capture_backend);
+            return format!("Local only, {}.", self.capabilities.capture_backend);
         }
-        format!("Ready · {} · Local only", self.capabilities.capture_backend)
+        format!("Ready. Local only, {}.", self.capabilities.capture_backend)
     }
 
     fn open_finished_recording(&self, status: &BackendStatus, ui: &MainWindow) {
@@ -2192,10 +2304,10 @@ impl Controller {
         let codec = self
             .current_plan
             .as_ref()
-            .map(|plan| plan.codec.label())
-            .unwrap_or("—");
+            .map(|plan| self.codec_summary_label(plan.codec))
+            .unwrap_or_else(|| "—".into());
         format!(
-            "{:.1}s  ·  {}  ·  {}  ·  {}  ·  {}",
+            "{:.1}s, {}, {}, {}, {}",
             status.duration_ms as f64 / 1000.0,
             source,
             dimensions,
@@ -2206,7 +2318,7 @@ impl Controller {
 
     fn codecs_for(capabilities: &CapabilitySnapshot) -> Vec<VideoCodec> {
         let mut codecs = Vec::new();
-        for codec in [VideoCodec::H264, VideoCodec::Hevc, VideoCodec::Av1] {
+        for codec in VideoCodec::ALL {
             if capabilities.has_codec(codec) {
                 codecs.push(codec);
             }
@@ -2235,31 +2347,86 @@ impl Controller {
     }
 }
 
+struct RecentRecording {
+    path: PathBuf,
+    label: String,
+}
+
+/// Newest MP4 and MOV files in the output folder. Used by the Output page; a
+/// missing folder, unreadable entries, and other file types are skipped.
+fn recent_recordings(directory: &Path, limit: usize) -> Vec<RecentRecording> {
+    let Ok(entries) = std::fs::read_dir(directory) else {
+        return Vec::new();
+    };
+    let mut files: Vec<(SystemTime, PathBuf, u64)> = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let extension = path
+            .extension()
+            .and_then(|value| value.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if extension != "mp4" && extension != "mov" {
+            continue;
+        }
+        let Ok(metadata) = entry.metadata() else {
+            continue;
+        };
+        let modified = metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+        files.push((modified, path, metadata.len()));
+    }
+    files.sort_by(|left, right| right.0.cmp(&left.0).then_with(|| left.1.cmp(&right.1)));
+    files.truncate(limit);
+    files
+        .into_iter()
+        .map(|(modified, path, bytes)| {
+            let name = path
+                .file_name()
+                .and_then(|value| value.to_str())
+                .unwrap_or("Recording")
+                .to_string();
+            let stamp: chrono::DateTime<Local> = modified.into();
+            RecentRecording {
+                path,
+                label: format!(
+                    "{}, {}, {}",
+                    name,
+                    format_bytes(bytes),
+                    stamp.format("%b %-d %H:%M")
+                ),
+            }
+        })
+        .collect()
+}
+
 fn format_live_status(status: &LiveStatus) -> String {
     let destination = status.destination.as_deref().unwrap_or("the live server");
     match status.state {
         LiveState::Connecting => format!("Live: connecting to {destination}…"),
         LiveState::Publishing => {
             let bitrate = if status.bitrate_kbps > 0 {
-                format!(" · {:.1} Mbps", status.bitrate_kbps as f64 / 1000.0)
+                format!(", {:.1} Mbps", status.bitrate_kbps as f64 / 1000.0)
             } else {
                 String::new()
             };
             let fps = if status.fps_cap > 0 && status.fps_cap < status.configured_fps {
                 let gpu = if status.system_gpu_percent > 0 {
-                    format!(" · {}% GPU", status.system_gpu_percent)
+                    format!(", {}% GPU", status.system_gpu_percent)
                 } else {
                     String::new()
                 };
                 format!(
-                    " · auto {} FPS (Mac {}% CPU{})",
+                    ", auto {} FPS (Mac {}% CPU{})",
                     status.fps_cap, status.system_busy_percent, gpu
                 )
             } else {
                 String::new()
             };
             format!(
-                "LIVE{}{} · {} video · {} audio frames · {:.1} MB sent · {} reconnects · {} dropped video",
+                "LIVE{}{}. {} video frames, {} audio frames, {:.1} MB sent, {} reconnects, {} dropped video",
                 bitrate,
                 fps,
                 status.frames_sent,
@@ -2311,5 +2478,43 @@ fn format_bytes(bytes: u64) -> String {
         format!("{:.2} GB", bytes as f64 / 1_000_000_000.0)
     } else {
         format!("{:.1} MB", bytes as f64 / 1_000_000.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::recent_recordings;
+    use std::fs;
+    use std::thread::sleep;
+    use std::time::Duration;
+
+    #[test]
+    fn recent_recordings_are_newest_first_and_skip_other_files() {
+        let directory = std::env::temp_dir().join(format!(
+            "legend-recent-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(directory.join("notes.txt"), b"ignore").unwrap();
+        fs::write(directory.join("first.mp4"), vec![0u8; 10]).unwrap();
+        sleep(Duration::from_millis(25));
+        fs::write(directory.join("second.mov"), vec![0u8; 20]).unwrap();
+        sleep(Duration::from_millis(25));
+        fs::write(directory.join("third.MP4"), vec![0u8; 30]).unwrap();
+
+        let recent = recent_recordings(&directory, 2);
+        assert_eq!(recent.len(), 2);
+        assert!(recent[0].label.starts_with("third.MP4, "));
+        assert!(recent[1].label.starts_with("second.mov, "));
+        assert!(recent.iter().all(|item| item.path.exists()));
+
+        let _ = fs::remove_dir_all(&directory);
+        assert!(
+            recent_recordings(std::path::Path::new("/nonexistent/legend-folder"), 4).is_empty()
+        );
     }
 }

@@ -9,16 +9,32 @@ pub enum VideoCodec {
     H264,
     Hevc,
     Av1,
+    ProRes422Lt,
+    ProRes422,
+    ProRes422Hq,
+    ProRes4444,
 }
 
 impl VideoCodec {
-    pub const ALL: [VideoCodec; 3] = [VideoCodec::H264, VideoCodec::Hevc, VideoCodec::Av1];
+    pub const ALL: [VideoCodec; 7] = [
+        VideoCodec::H264,
+        VideoCodec::Hevc,
+        VideoCodec::Av1,
+        VideoCodec::ProRes422Lt,
+        VideoCodec::ProRes422,
+        VideoCodec::ProRes422Hq,
+        VideoCodec::ProRes4444,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
             VideoCodec::H264 => "H.264",
             VideoCodec::Hevc => "HEVC",
             VideoCodec::Av1 => "AV1",
+            VideoCodec::ProRes422Lt => "ProRes 422 LT",
+            VideoCodec::ProRes422 => "ProRes 422",
+            VideoCodec::ProRes422Hq => "ProRes 422 HQ",
+            VideoCodec::ProRes4444 => "ProRes 4444",
         }
     }
 
@@ -28,6 +44,30 @@ impl VideoCodec {
             VideoCodec::H264 => "h264",
             VideoCodec::Hevc => "hevc",
             VideoCodec::Av1 => "av1",
+            VideoCodec::ProRes422Lt => "prores422lt",
+            VideoCodec::ProRes422 => "prores422",
+            VideoCodec::ProRes422Hq => "prores422hq",
+            VideoCodec::ProRes4444 => "prores4444",
+        }
+    }
+
+    /// Apple ProRes codecs keep constant quality and use a QuickTime movie.
+    pub fn is_prores(self) -> bool {
+        matches!(
+            self,
+            VideoCodec::ProRes422Lt
+                | VideoCodec::ProRes422
+                | VideoCodec::ProRes422Hq
+                | VideoCodec::ProRes4444
+        )
+    }
+
+    /// File extension used for recordings with this codec.
+    pub fn container_extension(self) -> &'static str {
+        if self.is_prores() {
+            "mov"
+        } else {
+            "mp4"
         }
     }
 }
@@ -42,6 +82,8 @@ pub enum HardwarePreference {
     PreferHardware,
     /// Fail rather than use a software encoder.
     HardwareOnly,
+    /// Use the software (CPU) encoder, never a hardware encoder.
+    SoftwareOnly,
 }
 
 impl HardwarePreference {
@@ -50,6 +92,7 @@ impl HardwarePreference {
             HardwarePreference::Auto => "Automatic",
             HardwarePreference::PreferHardware => "Hardware preferred",
             HardwarePreference::HardwareOnly => "Hardware required",
+            HardwarePreference::SoftwareOnly => "Software only",
         }
     }
 }
@@ -107,8 +150,12 @@ pub struct RecordingPlan {
     pub fps: u32,
     pub codec: VideoCodec,
     pub hardware: HardwarePreference,
+    /// Target video bitrate for H.264/HEVC. Zero for ProRes, which keeps
+    /// constant quality and ignores a bitrate target.
     pub bitrate_bps: u32,
     pub capture_system_audio: bool,
+    /// AAC bitrate for each MP4/MOV audio track, in kbps.
+    pub audio_bitrate_kbps: u32,
     pub microphone_uid: Option<String>,
     pub include_cursor: bool,
     /// Exclude Legend's own windows from display and area capture.

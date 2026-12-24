@@ -1,174 +1,113 @@
 import { AboutSlint, ComboBox, LineEdit, Palette, ScrollView, SpinBox } from "std-widgets.slint";
 
-// Legend palette: standard light macOS surfaces, near-black text, one calm
-// green accent for primary actions and selected states. Flat fills only.
+// Legend's colours follow the macOS light/dark appearance. The design uses a
+// cool blue accent, light pages, and a dark bottom deck in both themes.
 global Theme {
-    in property <color> window: #F2F2F4;
-    in property <color> surface: #FFFFFF;
-    in property <color> surface-hover: #F5F5F7;
-    in property <color> surface-pressed: #E8E8EC;
-    in property <color> hover: #E7E7EC;
-    in property <color> pressed: #DADAE0;
-    in property <color> border: #E3E3E8;
-    in property <color> border-strong: #D0D0D6;
-    in property <color> track: #E8E8EC;
-    in property <color> text: #1D1D1F;
-    in property <color> text-secondary: #4A4A50;
-    in property <color> text-muted: #6E6E76;
-    in property <color> text-faint: #A0A0A8;
-    in property <color> accent: #14805A;
-    in property <color> accent-hover: #0F6C4B;
-    in property <color> accent-pressed: #0C5A3E;
-    in property <color> accent-soft: #EAF4EF;
-    in property <color> accent-border: #BFDDCE;
-    in property <color> danger: #D23B36;
-    in property <color> danger-hover: #BC302B;
-    in property <color> danger-pressed: #A32723;
-    in property <color> danger-ink: #B3261F;
-    in property <color> danger-soft: #FBECEB;
-    in property <color> danger-border: #EFC3C0;
-    in property <color> warning-bg: #FFF7E6;
-    in property <color> warning-border: #EBD5A3;
-    in property <color> warning-text: #7A5410;
-    in property <color> warn-ink: #9A5B06;
-    in property <color> success-bg: #EDF7F1;
-    in property <color> success-border: #BEDFCE;
-    in property <color> success-text: #0D6644;
-    in property <color> disabled-bg: #E9E9ED;
-    in property <color> disabled-text: #A5A5AD;
-    in property <color> record: #E0453F;
-    in property <color> amber: #C98410;
-    in property <color> green: #1E9A63;
+    in property <bool> dark: Palette.color-scheme == ColorScheme.dark;
+
+    // Window, page, and chrome surfaces.
+    in property <color> window: dark ? #0A0F18 : #EEF1F6;
+    in property <color> surface: dark ? #111826 : #FFFFFF;
+    in property <color> chrome: dark ? #0E1521 : #F7F9FC;
+    in property <color> well: dark ? #0A101B : #F1F4F9;
+    in property <color> control: dark ? #1A2333 : #FFFFFF;
+    in property <color> control-hover: dark ? #212C3F : #F5F7FB;
+    in property <color> control-press: dark ? #28354B : #E8EDF5;
+    in property <color> line: dark ? #223049 : #DFE5EE;
+    in property <color> line-strong: dark ? #33445F : #C6D0DD;
+    in property <color> track-off: dark ? #33445F : #C6D0DD;
+
+    in property <color> text: dark ? #E9EEF7 : #0F172A;
+    in property <color> text-secondary: dark ? #A9B6CA : #475569;
+    in property <color> text-muted: dark ? #8291A8 : #64748B;
+    in property <color> text-faint: dark ? #56647A : #94A3B8;
+
+    in property <color> accent: dark ? #4C8DFF : #2563EB;
+    in property <color> accent-hover: dark ? #6BA3FF : #1D4ED8;
+    in property <color> accent-press: dark ? #3B7DF0 : #1E40AF;
+    in property <color> on-accent: #FFFFFF;
+    in property <color> accent-ink: dark ? #8AB4FF : #1D4ED8;
+    in property <color> accent-soft: dark ? #1A2A47 : #E4ECFF;
+
+    // Bottom navigation deck: dark in both themes.
+    in property <color> dock: dark ? #05080F : #0F172A;
+    in property <color> dock-icon: dark ? #7D8BA3 : #8A97AF;
+    in property <color> dock-text: dark ? #8795AC : #93A0B7;
+    in property <color> dock-active: dark ? #7FB0FF : #FFFFFF;
+    in property <color> dock-active-bg: dark ? #4C8DFF29 : #FFFFFF17;
+    in property <color> dock-hover: dark ? #FFFFFF0F : #FFFFFF0F;
+
+    in property <color> danger: dark ? #E5484D : #DC2626;
+    in property <color> danger-hover: dark ? #F05A5F : #B91C1C;
+    in property <color> danger-press: dark ? #CF3B40 : #991B1B;
+    in property <color> on-danger: #FFFFFF;
+    in property <color> danger-ink: dark ? #FF8A8A : #B91C1C;
+
+    in property <color> warning-bg: dark ? #2C2410 : #FEF3C7;
+    in property <color> warning-line: dark ? #55451A : #F2D48C;
+    in property <color> warning-ink: dark ? #F5C46B : #92400E;
+    in property <color> amber-ink: dark ? #F3B85A : #92400E;
+    in property <color> ok-ink: dark ? #4ADE9E : #047857;
+    in property <color> ok-soft: dark ? #113226 : #D9F5EA;
+
+    in property <color> disabled-control: dark ? #182031 : #E5EAF1;
+    in property <color> disabled-ink: dark ? #5A687E : #94A0B2;
+    in property <color> knob: dark ? #E9EEF7 : #FFFFFF;
+    in property <color> knob-on: #FFFFFF;
+
+    // Floating recording bar.
+    in property <color> hud-bg: dark ? #111826F5 : #FFFFFFF7;
+    in property <color> hud-border: dark ? #FFFFFF1F : #0F172A1F;
+    in property <color> hud-text: dark ? #E9EEF7 : #0F172A;
+    in property <color> hud-sub: dark ? #A9B6CA : #475569;
+    in property <color> hud-muted: dark ? #7D8CA3 : #64748B;
+    in property <color> hud-button: dark ? #FFFFFF14 : #0F172A0D;
+    in property <color> hud-button-hover: dark ? #FFFFFF24 : #0F172A1A;
+    in property <color> hud-button-press: dark ? #FFFFFF33 : #0F172A26;
 }
 
-component Switch inherits Rectangle {
-    in-out property <bool> checked;
-    in property <bool> enabled: true;
-    callback toggled(bool);
+// ---------------------------------------------------------------- controls
 
-    width: 30px;
-    height: 18px;
-    border-radius: 9px;
-    background: !root.enabled
-        ? Theme.disabled-bg
-        : (root.checked ? Theme.accent : #D2D2D8);
-
-    animate background { duration: 110ms; }
-
-    accessible-role: checkbox;
-
-    Rectangle {
-        width: 14px;
-        height: 14px;
-        y: 2px;
-        x: root.checked ? root.width - 16px : 2px;
-        border-radius: 7px;
-        background: #FFFFFF;
-
-        animate x { duration: 110ms; }
-    }
-
-    TouchArea {
-        width: parent.width;
-        height: parent.height;
-        enabled: root.enabled;
-        mouse-cursor: pointer;
-        clicked => {
-            root.checked = !root.checked;
-            root.toggled(root.checked);
-        }
-    }
-}
-
-component IconButton inherits Rectangle {
-    in property <image> icon;
-    in property <string> accessible-name;
-    in property <bool> badge: false;
-    in property <bool> active: false;
-    callback clicked();
-
-    width: 22px;
-    height: 22px;
-    border-radius: 5px;
-    background: button-touch.pressed
-        ? Theme.pressed
-        : (root.active
-            ? Theme.pressed
-            : (button-touch.has-hover ? Theme.hover : transparent));
-
-    Image {
-        x: 5px;
-        y: 5px;
-        width: 12px;
-        height: 12px;
-        source: root.icon;
-        image-fit: contain;
-        colorize: root.active ? Theme.text : Theme.text-muted;
-    }
-
-    if root.badge : Rectangle {
-        x: root.width - 5px;
-        y: 2px;
-        width: 5px;
-        height: 5px;
-        border-radius: 3px;
-        background: Theme.accent;
-        border-width: 1px;
-        border-color: Theme.window;
-    }
-
-    accessible-role: button;
-    accessible-label: root.accessible-name;
-
-    button-touch := TouchArea {
-        width: parent.width;
-        height: parent.height;
-        mouse-cursor: pointer;
-        clicked => { root.clicked(); }
-    }
-}
-
-component AppButton inherits Rectangle {
+component ActionButton inherits Rectangle {
     in property <string> text;
     in property <bool> primary: false;
     in property <bool> danger: false;
     in property <bool> enabled: true;
-    in property <length> text-size: 10.5px;
+    in property <length> font-size: 10.5px;
+    in property <length> radius: 8px;
     callback clicked();
 
     height: 28px;
-    border-radius: 6px;
-    border-width: 1px;
-    border-color: !root.enabled
-        ? Theme.border
-        : (root.primary || root.danger
-            ? transparent
-            : Theme.border-strong);
+    border-radius: root.radius;
+    border-width: (root.primary || root.danger) ? 0px : 1px;
+    border-color: Theme.line-strong;
     background: !root.enabled
-        ? Theme.disabled-bg
+        ? Theme.disabled-control
         : (root.danger
             ? (button-touch.pressed
-                ? Theme.danger-pressed
+                ? Theme.danger-press
                 : (button-touch.has-hover ? Theme.danger-hover : Theme.danger))
             : (root.primary
                 ? (button-touch.pressed
-                    ? Theme.accent-pressed
+                    ? Theme.accent-press
                     : (button-touch.has-hover ? Theme.accent-hover : Theme.accent))
                 : (button-touch.pressed
-                    ? Theme.surface-pressed
-                    : (button-touch.has-hover ? Theme.surface-hover : Theme.surface))));
+                    ? Theme.control-press
+                    : (button-touch.has-hover ? Theme.control-hover : Theme.control))));
 
-    animate background { duration: 80ms; }
+    animate background { duration: 90ms; }
 
     Text {
-        x: 4px;
-        width: parent.width - 8px;
+        x: 5px;
+        width: parent.width - 10px;
         height: parent.height;
         text: root.text;
         color: !root.enabled
-            ? Theme.disabled-text
-            : ((root.primary || root.danger) ? #FFFFFF : Theme.text);
-        font-size: root.text-size;
+            ? Theme.disabled-ink
+            : (root.danger
+                ? Theme.on-danger
+                : (root.primary ? Theme.on-accent : Theme.text));
+        font-size: root.font-size;
         font-weight: 600;
         horizontal-alignment: center;
         vertical-alignment: center;
@@ -189,24 +128,26 @@ component AppButton inherits Rectangle {
 
 component TextButton inherits Rectangle {
     in property <string> text;
+    in property <length> font-size: 9.5px;
     callback clicked();
 
-    width: 44px;
-    height: 24px;
-    border-radius: 5px;
+    width: 46px;
+    height: 22px;
+    border-radius: 6px;
     background: text-touch.pressed
-        ? Theme.pressed
-        : (text-touch.has-hover ? Theme.hover : transparent);
+        ? Theme.accent-soft
+        : (text-touch.has-hover ? Theme.well : transparent);
 
     Text {
         width: parent.width;
         height: parent.height;
         text: root.text;
-        color: Theme.accent;
-        font-size: 11px;
+        color: Theme.accent-ink;
+        font-size: root.font-size;
         font-weight: 600;
         horizontal-alignment: center;
         vertical-alignment: center;
+        overflow: elide;
     }
 
     accessible-role: button;
@@ -220,11 +161,53 @@ component TextButton inherits Rectangle {
     }
 }
 
-// Segmented control: light recessed track, white selected segment.
+component Switch inherits Rectangle {
+    in-out property <bool> checked;
+    in property <bool> enabled: true;
+    callback toggled(bool);
+
+    width: 28px;
+    height: 16px;
+    border-radius: 8px;
+    background: !root.enabled
+        ? Theme.disabled-control
+        : (root.checked ? Theme.accent : Theme.track-off);
+
+    animate background { duration: 110ms; }
+
+    accessible-role: checkbox;
+
+    Rectangle {
+        width: 12px;
+        height: 12px;
+        y: 2px;
+        x: root.checked ? root.width - 14px : 2px;
+        border-radius: 6px;
+        background: !root.enabled
+            ? Theme.text-faint
+            : (root.checked ? Theme.knob-on : Theme.knob);
+
+        animate x { duration: 110ms; }
+    }
+
+    TouchArea {
+        width: parent.width;
+        height: parent.height;
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => {
+            root.checked = !root.checked;
+            root.toggled(root.checked);
+        }
+    }
+}
+
+// Segmented control on a recessed track. The selected segment uses the soft
+// accent fill and accent text.
 component Segmented inherits Rectangle {
     height: 26px;
-    background: Theme.track;
-    border-radius: 6px;
+    background: Theme.well;
+    border-radius: 8px;
 
     HorizontalLayout {
         padding: 2px;
@@ -239,12 +222,10 @@ component Segment inherits Rectangle {
     callback clicked();
 
     height: 22px;
-    border-radius: 4px;
-    border-width: root.selected ? 1px : 0px;
-    border-color: Theme.border-strong;
+    border-radius: 6px;
     background: root.selected
-        ? Theme.surface
-        : (segment-touch.has-hover ? #E0E0E6 : transparent);
+        ? Theme.accent-soft
+        : (segment-touch.has-hover ? Theme.control-hover : transparent);
 
     accessible-role: button;
     accessible-label: root.text;
@@ -253,8 +234,8 @@ component Segment inherits Rectangle {
         width: parent.width;
         height: parent.height;
         text: root.text;
-        color: root.selected ? Theme.text : Theme.text-secondary;
-        font-size: 10px;
+        color: root.selected ? Theme.accent-ink : Theme.text-secondary;
+        font-size: 9.5px;
         font-weight: root.selected ? 600 : 500;
         horizontal-alignment: center;
         vertical-alignment: center;
@@ -269,30 +250,151 @@ component Segment inherits Rectangle {
     }
 }
 
-// SpinBox with a narrow fixed field. The stock widget enforces a 128px
-// minimum width, so a small layout container owns the narrow width instead.
+// Small fixed-width number field with stacked step arrows. The stock SpinBox
+// has a 128px minimum width, so it cannot sit in a compact row next to a unit
+// label. This stepper keeps typing, arrow keys, and the step buttons.
 component CompactSpin inherits Rectangle {
     in-out property <int> value: 0;
     in property <int> minimum: 0;
     in property <int> maximum: 100;
-    in property <length> field-width: 64px;
+    in property <length> field-width: 58px;
     callback edited(int);
 
     width: root.field-width;
     height: 28px;
-    background: transparent;
+    border-radius: 7px;
+    background: Theme.control;
+    border-width: 1px;
+    border-color: text-input.has-focus ? Theme.accent : Theme.line-strong;
+    clip: true;
 
-    HorizontalLayout {
-        padding: 0px;
-        spacing: 0px;
+    function update(v: int) {
+        let clamped = clamp(v, root.minimum, root.maximum);
+        if root.value == clamped {
+            return;
+        }
+        root.value = clamped;
+        root.edited(root.value);
+    }
 
-        SpinBox {
-            min-width: 0px;
-            height: 28px;
-            value <=> root.value;
-            minimum: root.minimum;
-            maximum: root.maximum;
-            edited(v) => { root.edited(v); }
+    function increment() {
+        root.update(root.value + 1);
+        text-input.text = root.value;
+    }
+
+    function decrement() {
+        root.update(root.value - 1);
+        text-input.text = root.value;
+    }
+
+    changed value => {
+        text-input.text = root.value;
+    }
+
+    text-input := TextInput {
+        x: 7px;
+        y: 0px;
+        width: parent.width - 25px;
+        height: parent.height;
+        text: root.value;
+        color: Theme.text;
+        font-size: 10px;
+        font-weight: 500;
+        vertical-alignment: center;
+        horizontal-alignment: left;
+        accessible-role: none;
+
+        accepted => {
+            text-input.text = root.value;
+        }
+
+        edited => {
+            if self.text.is-float() {
+                let typed = self.text.to-float();
+                if typed >= root.minimum && typed <= root.maximum {
+                    root.update(typed);
+                }
+            }
+        }
+
+        key-pressed(event) => {
+            if event.text == Key.UpArrow {
+                root.increment();
+                return accept;
+            }
+            if event.text == Key.DownArrow {
+                root.decrement();
+                return accept;
+            }
+            reject
+        }
+    }
+
+    up-touch := TouchArea {
+        x: parent.width - 19px;
+        y: 1px;
+        width: 18px;
+        height: 13px;
+        enabled: root.value < root.maximum;
+        mouse-cursor: pointer;
+        clicked => { root.increment(); }
+
+        Rectangle {
+            x: 0px;
+            y: 0px;
+            width: parent.width;
+            height: parent.height;
+            border-radius: 4px;
+            background: up-touch.pressed
+                ? Theme.control-press
+                : (up-touch.has-hover ? Theme.control-hover : transparent);
+        }
+
+        Path {
+            x: (parent.width - 8px) / 2;
+            y: 4px;
+            width: 8px;
+            height: 5px;
+            viewbox-width: 8;
+            viewbox-height: 5;
+            fill: transparent;
+            stroke: root.value < root.maximum ? Theme.text-secondary : Theme.text-faint;
+            stroke-width: 1.3px;
+            commands: "M 0 4 L 4 0 L 8 4";
+        }
+    }
+
+    down-touch := TouchArea {
+        x: parent.width - 19px;
+        y: 14px;
+        width: 18px;
+        height: 13px;
+        enabled: root.value > root.minimum;
+        mouse-cursor: pointer;
+        clicked => { root.decrement(); }
+
+        Rectangle {
+            x: 0px;
+            y: 0px;
+            width: parent.width;
+            height: parent.height;
+            border-radius: 4px;
+            background: down-touch.pressed
+                ? Theme.control-press
+                : (down-touch.has-hover ? Theme.control-hover : transparent);
+        }
+
+        Path {
+            x: (parent.width - 8px) / 2;
+            y: 4px;
+            width: 8px;
+            height: 5px;
+            viewbox-width: 8;
+            viewbox-height: 5;
+            fill: transparent;
+            stroke: root.value > root.minimum ? Theme.text-secondary : Theme.text-faint;
+            stroke-width: 1.3px;
+            commands: "M 0 1 L 4 5 L 8 1";
         }
     }
 }
@@ -305,16 +407,16 @@ component HudButton inherits Rectangle {
 
     width: 42px;
     height: 22px;
-    border-radius: 6px;
+    border-radius: 7px;
     background: !root.enabled
-        ? #FFFFFF14
+        ? (Theme.dark ? #FFFFFF12 : #00000008)
         : (root.danger
             ? (hud-touch.pressed
-                ? #E03B31
-                : (hud-touch.has-hover ? #FF5B51 : #FF453A))
+                ? Theme.danger-press
+                : (hud-touch.has-hover ? Theme.danger-hover : Theme.danger))
             : (hud-touch.pressed
-                ? #FFFFFF42
-                : (hud-touch.has-hover ? #FFFFFF30 : #FFFFFF1F)));
+                ? Theme.hud-button-press
+                : (hud-touch.has-hover ? Theme.hud-button-hover : Theme.hud-button)));
 
     accessible-role: button;
     accessible-label: root.text;
@@ -323,7 +425,9 @@ component HudButton inherits Rectangle {
         width: parent.width;
         height: parent.height;
         text: root.text;
-        color: root.enabled ? #FFFFFF : #FFFFFF66;
+        color: !root.enabled
+            ? Theme.hud-muted
+            : (root.danger ? Theme.on-danger : Theme.hud-text);
         font-size: 9.5px;
         font-weight: 600;
         horizontal-alignment: center;
@@ -339,53 +443,29 @@ component HudButton inherits Rectangle {
     }
 }
 
+// ---------------------------------------------------------------- structure
+
 component FieldLabel inherits Text {
     color: Theme.text-secondary;
-    font-size: 10px;
-    font-weight: 500;
+    font-size: 9.5px;
+    font-weight: 600;
 }
 
 component HintText inherits Text {
     color: Theme.text-muted;
-    font-size: 10px;
+    font-size: 9px;
     wrap: word-wrap;
 }
 
 component SectionLabel inherits Text {
     color: Theme.text-muted;
-    font-size: 10px;
-    font-weight: 600;
+    font-size: 9px;
+    font-weight: 700;
 }
 
-component Panel inherits Rectangle {
-    background: Theme.surface;
-    border-radius: 8px;
-    border-width: 1px;
-    border-color: Theme.border;
-    vertical-stretch: 0;
-
-    VerticalLayout {
-        spacing: 0px;
-        @children
-    }
-}
-
-component Body inherits VerticalLayout {
-    padding-left: 8px;
-    padding-right: 8px;
-    padding-top: 8px;
-    padding-bottom: 8px;
-    spacing: 6px;
-}
-
-component RowDivider inherits HorizontalLayout {
-    padding-left: 8px;
-    padding-right: 8px;
-
-    Rectangle {
-        height: 1px;
-        background: Theme.border;
-    }
+component Rule inherits Rectangle {
+    height: 1px;
+    background: Theme.line;
 }
 
 component ToggleRow inherits HorizontalLayout {
@@ -393,13 +473,10 @@ component ToggleRow inherits HorizontalLayout {
     in property <string> hint: "";
     in property <bool> checked;
     in property <bool> enabled: true;
-    in property <bool> flush: false;
     callback toggled(bool);
 
-    padding-left: root.flush ? 0px : 8px;
-    padding-right: root.flush ? 0px : 8px;
-    padding-top: root.flush ? 1px : (root.hint == "" ? 6px : 7px);
-    padding-bottom: root.flush ? 1px : (root.hint == "" ? 6px : 7px);
+    padding-top: 4px;
+    padding-bottom: 4px;
     spacing: 8px;
     cross-axis-alignment: center;
 
@@ -410,7 +487,7 @@ component ToggleRow inherits HorizontalLayout {
         Text {
             text: root.title;
             color: root.enabled ? Theme.text : Theme.text-faint;
-            font-size: 11.5px;
+            font-size: 10.5px;
             font-weight: 500;
             overflow: elide;
         }
@@ -418,7 +495,7 @@ component ToggleRow inherits HorizontalLayout {
         if root.hint != "" : Text {
             text: root.hint;
             color: Theme.text-muted;
-            font-size: 10px;
+            font-size: 9px;
             wrap: word-wrap;
             max-lines: 5;
             overflow: elide;
@@ -433,41 +510,65 @@ component ToggleRow inherits HorizontalLayout {
     }
 }
 
-component TabItem inherits Rectangle {
+// Bottom deck tab: a simple line icon above a small label.
+component DockItem inherits Rectangle {
+    in property <int> kind: 0;
     in property <string> text;
-    in property <length> line-width: 32px;
     in property <bool> selected: false;
     callback clicked();
 
-    height: 28px;
-    background: tab-touch.pressed
-        ? Theme.pressed
-        : (tab-touch.has-hover && !root.selected ? Theme.hover : transparent);
-
-    Text {
-        width: parent.width;
-        height: parent.height;
-        text: root.text;
-        color: root.selected ? Theme.text : Theme.text-secondary;
-        font-size: 11px;
-        font-weight: root.selected ? 600 : 500;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-    }
-
-    if root.selected : Rectangle {
-        x: (parent.width - self.width) / 2;
-        y: parent.height - 2px;
-        width: root.line-width;
-        height: 2px;
-        border-radius: 1px;
-        background: Theme.accent;
-    }
+    horizontal-stretch: 1;
+    height: 40px;
+    border-radius: 8px;
+    background: dock-touch.pressed
+        ? Theme.dock-active-bg
+        : (root.selected
+            ? Theme.dock-active-bg
+            : (dock-touch.has-hover ? Theme.dock-hover : transparent));
 
     accessible-role: button;
     accessible-label: root.text;
 
-    tab-touch := TouchArea {
+    Path {
+        x: (root.width - 16px) / 2;
+        y: 5px;
+        width: 16px;
+        height: 16px;
+        viewbox-width: 16;
+        viewbox-height: 16;
+        fill: transparent;
+        stroke: root.selected ? Theme.dock-active : Theme.dock-icon;
+        stroke-width: 1.4px;
+        commands: root.kind == 0
+            ? "M 2 3 L 14 3 L 14 11 L 2 11 Z M 5.5 14 L 10.5 14 M 8 11 L 8 14"
+            : root.kind == 1
+            ? "M 2.5 6.5 L 2.5 9.5 M 5.5 4 L 5.5 12 M 8.5 2.5 L 8.5 13.5 M 11.5 5 L 11.5 11 M 14 6.5 L 14 9.5"
+            : root.kind == 2
+            ? "M 2 3.5 L 14 3.5 L 14 12.5 L 2 12.5 Z M 6.5 6 L 10.5 8 L 6.5 10 Z"
+            : root.kind == 3
+            ? "M 2 8 L 14 2.5 L 10 13.5 L 7.5 8.5 Z M 2 8 L 7.5 8.5"
+            : root.kind == 4
+            ? "M 2 4.5 L 6.5 4.5 L 8 6 L 14 6 L 14 12.5 L 2 12.5 Z"
+            : root.kind == 5
+            ? "M 8 1.5 L 13.5 3.5 L 13.5 7.5 L 11.5 11 L 8 14 L 4.5 11 L 2.5 7.5 L 2.5 3.5 Z"
+            : "M 2 4 L 14 4 M 2 8 L 14 8 M 2 12 L 14 12 M 5 2.5 L 5 5.5 M 10.5 6.5 L 10.5 9.5 M 6.5 10.5 L 6.5 13.5";
+    }
+
+    Text {
+        x: 0px;
+        y: 22px;
+        width: root.width;
+        height: 14px;
+        text: root.text;
+        color: root.selected ? Theme.dock-active : Theme.dock-text;
+        font-size: 8.5px;
+        font-weight: root.selected ? 600 : 500;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+
+    dock-touch := TouchArea {
         width: parent.width;
         height: parent.height;
         mouse-cursor: pointer;
@@ -475,128 +576,170 @@ component TabItem inherits Rectangle {
     }
 }
 
-// One cell of the status line under the tabs: muted label, then the value.
-component MeterCell inherits HorizontalLayout {
-    in property <string> label;
-    in property <string> value;
-    in property <bool> warn: false;
+// Quick video preset tile.
+component PresetTile inherits Rectangle {
+    in property <string> title;
+    in property <string> subtitle;
+    in property <bool> selected: false;
+    callback clicked();
 
     horizontal-stretch: 1;
-    spacing: 3px;
-    cross-axis-alignment: center;
+    height: 40px;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: root.selected ? Theme.accent : Theme.line;
+    background: root.selected
+        ? Theme.accent-soft
+        : (tile-touch.has-hover ? Theme.control-hover : Theme.control);
 
-    Text {
-        text: root.label;
-        color: Theme.text-muted;
-        font-size: 10px;
-        vertical-alignment: center;
+    accessible-role: button;
+    accessible-label: root.title;
+
+    VerticalLayout {
+        alignment: center;
+        padding-left: 9px;
+        padding-right: 6px;
+        spacing: 0px;
+
+        Text {
+            text: root.title;
+            color: root.selected ? Theme.accent-ink : Theme.text;
+            font-size: 11px;
+            font-weight: 700;
+            overflow: elide;
+        }
+
+        Text {
+            text: root.subtitle;
+            color: root.selected ? Theme.accent-ink : Theme.text-muted;
+            font-size: 8.5px;
+            overflow: elide;
+        }
     }
 
-    Text {
-        text: root.value;
-        color: root.warn ? Theme.warn-ink : Theme.text;
-        font-size: 10px;
-        font-weight: 600;
-        vertical-alignment: center;
-        overflow: elide;
-        horizontal-stretch: 1;
+    tile-touch := TouchArea {
+        width: parent.width;
+        height: parent.height;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
     }
 }
 
-component Gauge inherits VerticalLayout {
+component MetricCell inherits Rectangle {
+    in property <string> value;
+    in property <string> label;
+
+    horizontal-stretch: 1;
+    height: 44px;
+    background: Theme.well;
+
+    VerticalLayout {
+        padding-left: 9px;
+        padding-top: 6px;
+        spacing: 0px;
+        alignment: start;
+
+        Text {
+            text: root.value;
+            color: Theme.text;
+            font-size: 16px;
+            font-weight: 600;
+            overflow: elide;
+        }
+
+        Text {
+            text: root.label;
+            color: Theme.text-muted;
+            font-size: 8.5px;
+        }
+    }
+}
+
+component MetricSheet inherits Rectangle {
+    background: Theme.line;
+    border-radius: 8px;
+    clip: true;
+}
+
+component Gauge inherits Rectangle {
     in property <string> label;
     in property <string> value;
     in property <float> level: 0.0;
     in property <bool> warn: false;
 
-    padding-left: 8px;
-    padding-right: 8px;
-    padding-top: 7px;
-    padding-bottom: 8px;
-    spacing: 2px;
-
-    Text {
-        text: root.value;
-        color: root.warn ? Theme.warn-ink : Theme.text;
-        font-size: 17px;
-        font-weight: 600;
-        overflow: elide;
-    }
-
-    Text {
-        text: root.label;
-        color: Theme.text-muted;
-        font-size: 10px;
-    }
+    horizontal-stretch: 1;
+    height: 54px;
+    background: Theme.well;
 
     VerticalLayout {
-        padding-top: 2px;
+        padding-left: 9px;
+        padding-right: 9px;
+        padding-top: 7px;
+        padding-bottom: 8px;
+        spacing: 1px;
+
+        Text {
+            text: root.value;
+            color: root.warn ? Theme.amber-ink : Theme.text;
+            font-size: 15px;
+            font-weight: 600;
+            overflow: elide;
+        }
+
+        Text {
+            text: root.label;
+            color: Theme.text-muted;
+            font-size: 8.5px;
+            font-weight: 500;
+        }
 
         Rectangle {
             height: 3px;
             border-radius: 2px;
-            background: Theme.track;
+            background: Theme.line;
 
             Rectangle {
+                x: 0px;
                 width: parent.width * root.level;
                 height: parent.height;
                 border-radius: 2px;
-                background: root.warn ? Theme.amber : Theme.accent;
+                background: root.warn ? Theme.amber-ink : Theme.accent;
             }
         }
     }
 }
 
-component Bullet inherits HorizontalLayout {
+component ListRow inherits Rectangle {
     in property <string> text;
+    callback clicked();
 
-    spacing: 7px;
-    alignment: start;
+    height: 26px;
+    border-radius: 6px;
+    background: row-touch.has-hover ? Theme.control-hover : transparent;
 
-    VerticalLayout {
-        padding-top: 5px;
-
-        Rectangle {
-            width: 4px;
-            height: 4px;
-            border-radius: 2px;
-            background: Theme.text-faint;
-        }
-    }
+    accessible-role: button;
+    accessible-label: root.text;
 
     Text {
+        x: 6px;
+        width: parent.width - 12px;
+        height: parent.height;
         text: root.text;
         color: Theme.text-secondary;
-        font-size: 10px;
-        wrap: word-wrap;
-        horizontal-stretch: 1;
+        font-size: 9px;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+
+    row-touch := TouchArea {
+        width: parent.width;
+        height: parent.height;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
     }
 }
 
-component Metric inherits VerticalLayout {
-    in property <string> value;
-    in property <string> label;
-
-    horizontal-stretch: 1;
-    padding-top: 7px;
-    padding-bottom: 7px;
-    spacing: 1px;
-
-    Text {
-        text: root.value;
-        color: Theme.text;
-        font-size: 14px;
-        font-weight: 600;
-        horizontal-alignment: center;
-    }
-
-    Text {
-        text: root.label;
-        color: Theme.text-muted;
-        font-size: 9.5px;
-        horizontal-alignment: center;
-    }
-}
+// ---------------------------------------------------------------- main window
 
 export component MainWindow inherits Window {
     title: "Legend";
@@ -605,10 +748,6 @@ export component MainWindow inherits Window {
     background: Theme.window;
     default-font-size: 11px;
     always-on-top: root.pinned;
-
-    init => {
-        Palette.color-scheme = ColorScheme.light;
-    }
 
     in property <[string]> display-options: [];
     in-out property <int> selected-display: 0;
@@ -635,6 +774,8 @@ export component MainWindow inherits Window {
     in-out property <int> fps-value: 60;
     in property <[string]> codec-options: [];
     in-out property <int> selected-codec: 0;
+    in property <string> codec-detail: "";
+    in property <bool> codec-uses-bitrate: true;
     in-out property <bool> bitrate-auto: true;
     in-out property <int> bitrate-mbps: 20;
     in-out property <bool> include-cursor: true;
@@ -648,6 +789,7 @@ export component MainWindow inherits Window {
     in property <bool> mic-permission-missing: false;
     in property <[string]> mic-options: [];
     in-out property <int> selected-mic: 0;
+    in-out property <int> audio-bitrate-kbps: 128;
 
     in-out property <bool> live-enabled: false;
     in-out property <string> live-server-url: "";
@@ -693,14 +835,13 @@ export component MainWindow inherits Window {
     in property <bool> guard-active: false;
     in property <string> guard-text: "";
 
-    in-out property <bool> hardware-preferred: true;
-
     in property <bool> permission-granted: false;
     in property <string> permission-detail: "";
     in property <bool> capture-enabled: true;
 
     in-out property <string> output-directory: "";
     in-out property <string> filename-template: "";
+    in property <[string]> recent-options: [];
 
     in-out property <bool> hide-hud: true;
     in-out property <bool> show-hud: true;
@@ -739,7 +880,7 @@ export component MainWindow inherits Window {
     in property <string> update-checksum-url: "";
     in property <string> update-dmg-name: "";
 
-    // 0 Capture · 1 Audio · 2 Video · 3 Output · 4 Guard · 5 Settings & About
+    // 0 Capture, 1 Audio, 2 Video, 3 Stream, 4 Output, 5 Guard, 6 System
     in-out property <int> tab: 0;
 
     callback start-requested();
@@ -760,7 +901,6 @@ export component MainWindow inherits Window {
     callback fps-value-changed();
     callback codec-changed(int);
     callback bitrate-changed();
-    callback hardware-changed(bool);
     callback settings-changed();
     callback live-settings-changed();
     callback live-test-requested();
@@ -770,6 +910,7 @@ export component MainWindow inherits Window {
     callback open-last-recording();
     callback reveal-last-recording();
     callback copy-last-path();
+    callback open-recent(int);
     callback check-updates-requested();
     callback download-update();
     callback open-release-notes();
@@ -779,652 +920,808 @@ export component MainWindow inherits Window {
         spacing: 0px;
 
         // ---------- Header ----------
-        HorizontalLayout {
-            height: 34px;
-            padding-left: 10px;
-            padding-right: 6px;
-            spacing: 5px;
-            cross-axis-alignment: center;
-
-            Rectangle {
-                width: 20px;
-                height: 20px;
-                border-radius: 5px;
-                clip: true;
-
-                Image {
-                    source: @image-url("../../../Resources/AppIcon-circle.png");
-                    width: 20px;
-                    height: 20px;
-                }
-            }
-
-            Text {
-                text: "Legend";
-                color: Theme.text;
-                font-size: 13px;
-                font-weight: 600;
-                vertical-alignment: center;
-            }
-
-            Rectangle { horizontal-stretch: 1; }
+        Rectangle {
+            height: 32px;
+            background: Theme.chrome;
 
             HorizontalLayout {
-                spacing: 5px;
+                padding-left: 10px;
+                padding-right: 8px;
+                spacing: 6px;
                 cross-axis-alignment: center;
 
                 Rectangle {
-                    width: 6px;
-                    height: 6px;
-                    border-radius: 3px;
-                    background: root.recording
-                        ? (root.paused ? Theme.amber : Theme.record)
-                        : (root.permission-granted ? Theme.green : Theme.amber);
+                    width: 17px;
+                    height: 17px;
+                    border-radius: 4px;
+                    clip: true;
+
+                    Image {
+                        source: @image-url("../../../Resources/AppIcon-circle.png");
+                        width: 17px;
+                        height: 17px;
+                    }
                 }
 
                 Text {
-                    text: root.recording
-                        ? (root.paused ? "Paused" : "Recording")
-                        : (root.permission-granted ? "Ready" : "Setup needed");
-                    color: root.recording
-                        ? (root.paused ? Theme.warn-ink : Theme.danger-ink)
-                        : (root.permission-granted ? Theme.text-secondary : Theme.warning-text);
-                    font-size: 10.5px;
-                    font-weight: 500;
+                    text: "Legend";
+                    color: Theme.text;
+                    font-size: 13px;
+                    font-weight: 700;
                     vertical-alignment: center;
                 }
-            }
 
-            if !root.recording : IconButton {
-                icon: @image-url("../../../Resources/icons/refresh.png");
-                accessible-name: "Refresh capture sources";
-                clicked => { root.refresh-requested(); }
-            }
-
-            if !root.recording : IconButton {
-                icon: @image-url("../../../Resources/icons/gearshape.png");
-                accessible-name: "Settings";
-                badge: root.update-available;
-                active: root.tab == 5;
-                clicked => { root.tab = root.tab == 5 ? 0 : 5; }
-            }
-        }
-
-        Rectangle {
-            height: 1px;
-            background: Theme.border;
-        }
-
-        // ---------- Tabs ----------
-        if !root.recording : VerticalLayout {
-            spacing: 0px;
-
-            HorizontalLayout {
-                height: 30px;
-                padding-left: 6px;
-                padding-right: 6px;
-                spacing: 0px;
-
-                TabItem {
-                    text: "Capture";
-                    line-width: 38px;
-                    horizontal-stretch: 1;
-                    selected: root.tab == 0;
-                    clicked => { root.tab = 0; }
-                }
-                TabItem {
-                    text: "Audio";
-                    line-width: 28px;
-                    horizontal-stretch: 1;
-                    selected: root.tab == 1;
-                    clicked => { root.tab = 1; }
-                }
-                TabItem {
-                    text: "Video";
-                    line-width: 28px;
-                    horizontal-stretch: 1;
-                    selected: root.tab == 2;
-                    clicked => { root.tab = 2; }
-                }
-                TabItem {
-                    text: "Output";
-                    line-width: 32px;
-                    horizontal-stretch: 1;
-                    selected: root.tab == 3;
-                    clicked => { root.tab = 3; }
-                }
-                TabItem {
-                    text: "Guard";
-                    line-width: 30px;
-                    horizontal-stretch: 1;
-                    selected: root.tab == 4;
-                    clicked => { root.tab = 4; }
-                }
-            }
-
-            Rectangle {
-                height: 1px;
-                background: Theme.border;
-            }
-        }
-
-        // ---------- Status line ----------
-        if !root.recording && root.tab != 5 : VerticalLayout {
-            spacing: 0px;
-            height: 22px;
-
-            HorizontalLayout {
-                padding-left: 10px;
-                padding-right: 10px;
-                spacing: 6px;
-                alignment: space-between;
-                cross-axis-alignment: center;
-                vertical-stretch: 1;
-
-                MeterCell {
-                    label: "CPU";
-                    value: root.cpu-text;
+                if !root.recording : Text {
+                    text: root.permission-granted ? "Ready" : "Setup needed";
+                    color: root.permission-granted ? Theme.ok-ink : Theme.amber-ink;
+                    font-size: 9px;
+                    font-weight: 600;
+                    vertical-alignment: center;
                 }
 
-                MeterCell {
-                    label: "GPU";
-                    value: root.gpu-text;
+                Rectangle { horizontal-stretch: 1; }
+
+                if !root.recording : TextButton {
+                    text: "Refresh";
+                    width: 46px;
+                    height: 22px;
+                    font-size: 9px;
+                    clicked => { root.refresh-requested(); }
                 }
 
-                MeterCell {
-                    label: "RAM";
-                    value: root.memory-text;
-                }
-
-                MeterCell {
-                    label: "Temp";
-                    value: root.thermal-text;
-                    warn: root.thermal-warn;
-                }
-            }
-
-            Rectangle {
-                height: 1px;
-                background: Theme.border;
-            }
-        }
-
-        // ---------- Permission notice ----------
-        if !root.permission-granted && !root.recording : VerticalLayout {
-            vertical-stretch: 0;
-            padding-left: 10px;
-            padding-right: 10px;
-            padding-top: 8px;
-
-            Rectangle {
-                background: Theme.warning-bg;
-                border-radius: 8px;
-                border-width: 1px;
-                border-color: Theme.warning-border;
-
-                VerticalLayout {
-                    padding-left: 10px;
-                    padding-right: 10px;
-                    padding-top: 8px;
-                    padding-bottom: 8px;
+                if root.recording : HorizontalLayout {
                     spacing: 6px;
+                    cross-axis-alignment: center;
 
                     Text {
-                        text: "Screen Recording is off";
-                        color: Theme.warning-text;
-                        font-size: 11px;
-                        font-weight: 600;
+                        text: root.paused ? "Paused" : root.state-text;
+                        color: root.paused ? Theme.amber-ink : Theme.danger-ink;
+                        font-size: 9.5px;
+                        font-weight: 700;
+                        vertical-alignment: center;
                     }
 
                     Text {
-                        text: root.permission-detail;
-                        color: Theme.warning-text;
-                        font-size: 10px;
-                        wrap: word-wrap;
-                        max-lines: 3;
+                        text: root.elapsed-text;
+                        color: Theme.text;
+                        font-size: 12.5px;
+                        font-weight: 600;
+                        font-family: "Menlo";
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            Rectangle {
+                y: parent.height - 1px;
+                width: parent.width;
+                height: 1px;
+                background: Theme.line;
+            }
+        }
+
+        // ---------- Content ----------
+        Rectangle {
+            vertical-stretch: 1;
+            background: Theme.surface;
+            clip: true;
+
+            // ===== Recording dashboard =====
+            if root.recording : ScrollView {
+                width: parent.width;
+                height: parent.height;
+
+                VerticalLayout {
+                    width: parent.width;
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    padding-top: 10px;
+                    padding-bottom: 10px;
+                    spacing: 9px;
+                    alignment: start;
+
+                    HorizontalLayout {
+                        spacing: 9px;
+                        cross-axis-alignment: center;
+
+                        Rectangle {
+                            width: 4px;
+                            height: 36px;
+                            border-radius: 2px;
+                            background: root.paused ? Theme.amber-ink : Theme.danger;
+                        }
+
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 0px;
+
+                            Text {
+                                text: root.paused ? "Paused" : root.state-text;
+                                color: root.paused ? Theme.amber-ink : Theme.danger-ink;
+                                font-size: 9.5px;
+                                font-weight: 700;
+                            }
+
+                            Text {
+                                text: root.elapsed-text;
+                                color: Theme.text;
+                                font-size: 29px;
+                                font-weight: 600;
+                                font-family: "Menlo";
+                            }
+                        }
+
+                        if root.live-active : Text {
+                            text: "LIVE";
+                            color: Theme.accent-ink;
+                            font-size: 9px;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    if root.output-file != "" : Text {
+                        text: root.output-file;
+                        color: Theme.text-muted;
+                        font-size: 8.5px;
                         overflow: elide;
                     }
 
-                    HorizontalLayout {
+                    if root.guard-text != "" : Rectangle {
+                        background: root.guard-active ? Theme.warning-bg : Theme.well;
+                        border-radius: 8px;
+                        border-width: root.guard-active ? 1px : 0px;
+                        border-color: Theme.warning-line;
+
+                        VerticalLayout {
+                            padding-left: 8px;
+                            padding-right: 8px;
+                            padding-top: 6px;
+                            padding-bottom: 6px;
+
+                            Text {
+                                text: root.guard-text;
+                                color: root.guard-active ? Theme.warning-ink : Theme.text-secondary;
+                                font-size: 9px;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+
+                    if root.live-status-text != "" : VerticalLayout {
+                        spacing: 5px;
+
+                        Text {
+                            text: root.live-status-text;
+                            color: Theme.accent-ink;
+                            font-size: 9px;
+                            wrap: word-wrap;
+                        }
+
+                        if root.live-active : ActionButton {
+                            text: "Stop live stream";
+                            width: 110px;
+                            height: 26px;
+                            font-size: 9.5px;
+                            clicked => { root.stop-live-requested(); }
+                        }
+                    }
+
+                    MetricSheet {
+                        horizontal-stretch: 1;
+
+                        GridLayout {
+                            padding: 1px;
+                            spacing: 1px;
+
+                            MetricCell { row: 0; col: 0; value: root.fps-text; label: "FPS"; }
+                            MetricCell { row: 0; col: 1; value: root.frames-text; label: "Frames"; }
+                            MetricCell { row: 1; col: 0; value: root.dropped-text; label: "Dropped"; }
+                            MetricCell { row: 1; col: 1; value: root.skipped-text; label: "Skipped"; }
+                        }
+                    }
+
+                    HintText {
+                        text: "Close this window to stop and save. Option-Command-R also stops recording.";
+                    }
+
+                    if root.error-text != "" : Text {
+                        text: root.error-text;
+                        color: Theme.danger-ink;
+                        font-size: 9px;
+                        wrap: word-wrap;
+                    }
+
+                    if root.notice-text != "" : Text {
+                        text: root.notice-text;
+                        color: Theme.text-secondary;
+                        font-size: 9px;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+
+            // ===== Capture =====
+            if !root.recording && root.tab == 0 : ScrollView {
+                width: parent.width;
+                height: parent.height;
+
+                VerticalLayout {
+                    width: parent.width;
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    padding-top: 10px;
+                    padding-bottom: 10px;
+                    spacing: 9px;
+                    alignment: start;
+
+                    Text {
+                        text: "Capture";
+                        color: Theme.text;
+                        font-size: 16px;
+                        font-weight: 700;
+                    }
+
+                    if !root.permission-granted : Rectangle {
+                        background: Theme.warning-bg;
+                        border-radius: 8px;
+                        border-width: 1px;
+                        border-color: Theme.warning-line;
+
+                        VerticalLayout {
+                            padding: 9px;
+                            spacing: 5px;
+
+                            Text {
+                                text: "Screen Recording is off";
+                                color: Theme.warning-ink;
+                                font-size: 10.5px;
+                                font-weight: 700;
+                            }
+
+                            Text {
+                                text: root.permission-detail;
+                                color: Theme.warning-ink;
+                                font-size: 9px;
+                                wrap: word-wrap;
+                            }
+
+                            HorizontalLayout {
+                                spacing: 4px;
+                                padding-top: 2px;
+
+                                ActionButton {
+                                    text: "Settings";
+                                    primary: true;
+                                    horizontal-stretch: 1;
+                                    height: 24px;
+                                    font-size: 9.5px;
+                                    radius: 6px;
+                                    clicked => { root.grant-permission(); }
+                                }
+
+                                ActionButton {
+                                    text: "Repair";
+                                    width: 46px;
+                                    height: 24px;
+                                    font-size: 9.5px;
+                                    radius: 6px;
+                                    clicked => { root.repair-permission(); }
+                                }
+
+                                ActionButton {
+                                    text: "Relaunch";
+                                    width: 58px;
+                                    height: 24px;
+                                    font-size: 9.5px;
+                                    radius: 6px;
+                                    clicked => { root.relaunch-requested(); }
+                                }
+                            }
+                        }
+                    }
+
+                    Segmented {
+                        Segment {
+                            text: "Screen";
+                            horizontal-stretch: 1;
+                            selected: root.source-mode == 0;
+                            clicked => {
+                                root.source-mode = 0;
+                                root.source-mode-changed(0);
+                            }
+                        }
+                        Segment {
+                            text: "Window";
+                            horizontal-stretch: 1;
+                            selected: root.source-mode == 1;
+                            clicked => {
+                                root.source-mode = 1;
+                                root.source-mode-changed(1);
+                            }
+                        }
+                        Segment {
+                            text: "Area";
+                            horizontal-stretch: 1;
+                            selected: root.source-mode == 2;
+                            clicked => {
+                                root.source-mode = 2;
+                                root.source-mode-changed(2);
+                            }
+                        }
+                    }
+
+                    if root.source-mode != 1 : ComboBox {
+                        model: root.display-options;
+                        current-index <=> root.selected-display;
+                        height: 28px;
+                        selected(value) => {
+                            root.display-changed(root.selected-display);
+                        }
+                    }
+
+                    if root.source-mode == 1 : ComboBox {
+                        model: root.window-options;
+                        current-index <=> root.selected-window;
+                        height: 28px;
+                        selected(value) => {
+                            root.window-changed(root.selected-window);
+                        }
+                    }
+
+                    if root.source-mode == 1 && root.window-detail != "" : Text {
+                        text: root.window-detail;
+                        color: Theme.warning-ink;
+                        font-size: 9px;
+                        wrap: word-wrap;
+                    }
+
+                    if root.source-mode == 2 : GridLayout {
                         spacing: 6px;
 
-                        AppButton {
-                            text: "Open Settings";
-                            primary: true;
+                        VerticalLayout {
+                            row: 0;
+                            col: 0;
+                            spacing: 2px;
                             horizontal-stretch: 1;
-                            height: 24px;
-                            text-size: 10px;
-                            clicked => { root.grant-permission(); }
+                            FieldLabel { text: "X"; }
+                            SpinBox {
+                                value <=> root.area-x;
+                                minimum: 0;
+                                maximum: root.area-max-width - 16;
+                                min-width: 0px;
+                                height: 28px;
+                                edited(value) => { root.area-changed(); }
+                            }
                         }
-                        AppButton {
-                            text: "Repair";
-                            width: 48px;
-                            height: 24px;
-                            text-size: 10px;
-                            clicked => { root.repair-permission(); }
+                        VerticalLayout {
+                            row: 0;
+                            col: 1;
+                            spacing: 2px;
+                            horizontal-stretch: 1;
+                            FieldLabel { text: "Y"; }
+                            SpinBox {
+                                value <=> root.area-y;
+                                minimum: 0;
+                                maximum: root.area-max-height - 16;
+                                min-width: 0px;
+                                height: 28px;
+                                edited(value) => { root.area-changed(); }
+                            }
                         }
-                        AppButton {
-                            text: "Relaunch";
-                            width: 60px;
-                            height: 24px;
-                            text-size: 10px;
-                            clicked => { root.relaunch-requested(); }
+                        VerticalLayout {
+                            row: 1;
+                            col: 0;
+                            spacing: 2px;
+                            horizontal-stretch: 1;
+                            FieldLabel { text: "Width"; }
+                            SpinBox {
+                                value <=> root.area-width;
+                                minimum: 16;
+                                maximum: root.area-max-width;
+                                min-width: 0px;
+                                height: 28px;
+                                edited(value) => { root.area-changed(); }
+                            }
                         }
+                        VerticalLayout {
+                            row: 1;
+                            col: 1;
+                            spacing: 2px;
+                            horizontal-stretch: 1;
+                            FieldLabel { text: "Height"; }
+                            SpinBox {
+                                value <=> root.area-height;
+                                minimum: 16;
+                                maximum: root.area-max-height;
+                                min-width: 0px;
+                                height: 28px;
+                                edited(value) => { root.area-changed(); }
+                            }
+                        }
+                    }
+
+                    if root.source-summary != "" : Text {
+                        text: root.source-summary;
+                        color: Theme.text-muted;
+                        font-size: 9px;
+                        wrap: word-wrap;
+                    }
+
+                    Rule { }
+
+                    ToggleRow {
+                        title: "Show cursor";
+                        hint: "Draw the pointer into the recording.";
+                        checked: root.include-cursor;
+                        toggled(value) => { root.include-cursor = value; }
+                    }
+
+                    HintText {
+                        text: "Shortcuts: Option-Command-R starts or stops recording. Option-Command-P pauses or resumes.";
                     }
                 }
             }
-        }
 
-        // ---------- Pages ----------
-
-        // ===== Capture =====
-
-        if !root.recording && root.tab == 0 : ScrollView {
-            vertical-stretch: 1;
-            VerticalLayout {
+            // ===== Audio =====
+            if !root.recording && root.tab == 1 : ScrollView {
                 width: parent.width;
-                padding-left: 10px;
-                padding-right: 10px;
-                padding-top: 5px;
-                padding-bottom: 5px;
-                spacing: 6px;
-                alignment: start;
+                height: parent.height;
 
                 VerticalLayout {
-                    spacing: 4px;
+                    width: parent.width;
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    padding-top: 10px;
+                    padding-bottom: 10px;
+                    spacing: 9px;
+                    alignment: start;
 
-                    SectionLabel { text: "Source"; }
+                    Text {
+                        text: "Audio";
+                        color: Theme.text;
+                        font-size: 16px;
+                        font-weight: 700;
+                    }
 
-                    Panel {
-                        Body {
+                    SectionLabel { text: "Sources"; }
+
+                    ToggleRow {
+                        title: "System audio";
+                        hint: root.system-audio-detail;
+                        checked: root.system-audio;
+                        enabled: root.system-audio-enabled;
+                        toggled(value) => { root.system-audio = value; }
+                    }
+
+                    Rule { }
+
+                    ToggleRow {
+                        title: "Microphone";
+                        hint: root.mic-detail;
+                        checked: root.microphone;
+                        enabled: root.mic-enabled;
+                        toggled(value) => { root.microphone = value; }
+                    }
+
+                    if root.microphone && root.mic-enabled : VerticalLayout {
+                        spacing: 6px;
+
+                        ComboBox {
+                            model: root.mic-options;
+                            current-index <=> root.selected-mic;
+                            height: 28px;
+                        }
+
+                        if root.mic-permission-missing : HorizontalLayout {
                             spacing: 6px;
+                            cross-axis-alignment: center;
+
+                            Text {
+                                text: "Microphone access is not granted.";
+                                color: Theme.warning-ink;
+                                font-size: 9px;
+                                wrap: word-wrap;
+                                horizontal-stretch: 1;
+                            }
+
+                            ActionButton {
+                                text: "Allow";
+                                width: 48px;
+                                height: 24px;
+                                font-size: 9.5px;
+                                radius: 6px;
+                                clicked => { root.grant-microphone(); }
+                            }
+                        }
+                    }
+
+                    Rule { }
+
+                    SectionLabel { text: "Recording audio quality"; }
+
+                    VerticalLayout {
+                        spacing: 4px;
+
+                        HorizontalLayout {
+                            spacing: 6px;
+                            cross-axis-alignment: center;
 
                             Segmented {
+                                horizontal-stretch: 1;
+
                                 Segment {
-                                    text: "Screen";
-                                    selected: root.source-mode == 0;
+                                    text: "96";
                                     horizontal-stretch: 1;
-                                    clicked => { root.source-mode-changed(0); }
+                                    selected: root.audio-bitrate-kbps == 96;
+                                    clicked => {
+                                        root.audio-bitrate-kbps = 96;
+                                        root.settings-changed();
+                                    }
                                 }
                                 Segment {
-                                    text: "Window";
-                                    selected: root.source-mode == 1;
+                                    text: "128";
                                     horizontal-stretch: 1;
-                                    clicked => { root.source-mode-changed(1); }
+                                    selected: root.audio-bitrate-kbps == 128;
+                                    clicked => {
+                                        root.audio-bitrate-kbps = 128;
+                                        root.settings-changed();
+                                    }
                                 }
                                 Segment {
-                                    text: "Area";
-                                    selected: root.source-mode == 2;
+                                    text: "192";
                                     horizontal-stretch: 1;
-                                    clicked => { root.source-mode-changed(2); }
-                                }
-                            }
-
-                            if root.source-mode != 1 : ComboBox {
-                                model: root.display-options;
-                                current-index <=> root.selected-display;
-                                height: 28px;
-                                selected(value) => {
-                                    root.display-changed(root.selected-display);
-                                }
-                            }
-
-                            if root.source-mode == 1 : ComboBox {
-                                model: root.window-options;
-                                current-index <=> root.selected-window;
-                                height: 28px;
-                                selected(value) => {
-                                    root.window-changed(root.selected-window);
-                                }
-                            }
-
-                            if root.source-mode == 2 : GridLayout {
-                                spacing: 6px;
-
-                                VerticalLayout {
-                                    row: 0;
-                                    col: 0;
-                                    spacing: 2px;
-                                    horizontal-stretch: 1;
-                                    FieldLabel { text: "X"; }
-                                    SpinBox {
-                                        value <=> root.area-x;
-                                        minimum: 0;
-                                        maximum: root.area-max-width - 16;
-                                        min-width: 0px;
-                                        height: 28px;
-                                        edited(value) => { root.area-changed(); }
+                                    selected: root.audio-bitrate-kbps == 192;
+                                    clicked => {
+                                        root.audio-bitrate-kbps = 192;
+                                        root.settings-changed();
                                     }
                                 }
-                                VerticalLayout {
-                                    row: 0;
-                                    col: 1;
-                                    spacing: 2px;
+                                Segment {
+                                    text: "256";
                                     horizontal-stretch: 1;
-                                    FieldLabel { text: "Y"; }
-                                    SpinBox {
-                                        value <=> root.area-y;
-                                        minimum: 0;
-                                        maximum: root.area-max-height - 16;
-                                        min-width: 0px;
-                                        height: 28px;
-                                        edited(value) => { root.area-changed(); }
-                                    }
-                                }
-                                VerticalLayout {
-                                    row: 1;
-                                    col: 0;
-                                    spacing: 2px;
-                                    horizontal-stretch: 1;
-                                    FieldLabel { text: "Width"; }
-                                    SpinBox {
-                                        value <=> root.area-width;
-                                        minimum: 16;
-                                        maximum: root.area-max-width;
-                                        min-width: 0px;
-                                        height: 28px;
-                                        edited(value) => { root.area-changed(); }
-                                    }
-                                }
-                                VerticalLayout {
-                                    row: 1;
-                                    col: 1;
-                                    spacing: 2px;
-                                    horizontal-stretch: 1;
-                                    FieldLabel { text: "Height"; }
-                                    SpinBox {
-                                        value <=> root.area-height;
-                                        minimum: 16;
-                                        maximum: root.area-max-height;
-                                        min-width: 0px;
-                                        height: 28px;
-                                        edited(value) => { root.area-changed(); }
+                                    selected: root.audio-bitrate-kbps == 256;
+                                    clicked => {
+                                        root.audio-bitrate-kbps = 256;
+                                        root.settings-changed();
                                     }
                                 }
                             }
 
-                            if root.source-mode == 1 && root.window-detail != "" : Text {
-                                text: root.window-detail;
-                                color: Theme.warning-text;
-                                font-size: 10px;
-                                wrap: word-wrap;
-                            }
-
-                            if root.source-summary != "" : Text {
-                                text: root.source-summary;
+                            Text {
+                                text: "kbps";
                                 color: Theme.text-muted;
-                                font-size: 10px;
-                                wrap: word-wrap;
+                                font-size: 9px;
+                                vertical-alignment: center;
                             }
                         }
 
-                        RowDivider { }
-
-                        ToggleRow {
-                            title: "Show cursor";
-                            checked: root.include-cursor;
-                            toggled(value) => { root.include-cursor = value; }
+                        HintText {
+                            text: "AAC bitrate for each audio track in the recording file.";
                         }
                     }
-                }
 
-                HintText {
-                    text: "Shortcuts: ⌥⌘R start or stop · ⌥⌘P pause or resume";
+                    HintText {
+                        text: "Each enabled source is saved as its own AAC track in the MP4 or MOV file. Live streaming mixes the enabled sources into one stereo track; set its bitrate on the Stream page.";
+                    }
                 }
             }
-        }
 
-        // ===== Audio =====
-
-        if !root.recording && root.tab == 1 : ScrollView {
-            vertical-stretch: 1;
-            VerticalLayout {
+            // ===== Video =====
+            if !root.recording && root.tab == 2 : ScrollView {
                 width: parent.width;
-                padding-left: 10px;
-                padding-right: 10px;
-                padding-top: 6px;
-                padding-bottom: 6px;
-                spacing: 8px;
-                alignment: start;
+                height: parent.height;
 
                 VerticalLayout {
-                    spacing: 4px;
+                    width: parent.width;
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    padding-top: 10px;
+                    padding-bottom: 10px;
+                    spacing: 9px;
+                    alignment: start;
 
-                    SectionLabel { text: "Sound"; }
+                    Text {
+                        text: "Video";
+                        color: Theme.text;
+                        font-size: 16px;
+                        font-weight: 700;
+                    }
 
-                    Panel {
-                        ToggleRow {
-                            title: "System audio";
-                            hint: root.system-audio-detail;
-                            checked: root.system-audio;
-                            enabled: root.system-audio-enabled;
-                            toggled(value) => { root.system-audio = value; }
+                    SectionLabel { text: "Quick presets"; }
+
+                    GridLayout {
+                        spacing: 6px;
+
+                        PresetTile {
+                            row: 0;
+                            col: 0;
+                            title: "720p30";
+                            subtitle: "HD, small files";
+                            selected: root.selected-resolution == 1 && root.fps-value == 30 && root.bitrate-auto;
+                            clicked => {
+                                root.selected-resolution = 1;
+                                root.fps-value = 30;
+                                root.bitrate-auto = true;
+                                root.resolution-changed(1);
+                                root.fps-value-changed();
+                                root.bitrate-changed();
+                            }
                         }
 
-                        RowDivider { }
-
-                        ToggleRow {
-                            title: "Microphone";
-                            hint: root.mic-detail;
-                            checked: root.microphone;
-                            enabled: root.mic-enabled;
-                            toggled(value) => { root.microphone = value; }
+                        PresetTile {
+                            row: 0;
+                            col: 1;
+                            title: "1080p60";
+                            subtitle: "Full HD";
+                            selected: root.selected-resolution == 2 && root.fps-value == 60 && root.bitrate-auto;
+                            clicked => {
+                                root.selected-resolution = 2;
+                                root.fps-value = 60;
+                                root.bitrate-auto = true;
+                                root.resolution-changed(2);
+                                root.fps-value-changed();
+                                root.bitrate-changed();
+                            }
                         }
 
-                        if root.microphone && root.mic-enabled : VerticalLayout {
-                            Body {
-                                padding-top: 0px;
-                                spacing: 7px;
+                        PresetTile {
+                            row: 1;
+                            col: 0;
+                            title: "1440p60";
+                            subtitle: "QHD";
+                            selected: root.selected-resolution == 3 && root.fps-value == 60 && root.bitrate-auto;
+                            clicked => {
+                                root.selected-resolution = 3;
+                                root.fps-value = 60;
+                                root.bitrate-auto = true;
+                                root.resolution-changed(3);
+                                root.fps-value-changed();
+                                root.bitrate-changed();
+                            }
+                        }
 
-                                ComboBox {
-                                    model: root.mic-options;
-                                    current-index <=> root.selected-mic;
-                                    height: 28px;
+                        PresetTile {
+                            row: 1;
+                            col: 1;
+                            title: "4K60";
+                            subtitle: "Ultra HD";
+                            selected: root.selected-resolution == 4 && root.fps-value == 60 && root.bitrate-auto;
+                            clicked => {
+                                root.selected-resolution = 4;
+                                root.fps-value = 60;
+                                root.bitrate-auto = true;
+                                root.resolution-changed(4);
+                                root.fps-value-changed();
+                                root.bitrate-changed();
+                            }
+                        }
+                    }
+
+                    Rule { }
+
+                    VerticalLayout {
+                        spacing: 3px;
+
+                        FieldLabel { text: "Resolution"; }
+
+                        ComboBox {
+                            model: root.resolution-options;
+                            current-index <=> root.selected-resolution;
+                            height: 28px;
+                            selected(value) => {
+                                root.resolution-changed(root.selected-resolution);
+                            }
+                        }
+                    }
+
+                    if root.resolution-custom : GridLayout {
+                        spacing: 6px;
+
+                        VerticalLayout {
+                            row: 0;
+                            col: 0;
+                            spacing: 2px;
+                            horizontal-stretch: 1;
+                            FieldLabel { text: "Width"; }
+                            SpinBox {
+                                value <=> root.custom-width;
+                                minimum: 16;
+                                maximum: 8192;
+                                min-width: 0px;
+                                height: 28px;
+                                edited(value) => { root.custom-resolution-changed(); }
+                            }
+                        }
+
+                        VerticalLayout {
+                            row: 0;
+                            col: 1;
+                            spacing: 2px;
+                            horizontal-stretch: 1;
+                            FieldLabel { text: "Height"; }
+                            SpinBox {
+                                value <=> root.custom-height;
+                                minimum: 16;
+                                maximum: 8192;
+                                min-width: 0px;
+                                height: 28px;
+                                edited(value) => { root.custom-resolution-changed(); }
+                            }
+                        }
+                    }
+
+                    VerticalLayout {
+                        spacing: 3px;
+
+                        FieldLabel { text: "Frame rate (1–240 FPS)"; }
+
+                        HorizontalLayout {
+                            spacing: 6px;
+                            cross-axis-alignment: center;
+
+                            CompactSpin {
+                                value <=> root.fps-value;
+                                minimum: 1;
+                                maximum: 240;
+                                field-width: 60px;
+                                edited(v) => { root.fps-value-changed(); }
+                            }
+
+                            Segmented {
+                                horizontal-stretch: 1;
+
+                                Segment {
+                                    text: "30";
+                                    selected: root.fps-value == 30;
+                                    horizontal-stretch: 1;
+                                    clicked => { root.fps-value = 30; root.fps-value-changed(); }
                                 }
-
-                                if root.mic-permission-missing : HorizontalLayout {
-                                    spacing: 6px;
-                                    cross-axis-alignment: center;
-
-                                    Text {
-                                        text: "Microphone access is not granted.";
-                                        color: Theme.warning-text;
-                                        font-size: 10px;
-                                        wrap: word-wrap;
-                                        horizontal-stretch: 1;
-                                    }
-
-                                    AppButton {
-                                        text: "Allow";
-                                        width: 48px;
-                                        height: 24px;
-                                        text-size: 10px;
-                                        clicked => { root.grant-microphone(); }
-                                    }
+                                Segment {
+                                    text: "60";
+                                    selected: root.fps-value == 60;
+                                    horizontal-stretch: 1;
+                                    clicked => { root.fps-value = 60; root.fps-value-changed(); }
+                                }
+                                Segment {
+                                    text: "120";
+                                    selected: root.fps-value == 120;
+                                    horizontal-stretch: 1;
+                                    clicked => { root.fps-value = 120; root.fps-value-changed(); }
                                 }
                             }
                         }
                     }
-                }
 
-                HintText {
-                    text: "Audio is saved as separate AAC tracks in the MP4. Live mixes the enabled inputs into one AAC 48 kHz stereo track; the MP4 keeps full quality.";
-                }
-            }
-        }
+                    VerticalLayout {
+                        spacing: 3px;
 
-        // ===== Video =====
+                        FieldLabel { text: "Codec"; }
 
-        if !root.recording && root.tab == 2 : ScrollView {
-            vertical-stretch: 1;
-            VerticalLayout {
-                width: parent.width;
-                padding-left: 10px;
-                padding-right: 10px;
-                padding-top: 6px;
-                padding-bottom: 6px;
-                spacing: 8px;
-                alignment: start;
-
-                VerticalLayout {
-                    spacing: 4px;
-
-                    SectionLabel { text: "Picture"; }
-
-                    Panel {
-                        Body {
-                            spacing: 7px;
-
-                            VerticalLayout {
-                                spacing: 2px;
-                                FieldLabel { text: "Presets"; }
-                                Segmented {
-                                    Segment {
-                                        text: "720p30";
-                                        selected: root.selected-resolution == 1 && root.fps-value == 30;
-                                        horizontal-stretch: 1;
-                                        clicked => {
-                                            root.selected-resolution = 1;
-                                            root.fps-value = 30;
-                                            root.resolution-changed(1);
-                                            root.fps-value-changed();
-                                        }
-                                    }
-                                    Segment {
-                                        text: "1080p60";
-                                        selected: root.selected-resolution == 2 && root.fps-value == 60;
-                                        horizontal-stretch: 1;
-                                        clicked => {
-                                            root.selected-resolution = 2;
-                                            root.fps-value = 60;
-                                            root.resolution-changed(2);
-                                            root.fps-value-changed();
-                                        }
-                                    }
-                                    Segment {
-                                        text: "4K60";
-                                        selected: root.selected-resolution == 4 && root.fps-value == 60;
-                                        horizontal-stretch: 1;
-                                        clicked => {
-                                            root.selected-resolution = 4;
-                                            root.fps-value = 60;
-                                            root.resolution-changed(4);
-                                            root.fps-value-changed();
-                                        }
-                                    }
-                                }
-                            }
-
-                            VerticalLayout {
-                                spacing: 2px;
-                                FieldLabel { text: "Resolution"; }
-                                ComboBox {
-                                    model: root.resolution-options;
-                                    current-index <=> root.selected-resolution;
-                                    height: 28px;
-                                    selected(value) => {
-                                        root.resolution-changed(root.selected-resolution);
-                                    }
-                                }
-                            }
-
-                            if root.resolution-custom : HorizontalLayout {
-                                spacing: 6px;
-
-                                VerticalLayout {
-                                    spacing: 2px;
-                                    horizontal-stretch: 1;
-                                    FieldLabel { text: "Width"; }
-                                    SpinBox {
-                                        value <=> root.custom-width;
-                                        minimum: 16;
-                                        maximum: 8192;
-                                        min-width: 0px;
-                                        height: 28px;
-                                        edited(value) => { root.custom-resolution-changed(); }
-                                    }
-                                }
-
-                                VerticalLayout {
-                                    spacing: 2px;
-                                    horizontal-stretch: 1;
-                                    FieldLabel { text: "Height"; }
-                                    SpinBox {
-                                        value <=> root.custom-height;
-                                        minimum: 16;
-                                        maximum: 8192;
-                                        min-width: 0px;
-                                        height: 28px;
-                                        edited(value) => { root.custom-resolution-changed(); }
-                                    }
-                                }
-                            }
-
-                            VerticalLayout {
-                                spacing: 2px;
-                                FieldLabel { text: "Frame rate (1–240 FPS)" ; }
-                                HorizontalLayout {
-                                    spacing: 6px;
-                                    cross-axis-alignment: center;
-
-                                    CompactSpin {
-                                        value <=> root.fps-value;
-                                        minimum: 1;
-                                        maximum: 240;
-                                        field-width: 72px;
-                                        edited(v) => { root.fps-value-changed(); }
-                                    }
-
-                                    Segmented {
-                                        horizontal-stretch: 1;
-
-                                        Segment {
-                                            text: "30";
-                                            selected: root.fps-value == 30;
-                                            horizontal-stretch: 1;
-                                            clicked => { root.fps-value = 30; root.fps-value-changed(); }
-                                        }
-                                        Segment {
-                                            text: "60";
-                                            selected: root.fps-value == 60;
-                                            horizontal-stretch: 1;
-                                            clicked => { root.fps-value = 60; root.fps-value-changed(); }
-                                        }
-                                        Segment {
-                                            text: "120";
-                                            selected: root.fps-value == 120;
-                                            horizontal-stretch: 1;
-                                            clicked => { root.fps-value = 120; root.fps-value-changed(); }
-                                        }
-                                    }
-                                }
-                            }
-
-                            VerticalLayout {
-                                spacing: 2px;
-                                FieldLabel { text: "Codec"; }
-                                ComboBox {
-                                    model: root.codec-options;
-                                    current-index <=> root.selected-codec;
-                                    height: 28px;
-                                    selected(value) => {
-                                        root.codec-changed(root.selected-codec);
-                                    }
-                                }
+                        ComboBox {
+                            model: root.codec-options;
+                            current-index <=> root.selected-codec;
+                            height: 28px;
+                            selected(value) => {
+                                root.codec-changed(root.selected-codec);
                             }
                         }
+
+                        HintText {
+                            text: root.codec-detail;
+                        }
                     }
-                }
 
-                VerticalLayout {
-                    spacing: 4px;
+                    if root.codec-uses-bitrate : VerticalLayout {
+                        spacing: 8px;
 
-                    SectionLabel { text: "Encoding"; }
+                        Rule { }
 
-                    Panel {
+                        SectionLabel { text: "Bitrate"; }
+
                         ToggleRow {
                             title: "Automatic bitrate";
-                            hint: "Derived from resolution and frame rate.";
+                            hint: "Calculated from resolution and frame rate.";
                             checked: root.bitrate-auto;
                             toggled(value) => {
                                 root.bitrate-auto = value;
@@ -1432,1367 +1729,1189 @@ export component MainWindow inherits Window {
                             }
                         }
 
-                        if !root.bitrate-auto : VerticalLayout {
-                            RowDivider { }
+                        if !root.bitrate-auto : HorizontalLayout {
+                            spacing: 6px;
+                            cross-axis-alignment: center;
 
-                            Body {
-                                padding-top: 8px;
-                                padding-bottom: 8px;
-
-                                HorizontalLayout {
-                                    spacing: 6px;
-                                    cross-axis-alignment: center;
-
-                                    Text {
-                                        text: "Bitrate";
-                                        color: Theme.text;
-                                        font-size: 11.5px;
-                                        font-weight: 500;
-                                        vertical-alignment: center;
-                                        horizontal-stretch: 1;
-                                    }
-
-                                    CompactSpin {
-                                        value <=> root.bitrate-mbps;
-                                        minimum: 1;
-                                        maximum: 600;
-                                        field-width: 64px;
-                                        edited(v) => { root.bitrate-changed(); }
-                                    }
-
-                                    Text {
-                                        text: "Mbps";
-                                        color: Theme.text-muted;
-                                        font-size: 10px;
-                                        vertical-alignment: center;
-                                    }
-                                }
+                            Text {
+                                text: "Bitrate";
+                                color: Theme.text;
+                                font-size: 10.5px;
+                                font-weight: 500;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
                             }
-                        }
 
-                        RowDivider { }
+                            CompactSpin {
+                                value <=> root.bitrate-mbps;
+                                minimum: 1;
+                                maximum: 600;
+                                field-width: 58px;
+                                edited(v) => { root.bitrate-changed(); }
+                            }
 
-                        ToggleRow {
-                            title: "Prefer hardware encoder";
-                            hint: "Uses the hardware encoder when the codec supports it.";
-                            checked: root.hardware-preferred;
-                            toggled(value) => {
-                                root.hardware-preferred = value;
-                                root.hardware-changed(value);
+                            Text {
+                                text: "Mbps";
+                                color: Theme.text-muted;
+                                font-size: 9px;
+                                vertical-alignment: center;
                             }
                         }
                     }
                 }
-
-                HintText {
-                    text: "Open Guard to keep other apps smooth. Frame Guard lowers the capture rate only when the CPU or GPU stays busy.";
-                }
             }
-        }
 
-        // ===== Output =====
-
-        if !root.recording && root.tab == 3 : ScrollView {
-            vertical-stretch: 1;
-            VerticalLayout {
+            // ===== Stream =====
+            if !root.recording && root.tab == 3 : ScrollView {
                 width: parent.width;
-                padding-left: 10px;
-                padding-right: 10px;
-                padding-top: 6px;
-                padding-bottom: 6px;
-                spacing: 8px;
-                alignment: start;
+                height: parent.height;
 
                 VerticalLayout {
-                    spacing: 4px;
+                    width: parent.width;
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    padding-top: 10px;
+                    padding-bottom: 10px;
+                    spacing: 9px;
+                    alignment: start;
 
-                    SectionLabel { text: "Recording file"; }
+                    Text {
+                        text: "Stream";
+                        color: Theme.text;
+                        font-size: 16px;
+                        font-weight: 700;
+                    }
 
-                    Panel {
-                        Body {
-                            spacing: 7px;
+                    ToggleRow {
+                        title: "Broadcast while recording";
+                        hint: "Publishes H.264 video and mixed AAC audio to an RTMP or RTMPS server while the recording is saved.";
+                        checked: root.live-enabled;
+                        toggled(value) => {
+                            root.live-enabled = value;
+                            root.live-settings-changed();
+                        }
+                    }
 
-                            VerticalLayout {
-                                spacing: 2px;
+                    if root.live-enabled : VerticalLayout {
+                        spacing: 9px;
 
-                                HorizontalLayout {
-                                    spacing: 4px;
-                                    cross-axis-alignment: center;
+                        VerticalLayout {
+                            spacing: 3px;
 
-                                    FieldLabel {
-                                        text: "Save to folder";
-                                        horizontal-stretch: 1;
-                                        vertical-alignment: center;
-                                    }
+                            FieldLabel { text: "Quality preset"; }
 
-                                    TextButton {
-                                        text: "Open folder";
-                                        width: 70px;
-                                        height: 20px;
-                                        clicked => { root.open-folder(); }
-                                    }
-                                }
-
-                                LineEdit {
-                                    text <=> root.output-directory;
-                                    height: 28px;
-                                    min-width: 0px;
-                                }
+                            ComboBox {
+                                model: root.live-preset-options;
+                                current-index <=> root.live-preset-index;
+                                height: 28px;
+                                selected(value) => { root.live-settings-changed(); }
                             }
 
-                            VerticalLayout {
-                                spacing: 2px;
-                                FieldLabel { text: "File name template"; }
-                                LineEdit {
-                                    text <=> root.filename-template;
-                                    height: 28px;
-                                    min-width: 0px;
-                                }
+                            if root.live-preset-detail != "" : HintText {
+                                text: root.live-preset-detail;
                             }
+                        }
+
+                        VerticalLayout {
+                            spacing: 3px;
+
+                            FieldLabel { text: "Server address"; }
+
+                            LineEdit {
+                                text <=> root.live-server-url;
+                                placeholder-text: "rtmps://ingest.example.com/live";
+                                height: 28px;
+                                min-width: 0px;
+                                edited(text) => { root.live-settings-changed(); }
+                            }
+                        }
+
+                        VerticalLayout {
+                            spacing: 3px;
+
+                            FieldLabel { text: "Stream key"; }
 
                             HorizontalLayout {
-                                spacing: 6px;
-                                cross-axis-alignment: center;
+                                spacing: 5px;
 
-                                Text {
-                                    text: "Auto-stop after";
-                                    color: Theme.text;
-                                    font-size: 11.5px;
-                                    font-weight: 500;
-                                    vertical-alignment: center;
+                                LineEdit {
                                     horizontal-stretch: 1;
+                                    height: 28px;
+                                    min-width: 0px;
+                                    text <=> root.live-stream-key;
+                                    input-type: root.live-key-visible ? InputType.text : InputType.password;
+                                    placeholder-text: "Saved in macOS Keychain";
                                 }
 
-                                CompactSpin {
-                                    value <=> root.auto-stop-minutes;
-                                    minimum: 0;
-                                    maximum: 480;
-                                    field-width: 62px;
-                                    edited(v) => { root.settings-changed(); }
-                                }
-
-                                Text {
-                                    text: root.auto-stop-minutes == 0 ? "min (off)" : "min";
-                                    color: Theme.text-muted;
-                                    font-size: 10px;
-                                    vertical-alignment: center;
+                                ActionButton {
+                                    text: root.live-key-visible ? "Hide" : "Show";
+                                    width: 46px;
+                                    height: 28px;
+                                    font-size: 9.5px;
+                                    radius: 7px;
+                                    clicked => { root.live-key-visible = !root.live-key-visible; }
                                 }
                             }
 
                             HintText {
-                                text: "Tokens: {source}, {app}, {window}, {display}, {date}, {time}, {codec}. Existing files are never overwritten.";
+                                text: "The key is saved to the Keychain when recording starts. Leave it blank to reuse the saved key.";
                             }
-                        }
-                    }
-                }
-
-                if root.last-saved : Rectangle {
-                    background: Theme.success-bg;
-                    border-radius: 8px;
-                    border-width: 1px;
-                    border-color: Theme.success-border;
-
-                    VerticalLayout {
-                        padding-left: 8px;
-                        padding-right: 8px;
-                        padding-top: 7px;
-                        padding-bottom: 7px;
-                        spacing: 4px;
-
-                        HorizontalLayout {
-                            spacing: 4px;
-                            cross-axis-alignment: center;
-
-                            Text {
-                                text: root.last-file;
-                                color: Theme.success-text;
-                                font-size: 11px;
-                                font-weight: 600;
-                                overflow: elide;
-                                horizontal-stretch: 1;
-                            }
-
-                            TextButton {
-                                text: "Copy path";
-                                width: 58px;
-                                height: 20px;
-                                clicked => { root.copy-last-path(); }
-                            }
-                        }
-
-                        Text {
-                            text: root.last-summary;
-                            color: Theme.text-secondary;
-                            font-size: 10px;
-                            wrap: word-wrap;
                         }
 
                         HorizontalLayout {
                             spacing: 5px;
-                            padding-top: 1px;
 
-                            AppButton {
-                                text: "Open video";
-                                height: 24px;
-                                text-size: 10px;
+                            ActionButton {
+                                text: root.live-test-busy ? "Checking…" : "Test server";
                                 horizontal-stretch: 1;
-                                clicked => { root.open-last-recording(); }
+                                height: 26px;
+                                font-size: 9.5px;
+                                radius: 7px;
+                                enabled: !root.live-test-busy && root.live-server-url != "";
+                                clicked => { root.live-test-requested(); }
                             }
-                            AppButton {
-                                text: "Show in Finder";
-                                height: 24px;
-                                text-size: 10px;
-                                horizontal-stretch: 1;
-                                clicked => { root.reveal-last-recording(); }
+
+                            ActionButton {
+                                text: "Forget key";
+                                width: 74px;
+                                height: 26px;
+                                font-size: 9.5px;
+                                radius: 7px;
+                                clicked => { root.live-forget-key-requested(); }
                             }
                         }
-                    }
-                }
 
-                VerticalLayout {
-                    spacing: 4px;
+                        if root.live-test-text != "" : Text {
+                            text: root.live-test-text;
+                            color: root.live-test-ok ? Theme.ok-ink : Theme.text-muted;
+                            font-size: 9px;
+                            wrap: word-wrap;
+                        }
 
-                    SectionLabel { text: "Live streaming"; }
+                        if root.live-key-note != "" : Text {
+                            text: root.live-key-note;
+                            color: Theme.ok-ink;
+                            font-size: 9px;
+                            wrap: word-wrap;
+                        }
 
-                    Panel {
+                        Rule { }
+
+                        SectionLabel { text: "Live format"; }
+
+                        if root.live-preset-index == 4 : VerticalLayout {
+                            spacing: 3px;
+
+                            FieldLabel { text: "Live size"; }
+
+                            ComboBox {
+                                model: root.live-resolution-options;
+                                current-index <=> root.live-resolution-index;
+                                height: 28px;
+                                selected(value) => { root.live-settings-changed(); }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 6px;
+                            cross-axis-alignment: center;
+
+                            Text {
+                                text: "Frame-rate cap";
+                                color: Theme.text;
+                                font-size: 10.5px;
+                                font-weight: 500;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                            }
+
+                            CompactSpin {
+                                value <=> root.live-fps;
+                                minimum: 15;
+                                maximum: 60;
+                                field-width: 54px;
+                                edited(v) => { root.live-settings-changed(); }
+                            }
+
+                            Text {
+                                text: "FPS";
+                                color: Theme.text-muted;
+                                font-size: 9px;
+                                vertical-alignment: center;
+                            }
+                        }
+
                         ToggleRow {
-                            title: "Broadcast while recording";
-                            hint: "Publishes H.264 video and mixed AAC audio over RTMP or RTMPS while the MP4 is saved locally. Live uses its own smaller encoder, so the MP4 keeps your recording settings.";
-                            checked: root.live-enabled;
+                            title: "Automatic live video bitrate";
+                            hint: "Uses the preset rate, or picks a safe rate for the live size.";
+                            checked: root.live-bitrate-auto;
                             toggled(value) => {
-                                root.live-enabled = value;
+                                root.live-bitrate-auto = value;
                                 root.live-settings-changed();
                             }
                         }
 
-                        if root.live-enabled : VerticalLayout {
-                            RowDivider { }
-
-                            Body {
-                                spacing: 8px;
-
-                                VerticalLayout {
-                                    spacing: 2px;
-
-                                    FieldLabel { text: "Live quality preset"; }
-                                    ComboBox {
-                                        model: root.live-preset-options;
-                                        current-index <=> root.live-preset-index;
-                                        height: 28px;
-                                        selected(value) => { root.live-settings-changed(); }
-                                    }
-
-                                    if root.live-preset-detail != "" : Text {
-                                        text: root.live-preset-detail;
-                                        color: Theme.text-muted;
-                                        font-size: 10px;
-                                        wrap: word-wrap;
-                                    }
-                                }
-
-                                VerticalLayout {
-                                    spacing: 2px;
-
-                                    FieldLabel { text: "Server address (without stream key)" ; }
-                                    LineEdit {
-                                        text <=> root.live-server-url;
-                                        placeholder-text: "rtmps://ingest.example.com/live";
-                                        height: 28px;
-                                        min-width: 0px;
-                                        edited(text) => { root.live-settings-changed(); }
-                                    }
-                                }
-
-                                VerticalLayout {
-                                    spacing: 2px;
-
-                                    FieldLabel { text: "Stream key"; }
-                                    HorizontalLayout {
-                                        spacing: 5px;
-
-                                        LineEdit {
-                                            horizontal-stretch: 1;
-                                            height: 28px;
-                                            min-width: 0px;
-                                            text <=> root.live-stream-key;
-                                            input-type: root.live-key-visible ? InputType.text : InputType.password;
-                                            placeholder-text: "Saved in macOS Keychain";
-                                        }
-
-                                        AppButton {
-                                            text: root.live-key-visible ? "Hide" : "Show";
-                                            width: 46px;
-                                            height: 28px;
-                                            text-size: 10px;
-                                            clicked => { root.live-key-visible = !root.live-key-visible; }
-                                        }
-                                    }
-
-                                    Text {
-                                        text: "Saved to the Keychain when recording starts. Leave blank to reuse the saved key.";
-                                        color: Theme.text-muted;
-                                        font-size: 10px;
-                                        wrap: word-wrap;
-                                    }
-                                }
-
-                                HorizontalLayout {
-                                    spacing: 5px;
-
-                                    AppButton {
-                                        text: root.live-test-busy ? "Checking..." : "Test server";
-                                        width: 80px;
-                                        height: 25px;
-                                        text-size: 10px;
-                                        enabled: !root.live-test-busy && root.live-server-url != "";
-                                        clicked => { root.live-test-requested(); }
-                                    }
-
-                                    AppButton {
-                                        text: "Forget saved key";
-                                        width: 104px;
-                                        height: 25px;
-                                        text-size: 10px;
-                                        clicked => { root.live-forget-key-requested(); }
-                                    }
-                                }
-
-                                if root.live-test-text != "" : Text {
-                                    text: root.live-test-text;
-                                    color: root.live-test-ok ? Theme.success-text : Theme.text-muted;
-                                    font-size: 10px;
-                                    wrap: word-wrap;
-                                }
-
-                                if root.live-key-note != "" : Text {
-                                    text: root.live-key-note;
-                                    color: Theme.success-text;
-                                    font-size: 10px;
-                                    wrap: word-wrap;
-                                }
-
-                                Rectangle {
-                                    height: 1px;
-                                    background: Theme.border;
-                                }
-
-                                if root.live-preset-index == 4 : VerticalLayout {
-                                    spacing: 8px;
-
-                                    VerticalLayout {
-                                        spacing: 2px;
-
-                                        FieldLabel { text: "Live size"; }
-                                        ComboBox {
-                                            model: root.live-resolution-options;
-                                            current-index <=> root.live-resolution-index;
-                                            height: 28px;
-                                            selected(value) => { root.live-settings-changed(); }
-                                        }
-                                    }
-
-                                    HorizontalLayout {
-                                        spacing: 6px;
-                                        cross-axis-alignment: center;
-
-                                        Text {
-                                            text: "Live frame rate cap";
-                                            color: Theme.text;
-                                            font-size: 11.5px;
-                                            font-weight: 500;
-                                            vertical-alignment: center;
-                                            horizontal-stretch: 1;
-                                        }
-
-                                        CompactSpin {
-                                            value <=> root.live-fps;
-                                            minimum: 15;
-                                            maximum: 60;
-                                            field-width: 62px;
-                                            edited(v) => { root.live-settings-changed(); }
-                                        }
-
-                                        Text {
-                                            text: "FPS";
-                                            color: Theme.text-muted;
-                                            font-size: 10px;
-                                            vertical-alignment: center;
-                                        }
-                                    }
-                                }
-
-                                ToggleRow {
-                                    flush: true;
-                                    title: "Automatic live video bitrate";
-                                    hint: "Uses the preset rate, or computes a safe rate for the live size.";
-                                    checked: root.live-bitrate-auto;
-                                    toggled(value) => {
-                                        root.live-bitrate-auto = value;
-                                        root.live-settings-changed();
-                                    }
-                                }
-
-                                if !root.live-bitrate-auto : HorizontalLayout {
-                                    spacing: 6px;
-                                    cross-axis-alignment: center;
-
-                                    Text {
-                                        text: "Live video bitrate";
-                                        color: Theme.text;
-                                        font-size: 11.5px;
-                                        font-weight: 500;
-                                        vertical-alignment: center;
-                                        horizontal-stretch: 1;
-                                    }
-
-                                    CompactSpin {
-                                        value <=> root.live-bitrate-mbps;
-                                        minimum: 1;
-                                        maximum: 200;
-                                        field-width: 62px;
-                                        edited(v) => { root.live-settings-changed(); }
-                                    }
-
-                                    Text {
-                                        text: "Mbps";
-                                        color: Theme.text-muted;
-                                        font-size: 10px;
-                                        vertical-alignment: center;
-                                    }
-                                }
-
-                                HorizontalLayout {
-                                    spacing: 6px;
-                                    cross-axis-alignment: center;
-
-                                    Text {
-                                        text: "Live audio bitrate";
-                                        color: Theme.text;
-                                        font-size: 11.5px;
-                                        font-weight: 500;
-                                        vertical-alignment: center;
-                                        horizontal-stretch: 1;
-                                    }
-
-                                    CompactSpin {
-                                        value <=> root.live-audio-bitrate-kbps;
-                                        minimum: 32;
-                                        maximum: 320;
-                                        field-width: 62px;
-                                        edited(v) => { root.live-settings-changed(); }
-                                    }
-
-                                    Text {
-                                        text: "kbps";
-                                        color: Theme.text-muted;
-                                        font-size: 10px;
-                                        vertical-alignment: center;
-                                    }
-                                }
-
-                                HorizontalLayout {
-                                    spacing: 6px;
-                                    cross-axis-alignment: center;
-
-                                    Text {
-                                        text: "Keyframe every";
-                                        color: Theme.text;
-                                        font-size: 11.5px;
-                                        font-weight: 500;
-                                        vertical-alignment: center;
-                                        horizontal-stretch: 1;
-                                    }
-
-                                    CompactSpin {
-                                        value <=> root.live-keyframe-seconds;
-                                        minimum: 1;
-                                        maximum: 10;
-                                        field-width: 62px;
-                                        edited(v) => { root.live-settings-changed(); }
-                                    }
-
-                                    Text {
-                                        text: "s";
-                                        color: Theme.text-muted;
-                                        font-size: 10px;
-                                        vertical-alignment: center;
-                                    }
-                                }
-
-                                Rectangle {
-                                    height: 1px;
-                                    background: Theme.border;
-                                }
-
-                                ToggleRow {
-                                    flush: true;
-                                    title: "Adaptive stream quality";
-                                    hint: "Lowers live video bitrate when the network falls behind, and the live frame-rate cap when the CPU or GPU is busy, then recovers. The MP4 is not changed.";
-                                    checked: root.live-adaptive-bitrate;
-                                    toggled(value) => {
-                                        root.live-adaptive-bitrate = value;
-                                        root.live-settings-changed();
-                                    }
-                                }
-
-                                ToggleRow {
-                                    flush: true;
-                                    title: "Reconnect if the stream drops";
-                                    hint: "Retry with increasing delays, up to 8 attempts, with a short wait after a live session so the service can release the old stream.";
-                                    checked: root.live-reconnect;
-                                    toggled(value) => {
-                                        root.live-reconnect = value;
-                                        root.live-settings-changed();
-                                    }
-                                }
-
-                                if root.live-preflight-text != "" : Rectangle {
-                                    background: Theme.surface-hover;
-                                    border-radius: 6px;
-                                    border-width: 1px;
-                                    border-color: Theme.border;
-
-                                    HorizontalLayout {
-                                        padding-left: 8px;
-                                        padding-right: 8px;
-                                        padding-top: 6px;
-                                        padding-bottom: 6px;
-
-                                        Text {
-                                            text: root.live-preflight-text;
-                                            color: Theme.text-secondary;
-                                            font-size: 10px;
-                                            wrap: word-wrap;
-                                            horizontal-stretch: 1;
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        if !root.live-enabled : VerticalLayout {
-                            Body {
-                                padding-top: 0px;
-                                padding-bottom: 9px;
-                                spacing: 0px;
-
-                                Text {
-                                    text: "Live streaming is off. Recording stays on this Mac.";
-                                    color: Theme.text-muted;
-                                    font-size: 10px;
-                                    wrap: word-wrap;
-                                }
-                            }
-                        }
-                    }
-                }
-
-                if root.live-status-text != "" : VerticalLayout {
-                    spacing: 4px;
-
-                    SectionLabel { text: "Stream status"; }
-
-                    Panel {
-                        HorizontalLayout {
-                            padding-left: 10px;
-                            padding-right: 10px;
-                            padding-top: 8px;
-                            padding-bottom: 8px;
-                            spacing: 7px;
-
-                            Rectangle {
-                                width: 6px;
-                                height: 6px;
-                                border-radius: 3px;
-                                y: 4px;
-                                background: root.live-active ? Theme.green : Theme.text-faint;
-                            }
+                        if !root.live-bitrate-auto : HorizontalLayout {
+                            spacing: 6px;
+                            cross-axis-alignment: center;
 
                             Text {
-                                text: root.live-status-text;
-                                color: Theme.text-secondary;
-                                font-size: 10px;
-                                wrap: word-wrap;
+                                text: "Live video bitrate";
+                                color: Theme.text;
+                                font-size: 10.5px;
+                                font-weight: 500;
+                                vertical-alignment: center;
                                 horizontal-stretch: 1;
                             }
-                        }
-                    }
-                }
 
-                HintText {
-                    text: "MP4 files stay in the folder above. Live broadcasting sends video and audio only to the server you enter.";
-                }
-            }
-        }
+                            CompactSpin {
+                                value <=> root.live-bitrate-mbps;
+                                minimum: 1;
+                                maximum: 200;
+                                field-width: 52px;
+                                edited(v) => { root.live-settings-changed(); }
+                            }
 
-        // ===== Guard =====
-
-        if !root.recording && root.tab == 4 : ScrollView {
-            vertical-stretch: 1;
-            VerticalLayout {
-                width: parent.width;
-                padding-left: 10px;
-                padding-right: 10px;
-                padding-top: 6px;
-                padding-bottom: 6px;
-                spacing: 8px;
-                alignment: start;
-
-                VerticalLayout {
-                    spacing: 4px;
-
-                    SectionLabel { text: "Frame Guard"; }
-
-                    Panel {
-                        ToggleRow {
-                            title: "Yield frames under load";
-                            hint: "Lowers Legend's capture rate when CPU or GPU load stays high, the Mac runs hot, or Low Power Mode is on. Restores it after 6 s of calm. The MP4 timeline stays intact.";
-                            checked: root.guard-enabled;
-                            toggled(value) => {
-                                root.guard-enabled = value;
-                                root.performance-changed();
+                            Text {
+                                text: "Mbps";
+                                color: Theme.text-muted;
+                                font-size: 9px;
+                                vertical-alignment: center;
                             }
                         }
 
-                        RowDivider { }
-
-                        Body {
+                        HorizontalLayout {
                             spacing: 6px;
+                            cross-axis-alignment: center;
 
-                            FieldLabel { text: "Capture profile"; }
+                            Text {
+                                text: "Live audio bitrate";
+                                color: Theme.text;
+                                font-size: 10.5px;
+                                font-weight: 500;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                            }
 
-                            Segmented {
-                                Segment {
-                                    text: "Balanced";
-                                    selected: !root.low-impact;
+                            CompactSpin {
+                                value <=> root.live-audio-bitrate-kbps;
+                                minimum: 32;
+                                maximum: 320;
+                                field-width: 54px;
+                                edited(v) => { root.live-settings-changed(); }
+                            }
+
+                            Text {
+                                text: "kbps";
+                                color: Theme.text-muted;
+                                font-size: 9px;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 6px;
+                            cross-axis-alignment: center;
+
+                            Text {
+                                text: "Keyframe interval";
+                                color: Theme.text;
+                                font-size: 10.5px;
+                                font-weight: 500;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                            }
+
+                            CompactSpin {
+                                value <=> root.live-keyframe-seconds;
+                                minimum: 1;
+                                maximum: 10;
+                                field-width: 46px;
+                                edited(v) => { root.live-settings-changed(); }
+                            }
+
+                            Text {
+                                text: "s";
+                                color: Theme.text-muted;
+                                font-size: 9px;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        ToggleRow {
+                            title: "Adaptive bitrate and load balancing";
+                            hint: "Lowers live video bitrate or FPS when the network or Mac falls behind. The recording is not changed.";
+                            checked: root.live-adaptive-bitrate;
+                            toggled(value) => {
+                                root.live-adaptive-bitrate = value;
+                                root.live-settings-changed();
+                            }
+                        }
+
+                        ToggleRow {
+                            title: "Reconnect if the stream drops";
+                            hint: "Uses backoff and retries; the recording keeps going if the stream fails.";
+                            checked: root.live-reconnect;
+                            toggled(value) => {
+                                root.live-reconnect = value;
+                                root.live-settings-changed();
+                            }
+                        }
+
+                        if root.live-status-text != "" : Text {
+                            text: root.live-status-text;
+                            color: Theme.accent-ink;
+                            font-size: 9px;
+                            wrap: word-wrap;
+                        }
+
+                        if root.live-preflight-text != "" : HintText {
+                            text: root.live-preflight-text;
+                        }
+                    }
+
+                    if !root.live-enabled : VerticalLayout {
+                        spacing: 6px;
+
+                        HintText {
+                            text: "Streaming is off. Recordings stay on this Mac.";
+                        }
+
+                        HintText {
+                            text: "When enabled, the stream key is stored in the macOS Keychain and never in the profile file.";
+                        }
+                    }
+                }
+            }
+
+            // ===== Output =====
+            if !root.recording && root.tab == 4 : ScrollView {
+                width: parent.width;
+                height: parent.height;
+
+                VerticalLayout {
+                    width: parent.width;
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    padding-top: 10px;
+                    padding-bottom: 10px;
+                    spacing: 9px;
+                    alignment: start;
+
+                    HorizontalLayout {
+                        spacing: 6px;
+                        cross-axis-alignment: center;
+
+                        Text {
+                            text: "Output";
+                            color: Theme.text;
+                            font-size: 16px;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
+
+                        TextButton {
+                            text: "Open folder";
+                            width: 66px;
+                            clicked => { root.open-folder(); }
+                        }
+                    }
+
+                    VerticalLayout {
+                        spacing: 3px;
+
+                        FieldLabel { text: "Save folder"; }
+
+                        LineEdit {
+                            text <=> root.output-directory;
+                            height: 28px;
+                            min-width: 0px;
+                        }
+                    }
+
+                    VerticalLayout {
+                        spacing: 3px;
+
+                        FieldLabel { text: "File name"; }
+
+                        LineEdit {
+                            text <=> root.filename-template;
+                            height: 28px;
+                            min-width: 0px;
+                        }
+                    }
+
+                    HintText {
+                        text: "Tokens: {source}, {app}, {window}, {display}, {date}, {time}, {codec}. Existing files are never overwritten.";
+                    }
+
+                    HorizontalLayout {
+                        spacing: 6px;
+                        cross-axis-alignment: center;
+
+                        Text {
+                            text: "Auto-stop";
+                            color: Theme.text;
+                            font-size: 10.5px;
+                            font-weight: 500;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
+
+                        CompactSpin {
+                            value <=> root.auto-stop-minutes;
+                            minimum: 0;
+                            maximum: 480;
+                            field-width: 54px;
+                            edited(v) => { root.settings-changed(); }
+                        }
+
+                        Text {
+                            text: root.auto-stop-minutes == 0 ? "off" : "min";
+                            color: Theme.text-muted;
+                            font-size: 9px;
+                            width: 22px;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    if root.last-saved : Rectangle {
+                        background: Theme.well;
+                        border-radius: 8px;
+
+                        VerticalLayout {
+                            padding-left: 9px;
+                            padding-right: 9px;
+                            padding-top: 8px;
+                            padding-bottom: 8px;
+                            spacing: 5px;
+
+                            HorizontalLayout {
+                                spacing: 4px;
+                                cross-axis-alignment: center;
+
+                                Text {
+                                    text: root.last-file;
+                                    color: Theme.accent-ink;
+                                    font-size: 10.5px;
+                                    font-weight: 700;
+                                    overflow: elide;
                                     horizontal-stretch: 1;
-                                    clicked => {
-                                        if root.low-impact {
-                                            root.low-impact = false;
-                                            root.performance-changed();
-                                        }
-                                    }
                                 }
-                                Segment {
-                                    text: "Low impact";
-                                    selected: root.low-impact;
-                                    horizontal-stretch: 1;
-                                    clicked => {
-                                        if !root.low-impact {
-                                            root.low-impact = true;
-                                            root.performance-changed();
-                                        }
-                                    }
+
+                                TextButton {
+                                    text: "Copy path";
+                                    width: 58px;
+                                    clicked => { root.copy-last-path(); }
                                 }
                             }
 
                             Text {
-                                text: root.performance-detail;
-                                color: Theme.text-muted;
-                                font-size: 10px;
+                                text: root.last-summary;
+                                color: Theme.text-secondary;
+                                font-size: 9px;
                                 wrap: word-wrap;
+                            }
+
+                            HorizontalLayout {
+                                spacing: 6px;
+                                padding-top: 1px;
+
+                                ActionButton {
+                                    text: "Open video";
+                                    height: 26px;
+                                    font-size: 9.5px;
+                                    radius: 7px;
+                                    horizontal-stretch: 1;
+                                    clicked => { root.open-last-recording(); }
+                                }
+
+                                ActionButton {
+                                    text: "Show in Finder";
+                                    height: 26px;
+                                    font-size: 9.5px;
+                                    radius: 7px;
+                                    horizontal-stretch: 1;
+                                    clicked => { root.reveal-last-recording(); }
+                                }
                             }
                         }
                     }
+
+                    Rule { }
+
+                    SectionLabel { text: "Recent recordings"; }
+
+                    if root.recent-options.length == 0 : HintText {
+                        text: "No recordings in this folder yet.";
+                    }
+
+                    if root.recent-options.length > 0 : VerticalLayout {
+                        spacing: 0px;
+
+                        for item[index] in root.recent-options : ListRow {
+                            text: item;
+                            clicked => { root.open-recent(index); }
+                        }
+
+                        HintText {
+                            text: "Select a file to open it in the default app.";
+                        }
+                    }
                 }
+            }
+
+            // ===== Guard =====
+            if !root.recording && root.tab == 5 : ScrollView {
+                width: parent.width;
+                height: parent.height;
 
                 VerticalLayout {
-                    spacing: 4px;
+                    width: parent.width;
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    padding-top: 10px;
+                    padding-bottom: 10px;
+                    spacing: 9px;
+                    alignment: start;
+
+                    Text {
+                        text: "Guard";
+                        color: Theme.text;
+                        font-size: 16px;
+                        font-weight: 700;
+                    }
+
+                    ToggleRow {
+                        title: "Yield frames under load";
+                        hint: "Lowers the capture rate when CPU or GPU load stays high, the Mac runs hot, or Low Power Mode is on. Restores it after 6 s of calm.";
+                        checked: root.guard-enabled;
+                        toggled(value) => {
+                            root.guard-enabled = value;
+                            root.performance-changed();
+                        }
+                    }
+
+                    Rule { }
+
+                    VerticalLayout {
+                        spacing: 4px;
+
+                        FieldLabel { text: "Capture profile"; }
+
+                        Segmented {
+                            Segment {
+                                text: "Balanced";
+                                horizontal-stretch: 1;
+                                selected: !root.low-impact;
+                                clicked => {
+                                    root.low-impact = false;
+                                    root.performance-changed();
+                                }
+                            }
+                            Segment {
+                                text: "Low impact";
+                                horizontal-stretch: 1;
+                                selected: root.low-impact;
+                                clicked => {
+                                    root.low-impact = true;
+                                    root.performance-changed();
+                                }
+                            }
+                        }
+
+                        HintText {
+                            text: root.performance-detail;
+                        }
+                    }
+
+                    Rule { }
 
                     SectionLabel { text: "System now"; }
 
-                    GridLayout {
-                        spacing: 6px;
+                    MetricSheet {
+                        horizontal-stretch: 1;
 
-                        Panel {
-                            row: 0;
-                            col: 0;
-                            horizontal-stretch: 1;
+                        GridLayout {
+                            padding: 1px;
+                            spacing: 1px;
 
                             Gauge {
-                                label: "CPU";
+                                row: 0;
+                                col: 0;
                                 value: root.cpu-text;
+                                label: "CPU";
                                 level: root.cpu-level;
                             }
-                        }
-
-                        Panel {
-                            row: 0;
-                            col: 1;
-                            horizontal-stretch: 1;
-
                             Gauge {
-                                label: "GPU";
+                                row: 0;
+                                col: 1;
                                 value: root.gpu-text;
+                                label: "GPU";
                                 level: root.gpu-level;
                             }
-                        }
-
-                        Panel {
-                            row: 1;
-                            col: 0;
-                            horizontal-stretch: 1;
-
                             Gauge {
-                                label: "Memory";
+                                row: 1;
+                                col: 0;
                                 value: root.memory-text;
+                                label: "Memory";
                                 level: root.memory-level;
                             }
-                        }
-
-                        Panel {
-                            row: 1;
-                            col: 1;
-                            horizontal-stretch: 1;
-
                             Gauge {
-                                label: "Thermal";
+                                row: 1;
+                                col: 1;
                                 value: root.thermal-text;
+                                label: "Thermal";
                                 level: root.thermal-level;
                                 warn: root.thermal-warn;
                             }
                         }
                     }
 
-                    if root.system-status-text != "" : Text {
+                    if root.system-status-text != "" : HintText {
                         text: root.system-status-text;
-                        color: Theme.text-muted;
-                        font-size: 10px;
-                        wrap: word-wrap;
                     }
-                }
 
-                VerticalLayout {
-                    spacing: 4px;
-
-                    SectionLabel { text: "How it works" ; }
-
-                    Panel {
-                        Body {
-                            spacing: 5px;
-
-                            Bullet { text: "Live first: adaptive bitrate and the live FPS cap drop under load, on utility-priority queues."; }
-                            Bullet { text: "Then Frame Guard steps the capture rate down by 25% at a time, never below one third of your FPS (5 FPS minimum)."; }
-                            Bullet { text: "Low impact also records only changed frames, uses lower-priority queues, and keeps a short capture queue."; }
-                        }
+                    HintText {
+                        text: "Frame Guard changes only the capture frame-rate cap. The recording timeline stays intact.";
                     }
-                }
-
-                HintText {
-                    text: "Readings stay on this Mac. ⌥⌘R start or stop · ⌥⌘P pause or resume.";
                 }
             }
-        }
 
-        // ===== Settings & About =====
-
-        if !root.recording && root.tab == 5 : ScrollView {
-            vertical-stretch: 1;
-            VerticalLayout {
+            // ===== System =====
+            if !root.recording && root.tab == 6 : ScrollView {
                 width: parent.width;
-                padding-left: 10px;
-                padding-right: 10px;
-                padding-top: 6px;
-                padding-bottom: 6px;
-                spacing: 8px;
-                alignment: start;
+                height: parent.height;
 
-                HorizontalLayout {
-                    spacing: 8px;
-                    cross-axis-alignment: center;
+                VerticalLayout {
+                    width: parent.width;
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    padding-top: 10px;
+                    padding-bottom: 10px;
+                    spacing: 9px;
+                    alignment: start;
 
                     Text {
-                        text: "Settings";
+                        text: "System";
                         color: Theme.text;
-                        font-size: 15px;
+                        font-size: 16px;
+                        font-weight: 700;
+                    }
+
+                    SectionLabel { text: "App"; }
+
+                    ToggleRow {
+                        title: "Keep Legend on top";
+                        hint: "Float this window above other windows.";
+                        checked: root.pinned;
+                        toggled(value) => {
+                            root.pinned = value;
+                            root.settings-changed();
+                        }
+                    }
+
+                    Rule { }
+
+                    ToggleRow {
+                        title: "Show floating HUD";
+                        hint: "Show the recorder bar while recording.";
+                        checked: root.show-hud;
+                        toggled(value) => {
+                            root.show-hud = value;
+                            root.settings-changed();
+                        }
+                    }
+
+                    Rule { }
+
+                    ToggleRow {
+                        title: "Hide HUD from recordings";
+                        hint: "Keep the recorder bar out of captured video.";
+                        checked: root.hide-hud;
+                        toggled(value) => {
+                            root.hide-hud = value;
+                            root.settings-changed();
+                        }
+                    }
+
+                    Rule { }
+
+                    ToggleRow {
+                        title: "Open video when finished";
+                        hint: "Play the finished file in the default app.";
+                        checked: root.open-video-on-finish;
+                        toggled(value) => {
+                            root.open-video-on-finish = value;
+                            root.settings-changed();
+                        }
+                    }
+
+                    Rule { }
+
+                    ToggleRow {
+                        title: "Show in Finder";
+                        hint: "Reveal the finished file in its folder.";
+                        checked: root.reveal-in-finder-on-finish;
+                        toggled(value) => {
+                            root.reveal-in-finder-on-finish = value;
+                            root.settings-changed();
+                        }
+                    }
+
+                    Rule { }
+
+                    SectionLabel { text: "Permissions"; }
+
+                    Text {
+                        text: root.permission-granted ? "Screen Recording is on." : "Screen Recording is off.";
+                        color: root.permission-granted ? Theme.ok-ink : Theme.amber-ink;
+                        font-size: 10px;
                         font-weight: 600;
-                        vertical-alignment: center;
-                        horizontal-stretch: 1;
                     }
 
-                    TextButton {
-                        text: "Done";
-                        width: 48px;
-                        height: 24px;
-                        clicked => { root.tab = 0; }
+                    if !root.permission-granted : ActionButton {
+                        text: "Open Screen Recording settings";
+                        height: 26px;
+                        font-size: 9.5px;
+                        radius: 7px;
+                        clicked => { root.grant-permission(); }
                     }
-                }
 
-                VerticalLayout {
-                    spacing: 4px;
+                    if !root.permission-granted : HorizontalLayout {
+                        spacing: 5px;
 
-                    SectionLabel { text: "General"; }
-
-                    Panel {
-                        ToggleRow {
-                            title: "Keep Legend on top";
-                            hint: "Float this small window above other windows.";
-                            checked: root.pinned;
-                            toggled(value) => {
-                                root.pinned = value;
-                                root.settings-changed();
-                            }
+                        ActionButton {
+                            text: "Repair";
+                            horizontal-stretch: 1;
+                            height: 26px;
+                            font-size: 9.5px;
+                            radius: 7px;
+                            clicked => { root.repair-permission(); }
                         }
 
-                        RowDivider { }
-
-                        ToggleRow {
-                            title: "Show floating HUD";
-                            hint: "Show the small recorder bar while recording.";
-                            checked: root.show-hud;
-                            toggled(value) => {
-                                root.show-hud = value;
-                                root.settings-changed();
-                            }
-                        }
-
-                        RowDivider { }
-
-                        ToggleRow {
-                            title: "Hide HUD from recordings";
-                            hint: "Keep Legend's floating recorder out of captured video.";
-                            checked: root.hide-hud;
-                            toggled(value) => {
-                                root.hide-hud = value;
-                                root.settings-changed();
-                            }
-                        }
-
-                        RowDivider { }
-
-                        ToggleRow {
-                            title: "Open video when finished";
-                            hint: "Play the finished MP4 in the default app.";
-                            checked: root.open-video-on-finish;
-                            toggled(value) => {
-                                root.open-video-on-finish = value;
-                                root.settings-changed();
-                            }
-                        }
-
-                        RowDivider { }
-
-                        ToggleRow {
-                            title: "Show in Finder";
-                            hint: "Reveal the finished file and its folder.";
-                            checked: root.reveal-in-finder-on-finish;
-                            toggled(value) => {
-                                root.reveal-in-finder-on-finish = value;
-                                root.settings-changed();
-                            }
+                        ActionButton {
+                            text: "Relaunch";
+                            horizontal-stretch: 1;
+                            height: 26px;
+                            font-size: 9.5px;
+                            radius: 7px;
+                            clicked => { root.relaunch-requested(); }
                         }
                     }
-                }
 
-                VerticalLayout {
-                    spacing: 4px;
+                    if root.mic-detail != "" : HintText {
+                        text: root.mic-detail;
+                    }
+
+                    Rule { }
 
                     SectionLabel { text: "Updates"; }
 
-                    Panel {
-                        Body {
-                            spacing: 7px;
+                    HorizontalLayout {
+                        spacing: 6px;
+                        cross-axis-alignment: center;
 
-                            HorizontalLayout {
-                                spacing: 6px;
-                                cross-axis-alignment: center;
+                        Text {
+                            text: "Legend " + root.app-version;
+                            color: Theme.text;
+                            font-size: 10.5px;
+                            font-weight: 500;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                            overflow: elide;
+                        }
 
-                                Text {
-                                    text: "Legend " + root.app-version;
-                                    color: Theme.text;
-                                    font-size: 11.5px;
-                                    font-weight: 500;
-                                    vertical-alignment: center;
-                                    horizontal-stretch: 1;
-                                }
+                        ActionButton {
+                            text: root.update-busy ? "Checking…" : "Check now";
+                            width: 76px;
+                            height: 26px;
+                            font-size: 9.5px;
+                            radius: 7px;
+                            enabled: !root.update-busy;
+                            clicked => { root.check-updates-requested(); }
+                        }
+                    }
 
-                                AppButton {
-                                    text: root.update-busy ? "Checking..." : "Check now";
-                                    width: 76px;
-                                    height: 25px;
-                                    text-size: 10px;
-                                    enabled: !root.update-busy;
-                                    clicked => { root.check-updates-requested(); }
-                                }
-                            }
+                    if root.update-status != "" : HintText {
+                        text: root.update-status;
+                        max-lines: 3;
+                        overflow: elide;
+                    }
 
-                            if root.update-status != "" : Text {
-                                text: root.update-status;
-                                color: Theme.text-muted;
-                                font-size: 10px;
-                                wrap: word-wrap;
-                                max-lines: 3;
-                                overflow: elide;
-                            }
+                    if root.update-available : VerticalLayout {
+                        spacing: 6px;
 
-                            if root.update-available : VerticalLayout {
-                                spacing: 7px;
+                        if root.update-notes != "" : HintText {
+                            text: root.update-notes;
+                            max-lines: 4;
+                            overflow: elide;
+                        }
 
-                                if root.update-notes != "" : Text {
-                                    text: root.update-notes;
-                                    color: Theme.text-muted;
-                                    font-size: 10px;
-                                    wrap: word-wrap;
-                                    max-lines: 4;
-                                    overflow: elide;
-                                }
+                        HorizontalLayout {
+                            spacing: 5px;
 
-                                HorizontalLayout {
-                                    spacing: 5px;
-
-                                    AppButton {
-                                        text: "Download " + root.update-version;
-                                        primary: true;
-                                        width: 112px;
-                                        height: 25px;
-                                        text-size: 10px;
-                                        enabled: !root.update-busy;
-                                        clicked => { root.download-update(); }
-                                    }
-
-                                    AppButton {
-                                        text: "Release notes";
-                                        width: 86px;
-                                        height: 25px;
-                                        text-size: 10px;
-                                        clicked => { root.open-release-notes(); }
-                                    }
-                                }
-                            }
-
-                            Rectangle {
-                                height: 1px;
-                                background: Theme.border;
-                            }
-
-                            ToggleRow {
-                                flush: true;
-                                title: "Check automatically";
-                                hint: "Look for a new release when Legend opens.";
-                                checked: root.check-updates;
+                            ActionButton {
+                                text: "Download " + root.update-version;
+                                primary: true;
+                                horizontal-stretch: 1;
+                                height: 26px;
+                                font-size: 9.5px;
+                                radius: 7px;
                                 enabled: !root.update-busy;
-                                toggled(value) => {
-                                    root.check-updates = value;
-                                    root.update-auto-changed(value);
-                                }
+                                clicked => { root.download-update(); }
                             }
+
+                            ActionButton {
+                                text: "Release notes";
+                                width: 82px;
+                                height: 26px;
+                                font-size: 9.5px;
+                                radius: 7px;
+                                clicked => { root.open-release-notes(); }
+                            }
+                        }
+                    }
+
+                    ToggleRow {
+                        title: "Check automatically";
+                        hint: "Look for a new release when Legend opens.";
+                        checked: root.check-updates;
+                        enabled: !root.update-busy;
+                        toggled(value) => {
+                            root.check-updates = value;
+                            root.update-auto-changed(value);
                         }
                     }
 
                     HintText {
-                        text: "Update checks ask github.com for the latest release. No account, identifier, or recording data is sent.";
+                        text: "Update checks ask github.com for the latest release. No account or recording data is sent.";
                     }
-                }
 
-                VerticalLayout {
-                    spacing: 4px;
+                    Rule { }
 
                     SectionLabel { text: "Quality"; }
 
-                    Panel {
-                        Body {
-                            spacing: 6px;
-
-                            AppButton {
-                                text: "Use maximum quality (8K · 120 FPS)";
-                                height: 30px;
-                                text-size: 10.5px;
-                                clicked => {
-                                    root.selected-resolution = 5;
-                                    root.fps-value = 120;
-                                    root.hardware-preferred = true;
-                                    root.bitrate-auto = true;
-                                    root.resolution-changed(5);
-                                    root.fps-value-changed();
-                                    root.hardware-changed(true);
-                                    root.bitrate-changed();
-                                    root.tab = 2;
-                                }
-                            }
-
-                            HintText {
-                                text: "Maximum quality is hardware-dependent and may not sustain real time. The preflight summary shows the exact output. Settings save automatically.";
-                            }
+                    ActionButton {
+                        text: "Use maximum quality";
+                        height: 28px;
+                        font-size: 10px;
+                        radius: 7px;
+                        clicked => {
+                            root.selected-resolution = 5;
+                            root.fps-value = 120;
+                            root.bitrate-auto = true;
+                            root.resolution-changed(5);
+                            root.fps-value-changed();
+                            root.bitrate-changed();
+                            root.tab = 2;
                         }
                     }
-                }
 
-                VerticalLayout {
-                    spacing: 4px;
+                    HintText {
+                        text: "Sets 8K at 120 FPS with automatic bitrate. It depends on the hardware and may not hold real time. The preflight line shows the exact output.";
+                    }
+
+                    Rule { }
+
+                    SectionLabel { text: "Hotkeys"; }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        cross-axis-alignment: center;
+
+                        Text {
+                            text: "⌥⌘R";
+                            color: Theme.text;
+                            font-size: 10px;
+                            font-weight: 600;
+                            width: 34px;
+                        }
+
+                        Text {
+                            text: "Start or stop recording";
+                            color: Theme.text-secondary;
+                            font-size: 9.5px;
+                            horizontal-stretch: 1;
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        cross-axis-alignment: center;
+
+                        Text {
+                            text: "⌥⌘P";
+                            color: Theme.text;
+                            font-size: 10px;
+                            font-weight: 600;
+                            width: 34px;
+                        }
+
+                        Text {
+                            text: "Pause or resume recording";
+                            color: Theme.text-secondary;
+                            font-size: 9.5px;
+                            horizontal-stretch: 1;
+                        }
+                    }
+
+                    Rule { }
 
                     SectionLabel { text: "About"; }
 
-                    Panel {
-                        Body {
-                            padding-top: 10px;
-                            padding-bottom: 10px;
-                            spacing: 6px;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        cross-axis-alignment: center;
 
-                            HorizontalLayout {
-                                spacing: 9px;
-                                cross-axis-alignment: center;
+                        Rectangle {
+                            width: 30px;
+                            height: 30px;
+                            border-radius: 7px;
+                            clip: true;
 
-                                Rectangle {
-                                    width: 32px;
-                                    height: 32px;
-                                    border-radius: 7px;
-                                    clip: true;
+                            Image {
+                                source: @image-url("../../../Resources/AppIcon-circle.png");
+                                width: 30px;
+                                height: 30px;
+                            }
+                        }
 
-                                    Image {
-                                        source: @image-url("../../../Resources/AppIcon-circle.png");
-                                        width: 32px;
-                                        height: 32px;
-                                    }
-                                }
+                        VerticalLayout {
+                            spacing: 1px;
+                            horizontal-stretch: 1;
 
-                                VerticalLayout {
-                                    spacing: 1px;
-                                    horizontal-stretch: 1;
-
-                                    Text {
-                                        text: "Legend";
-                                        color: Theme.text;
-                                        font-size: 12.5px;
-                                        font-weight: 600;
-                                    }
-
-                                    Text {
-                                        text: "Version " + root.app-version;
-                                        color: Theme.text-muted;
-                                        font-size: 10px;
-                                    }
-
-                                    if root.status-line != "" : Text {
-                                        text: root.status-line;
-                                        color: Theme.text-muted;
-                                        font-size: 10px;
-                                        wrap: word-wrap;
-                                    }
-                                }
+                            Text {
+                                text: "Legend";
+                                color: Theme.text;
+                                font-size: 12px;
+                                font-weight: 700;
                             }
 
                             Text {
-                                text: "Screen recorder for macOS.";
-                                color: Theme.text-secondary;
-                                font-size: 10px;
-                                wrap: word-wrap;
-                            }
-
-                            // Slint's royalty-free license asks for the AboutSlint
-                            // widget in an About screen. This is that screen; see
-                            // LICENSING.md for the license choice.
-                            Rectangle {
-                                background: Theme.surface-hover;
-                                border-radius: 6px;
-                                border-width: 1px;
-                                border-color: Theme.border;
-
-                                VerticalLayout {
-                                    padding: 4px;
-                                    spacing: 0px;
-
-                                    AboutSlint {
-                                        height: 84px;
-                                    }
-                                }
-                            }
-
-                            Text {
-                                text: "Rust engine · Slint UI · Objective-C and Swift capture · C load probe · Python doctor · shell scripts.";
+                                text: "Version " + root.app-version;
                                 color: Theme.text-muted;
-                                font-size: 10px;
-                                wrap: word-wrap;
+                                font-size: 9px;
                             }
 
-                            Text {
-                                text: "App source: MIT OR Apache-2.0. Third-party notices and the Slint license are in LICENSING.md and THIRD_PARTY_NOTICES.md.";
+                            if root.status-line != "" : Text {
+                                text: root.status-line;
                                 color: Theme.text-muted;
-                                font-size: 10px;
+                                font-size: 9px;
                                 wrap: word-wrap;
                             }
                         }
+                    }
+
+                    // Slint's royalty-free license asks for the AboutSlint
+                    // widget in an About screen. This is that screen; see
+                    // LICENSING.md for the license choice.
+                    Rectangle {
+                        background: Theme.well;
+                        border-radius: 8px;
+
+                        VerticalLayout {
+                            padding: 4px;
+                            spacing: 0px;
+
+                            AboutSlint {
+                                height: 84px;
+                            }
+                        }
+                    }
+
+                    Text {
+                        text: "Rust engine, Slint UI, Objective-C and Swift capture, C load probe, Python doctor, and shell scripts.";
+                        color: Theme.text-muted;
+                        font-size: 9px;
+                        wrap: word-wrap;
+                    }
+
+                    Text {
+                        text: "App source: MIT OR Apache-2.0. Third-party notices and the Slint license are in LICENSING.md and THIRD_PARTY_NOTICES.md.";
+                        color: Theme.text-muted;
+                        font-size: 9px;
+                        wrap: word-wrap;
                     }
                 }
             }
         }
 
-        // ---------- Ready footer ----------
+        // ---------- Action bar ----------
         if !root.recording : Rectangle {
-            vertical-stretch: 0;
-            background: Theme.window;
+            height: 48px;
+            background: Theme.chrome;
 
-            VerticalLayout {
-                spacing: 0px;
+            Rectangle {
+                y: 0px;
+                width: parent.width;
+                height: 1px;
+                background: Theme.line;
+            }
 
-                Rectangle {
-                    height: 1px;
-                    background: Theme.border;
-                }
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 8px;
+                padding-top: 6px;
+                padding-bottom: 6px;
+                spacing: 8px;
+                cross-axis-alignment: center;
 
                 VerticalLayout {
-                    padding-left: 10px;
-                    padding-right: 10px;
-                    padding-top: 6px;
-                    padding-bottom: 7px;
-                    spacing: 4px;
+                    horizontal-stretch: 1;
+                    spacing: 1px;
+                    alignment: center;
 
                     if root.error-text != "" : Text {
                         text: root.error-text;
                         color: Theme.danger-ink;
-                        font-size: 10px;
-                        horizontal-alignment: center;
+                        font-size: 8.8px;
                         wrap: word-wrap;
                         max-lines: 3;
                         overflow: elide;
                     }
 
-                    if root.notice-text != "" : Text {
+                    if root.error-text == "" && root.notice-text != "" : Text {
                         text: root.notice-text;
-                        color: Theme.warning-text;
-                        font-size: 10px;
-                        horizontal-alignment: center;
+                        color: Theme.accent-ink;
+                        font-size: 8.8px;
                         wrap: word-wrap;
-                        max-lines: 2;
+                        max-lines: 3;
                         overflow: elide;
                     }
 
-                    if root.preflight-summary != "" : Text {
+                    if root.error-text == "" && root.notice-text == "" : Text {
                         text: root.preflight-summary;
-                        color: Theme.text-muted;
-                        font-size: 10px;
-                        horizontal-alignment: center;
+                        color: Theme.text-secondary;
+                        font-size: 8.8px;
                         wrap: word-wrap;
-                        max-lines: 2;
+                        max-lines: 3;
                         overflow: elide;
                     }
-
-                    AppButton {
-                        text: root.permission-granted
-                            ? (root.live-enabled ? "Start recording and go live" : "Start recording")
-                            : "Screen Recording access needed";
-                        primary: true;
-                        height: 32px;
-                        text-size: 11.5px;
-                        enabled: root.permission-granted && root.capture-enabled;
-                        clicked => { root.start-requested(); }
-                    }
-                }
-            }
-        }
-
-        // ---------- Recording dashboard ----------
-        if root.recording : ScrollView {
-            vertical-stretch: 1;
-
-            VerticalLayout {
-                width: parent.width;
-                alignment: start;
-                padding-left: 12px;
-                padding-right: 12px;
-                padding-top: 10px;
-                padding-bottom: 8px;
-                spacing: 7px;
-
-                HorizontalLayout {
-                    alignment: center;
-                    spacing: 6px;
-                    cross-axis-alignment: center;
-
-                    Rectangle {
-                        width: 7px;
-                        height: 7px;
-                        border-radius: 4px;
-                        background: root.paused ? Theme.amber : Theme.record;
-                    }
-
-                    Text {
-                        text: root.paused ? "Paused" : root.state-text;
-                        color: root.paused ? Theme.warn-ink : Theme.text-secondary;
-                        font-size: 11px;
-                        font-weight: 500;
-                        vertical-alignment: center;
-                    }
                 }
 
-                Text {
-                    text: root.elapsed-text;
-                    color: Theme.text;
-                    font-size: 36px;
-                    font-weight: 600;
-                    font-family: "Menlo";
-                    horizontal-alignment: center;
-                }
-
-                Text {
-                    text: root.output-file;
-                    color: Theme.text-muted;
-                    font-size: 10px;
-                    horizontal-alignment: left;
-                    overflow: elide;
-                }
-
-                if root.live-status-text != "" : Text {
-                    text: root.live-status-text;
-                    color: Theme.text-muted;
-                    font-size: 10px;
-                    horizontal-alignment: center;
-                    wrap: word-wrap;
-                    max-lines: 4;
-                    overflow: elide;
-                }
-
-                if root.live-active : HorizontalLayout {
-                    alignment: center;
-
-                    AppButton {
-                        text: "Stop live stream";
-                        width: 118px;
-                        height: 25px;
-                        text-size: 10px;
-                        clicked => { root.stop-live-requested(); }
-                    }
-                }
-
-                Rectangle {
-                    vertical-stretch: 0;
-                    background: Theme.surface;
-                    border-radius: 8px;
-                    border-width: 1px;
-                    border-color: Theme.border;
-
-                    HorizontalLayout {
-                        spacing: 0px;
-
-                        Metric {
-                            value: root.fps-text;
-                            label: "FPS";
-                        }
-
-                        Rectangle {
-                            width: 1px;
-                            background: Theme.border;
-                        }
-
-                        Metric {
-                            value: root.frames-text;
-                            label: "Frames";
-                        }
-
-                        Rectangle {
-                            width: 1px;
-                            background: Theme.border;
-                        }
-
-                        Metric {
-                            value: root.dropped-text;
-                            label: "Dropped";
-                        }
-
-                        Rectangle {
-                            width: 1px;
-                            background: Theme.border;
-                        }
-
-                        Metric {
-                            value: root.skipped-text;
-                            label: "Skipped";
-                        }
-                    }
-                }
-
-                if root.guard-text != "" : Rectangle {
-                    vertical-stretch: 0;
-                    background: root.guard-active ? Theme.warning-bg : Theme.surface;
-                    border-radius: 8px;
-                    border-width: 1px;
-                    border-color: root.guard-active ? Theme.warning-border : Theme.border;
-
-                    HorizontalLayout {
-                        padding-left: 8px;
-                        padding-right: 8px;
-                        padding-top: 6px;
-                        padding-bottom: 6px;
-                        spacing: 7px;
-                        cross-axis-alignment: center;
-
-                        Rectangle {
-                            width: 5px;
-                            height: 5px;
-                            border-radius: 3px;
-                            background: root.guard-active ? Theme.amber : Theme.green;
-                        }
-
-                        Text {
-                            text: root.guard-text;
-                            color: root.guard-active ? Theme.warning-text : Theme.text-secondary;
-                            font-size: 10px;
-                            wrap: word-wrap;
-                            horizontal-stretch: 1;
-                        }
-                    }
-                }
-
-                if root.error-text != "" : Text {
-                    text: root.error-text;
-                    color: Theme.danger-ink;
-                    font-size: 10px;
-                    wrap: word-wrap;
-                    horizontal-alignment: center;
-                }
-
-                if root.notice-text != "" : Text {
-                    text: root.notice-text;
-                    color: Theme.warning-text;
-                    font-size: 10px;
-                    wrap: word-wrap;
-                    horizontal-alignment: center;
+                ActionButton {
+                    text: "Record";
+                    primary: true;
+                    width: 78px;
+                    height: 32px;
+                    font-size: 11px;
+                    radius: 8px;
+                    enabled: root.permission-granted && root.capture-enabled;
+                    clicked => { root.start-requested(); }
                 }
             }
         }
 
         // ---------- Recording controls ----------
         if root.recording : Rectangle {
-            vertical-stretch: 0;
-            background: Theme.window;
+            height: 48px;
+            background: Theme.chrome;
 
-            VerticalLayout {
-                spacing: 0px;
+            Rectangle {
+                y: 0px;
+                width: parent.width;
+                height: 1px;
+                background: Theme.line;
+            }
 
-                Rectangle {
-                    height: 1px;
-                    background: Theme.border;
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                padding-top: 8px;
+                padding-bottom: 8px;
+                spacing: 8px;
+                cross-axis-alignment: center;
+
+                ActionButton {
+                    text: root.paused ? "Resume" : "Pause";
+                    horizontal-stretch: 1;
+                    height: 32px;
+                    font-size: 11px;
+                    enabled: root.can-pause;
+                    clicked => { root.pause-requested(); }
                 }
 
-                HorizontalLayout {
-                    padding-left: 10px;
-                    padding-right: 10px;
-                    padding-top: 8px;
-                    padding-bottom: 8px;
-                    spacing: 7px;
+                ActionButton {
+                    text: "Stop";
+                    danger: true;
+                    horizontal-stretch: 1;
+                    height: 32px;
+                    font-size: 11px;
+                    enabled: root.can-stop;
+                    clicked => { root.stop-requested(); }
+                }
+            }
+        }
 
-                    AppButton {
-                        text: root.paused ? "Resume" : "Pause";
-                        enabled: root.can-pause;
-                        horizontal-stretch: 1;
-                        height: 32px;
-                        text-size: 11.5px;
-                        clicked => { root.pause-requested(); }
-                    }
+        // ---------- Bottom deck ----------
+        if !root.recording : Rectangle {
+            height: 44px;
+            background: Theme.dock;
 
-                    AppButton {
-                        text: "Stop";
-                        danger: true;
-                        enabled: root.can-stop;
-                        horizontal-stretch: 1;
-                        height: 32px;
-                        text-size: 11.5px;
-                        clicked => { root.stop-requested(); }
-                    }
+            Rectangle {
+                y: 0px;
+                width: parent.width;
+                height: 1px;
+                background: Theme.dock-active-bg;
+            }
+
+            HorizontalLayout {
+                padding-left: 3px;
+                padding-right: 3px;
+                padding-top: 2px;
+                padding-bottom: 2px;
+                spacing: 0px;
+
+                DockItem {
+                    kind: 0;
+                    text: "Capture";
+                    selected: root.tab == 0;
+                    clicked => { root.tab = 0; }
+                }
+                DockItem {
+                    kind: 1;
+                    text: "Audio";
+                    selected: root.tab == 1;
+                    clicked => { root.tab = 1; }
+                }
+                DockItem {
+                    kind: 2;
+                    text: "Video";
+                    selected: root.tab == 2;
+                    clicked => { root.tab = 2; }
+                }
+                DockItem {
+                    kind: 3;
+                    text: "Stream";
+                    selected: root.tab == 3;
+                    clicked => { root.tab = 3; }
+                }
+                DockItem {
+                    kind: 4;
+                    text: "Output";
+                    selected: root.tab == 4;
+                    clicked => { root.tab = 4; }
+                }
+                DockItem {
+                    kind: 5;
+                    text: "Guard";
+                    selected: root.tab == 5;
+                    clicked => { root.tab = 5; }
+                }
+                DockItem {
+                    kind: 6;
+                    text: "System";
+                    selected: root.tab == 6;
+                    clicked => { root.tab = 6; }
                 }
             }
         }
     }
 }
+
+// ---------------------------------------------------------------- HUD window
 
 export component HudWindow inherits Window {
     title: "Legend";
@@ -2821,14 +2940,14 @@ export component HudWindow inherits Window {
     Rectangle {
         width: parent.width;
         height: parent.height;
-        background: #202022F0;
-        border-radius: 9px;
+        background: Theme.hud-bg;
+        border-radius: 11px;
         border-width: 1px;
-        border-color: #FFFFFF24;
+        border-color: Theme.hud-border;
         clip: true;
-        drop-shadow-color: #00000059;
-        drop-shadow-blur: 12px;
-        drop-shadow-offset-y: 3px;
+        drop-shadow-color: #00000040;
+        drop-shadow-blur: 10px;
+        drop-shadow-offset-y: 2px;
 
         // Drag anywhere on the bar; the buttons above it keep their clicks.
         WindowMoveArea { }
@@ -2842,10 +2961,10 @@ export component HudWindow inherits Window {
             cross-axis-alignment: center;
 
             Rectangle {
-                width: 7px;
-                height: 7px;
-                border-radius: 4px;
-                background: root.paused ? #FFB340 : #FF453A;
+                width: 4px;
+                height: 22px;
+                border-radius: 2px;
+                background: root.paused ? Theme.amber-ink : Theme.danger;
             }
 
             VerticalLayout {
@@ -2859,8 +2978,8 @@ export component HudWindow inherits Window {
 
                     Text {
                         text: root.elapsed-text;
-                        color: #FFFFFF;
-                        font-size: 15px;
+                        color: Theme.hud-text;
+                        font-size: 14px;
                         font-weight: 600;
                         font-family: "Menlo";
                         vertical-alignment: center;
@@ -2870,8 +2989,8 @@ export component HudWindow inherits Window {
 
                     if root.live-text != "" : Text {
                         text: root.live-text;
-                        color: #5CE0A0;
-                        font-size: 8.5px;
+                        color: Theme.accent-ink;
+                        font-size: 8px;
                         font-weight: 700;
                         vertical-alignment: center;
                         overflow: elide;
@@ -2879,15 +2998,15 @@ export component HudWindow inherits Window {
                 }
 
                 Text {
-                    text: (root.paused ? "Paused" : root.state-text) + " · " + root.fps-text + " FPS · " + root.frames-text + " frames";
-                    color: #C7C7CC;
+                    text: (root.paused ? "Paused" : root.state-text) + ", " + root.fps-text + " FPS, " + root.frames-text + " frames";
+                    color: Theme.hud-sub;
                     font-size: 8.5px;
                     overflow: elide;
                 }
 
                 if root.dropped-text != "0" || root.skipped-text != "0" : Text {
-                    text: root.dropped-text + " dropped · " + root.skipped-text + " skipped";
-                    color: #98989F;
+                    text: root.dropped-text + " dropped, " + root.skipped-text + " skipped";
+                    color: Theme.hud-muted;
                     font-size: 8.5px;
                     overflow: elide;
                 }

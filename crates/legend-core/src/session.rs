@@ -303,6 +303,7 @@ mod tests {
             hardware: HardwarePreference::Auto,
             bitrate_bps: 8_000_000,
             capture_system_audio: false,
+            audio_bitrate_kbps: 128,
             microphone_uid: None,
             include_cursor: true,
             exclude_legend_windows: true,
