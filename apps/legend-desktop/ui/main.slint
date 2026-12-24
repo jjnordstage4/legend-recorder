@@ -303,8 +303,8 @@ component HudButton inherits Rectangle {
     in property <bool> enabled: true;
     callback clicked();
 
-    width: 46px;
-    height: 24px;
+    width: 42px;
+    height: 22px;
     border-radius: 6px;
     background: !root.enabled
         ? #FFFFFF14
@@ -324,7 +324,7 @@ component HudButton inherits Rectangle {
         height: parent.height;
         text: root.text;
         color: root.enabled ? #FFFFFF : #FFFFFF66;
-        font-size: 10px;
+        font-size: 9.5px;
         font-weight: 600;
         horizontal-alignment: center;
         vertical-alignment: center;
@@ -371,16 +371,16 @@ component Panel inherits Rectangle {
 }
 
 component Body inherits VerticalLayout {
-    padding-left: 10px;
-    padding-right: 10px;
-    padding-top: 9px;
-    padding-bottom: 9px;
-    spacing: 7px;
+    padding-left: 8px;
+    padding-right: 8px;
+    padding-top: 8px;
+    padding-bottom: 8px;
+    spacing: 6px;
 }
 
 component RowDivider inherits HorizontalLayout {
-    padding-left: 10px;
-    padding-right: 10px;
+    padding-left: 8px;
+    padding-right: 8px;
 
     Rectangle {
         height: 1px;
@@ -396,10 +396,10 @@ component ToggleRow inherits HorizontalLayout {
     in property <bool> flush: false;
     callback toggled(bool);
 
-    padding-left: root.flush ? 0px : 10px;
-    padding-right: root.flush ? 0px : 10px;
-    padding-top: root.flush ? 1px : (root.hint == "" ? 7px : 8px);
-    padding-bottom: root.flush ? 1px : (root.hint == "" ? 7px : 8px);
+    padding-left: root.flush ? 0px : 8px;
+    padding-right: root.flush ? 0px : 8px;
+    padding-top: root.flush ? 1px : (root.hint == "" ? 6px : 7px);
+    padding-bottom: root.flush ? 1px : (root.hint == "" ? 6px : 7px);
     spacing: 8px;
     cross-axis-alignment: center;
 
@@ -439,7 +439,7 @@ component TabItem inherits Rectangle {
     in property <bool> selected: false;
     callback clicked();
 
-    height: 30px;
+    height: 28px;
     background: tab-touch.pressed
         ? Theme.pressed
         : (tab-touch.has-hover && !root.selected ? Theme.hover : transparent);
@@ -509,10 +509,10 @@ component Gauge inherits VerticalLayout {
     in property <float> level: 0.0;
     in property <bool> warn: false;
 
-    padding-left: 10px;
-    padding-right: 10px;
-    padding-top: 8px;
-    padding-bottom: 9px;
+    padding-left: 8px;
+    padding-right: 8px;
+    padding-top: 7px;
+    padding-bottom: 8px;
     spacing: 2px;
 
     Text {
@@ -573,55 +573,13 @@ component Bullet inherits HorizontalLayout {
     }
 }
 
-component ShortcutRow inherits HorizontalLayout {
-    in property <string> keys;
-    in property <string> label;
-
-    padding-left: 10px;
-    padding-right: 10px;
-    padding-top: 5px;
-    padding-bottom: 5px;
-    spacing: 8px;
-    cross-axis-alignment: center;
-
-    Text {
-        text: root.label;
-        color: Theme.text;
-        font-size: 11px;
-        horizontal-stretch: 1;
-        vertical-alignment: center;
-    }
-
-    Rectangle {
-        height: 18px;
-        border-radius: 4px;
-        border-width: 1px;
-        border-color: Theme.border-strong;
-        background: Theme.surface-hover;
-
-        HorizontalLayout {
-            padding-left: 5px;
-            padding-right: 5px;
-            alignment: center;
-
-            Text {
-                text: root.keys;
-                color: Theme.text-secondary;
-                font-size: 9.5px;
-                font-weight: 600;
-                vertical-alignment: center;
-            }
-        }
-    }
-}
-
 component Metric inherits VerticalLayout {
     in property <string> value;
     in property <string> label;
 
     horizontal-stretch: 1;
-    padding-top: 8px;
-    padding-bottom: 8px;
+    padding-top: 7px;
+    padding-bottom: 7px;
     spacing: 1px;
 
     Text {
@@ -642,8 +600,8 @@ component Metric inherits VerticalLayout {
 
 export component MainWindow inherits Window {
     title: "Legend";
-    width: 300px;
-    height: 420px;
+    width: 264px;
+    height: 352px;
     background: Theme.window;
     default-font-size: 11px;
     always-on-top: root.pinned;
@@ -822,7 +780,7 @@ export component MainWindow inherits Window {
 
         // ---------- Header ----------
         HorizontalLayout {
-            height: 38px;
+            height: 34px;
             padding-left: 10px;
             padding-right: 6px;
             spacing: 5px;
@@ -953,7 +911,7 @@ export component MainWindow inherits Window {
         // ---------- Status line ----------
         if !root.recording && root.tab != 5 : VerticalLayout {
             spacing: 0px;
-            height: 24px;
+            height: 22px;
 
             HorizontalLayout {
                 padding-left: 10px;
@@ -1067,9 +1025,9 @@ export component MainWindow inherits Window {
                 width: parent.width;
                 padding-left: 10px;
                 padding-right: 10px;
-                padding-top: 6px;
-                padding-bottom: 6px;
-                spacing: 8px;
+                padding-top: 5px;
+                padding-bottom: 5px;
+                spacing: 6px;
                 alignment: start;
 
                 VerticalLayout {
@@ -1079,7 +1037,7 @@ export component MainWindow inherits Window {
 
                     Panel {
                         Body {
-                            spacing: 7px;
+                            spacing: 6px;
 
                             Segmented {
                                 Segment {
@@ -1210,22 +1168,8 @@ export component MainWindow inherits Window {
                     }
                 }
 
-                VerticalLayout {
-                    spacing: 4px;
-
-                    SectionLabel { text: "Shortcuts" ; }
-
-                    Panel {
-                        ShortcutRow {
-                            keys: "⌥⌘R";
-                            label: "Start or stop recording";
-                        }
-                        RowDivider { }
-                        ShortcutRow {
-                            keys: "⌥⌘P";
-                            label: "Pause or resume recording";
-                        }
-                    }
+                HintText {
+                    text: "Shortcuts: ⌥⌘R start or stop · ⌥⌘P pause or resume";
                 }
             }
         }
@@ -1238,9 +1182,9 @@ export component MainWindow inherits Window {
                 width: parent.width;
                 padding-left: 10px;
                 padding-right: 10px;
-                padding-top: 8px;
-                padding-bottom: 8px;
-                spacing: 10px;
+                padding-top: 6px;
+                padding-bottom: 6px;
+                spacing: 8px;
                 alignment: start;
 
                 VerticalLayout {
@@ -1304,7 +1248,7 @@ export component MainWindow inherits Window {
                 }
 
                 HintText {
-                    text: "Audio inputs are saved as separate AAC tracks inside the MP4. Live broadcasting mixes the enabled inputs into one AAC 48 kHz stereo track. The local MP4 is saved first; the stream never changes recording quality.";
+                    text: "Audio is saved as separate AAC tracks in the MP4. Live mixes the enabled inputs into one AAC 48 kHz stereo track; the MP4 keeps full quality.";
                 }
             }
         }
@@ -1317,9 +1261,9 @@ export component MainWindow inherits Window {
                 width: parent.width;
                 padding-left: 10px;
                 padding-right: 10px;
-                padding-top: 8px;
-                padding-bottom: 8px;
-                spacing: 10px;
+                padding-top: 6px;
+                padding-bottom: 6px;
+                spacing: 8px;
                 alignment: start;
 
                 VerticalLayout {
@@ -1554,9 +1498,9 @@ export component MainWindow inherits Window {
                 width: parent.width;
                 padding-left: 10px;
                 padding-right: 10px;
-                padding-top: 8px;
-                padding-bottom: 8px;
-                spacing: 10px;
+                padding-top: 6px;
+                padding-bottom: 6px;
+                spacing: 8px;
                 alignment: start;
 
                 VerticalLayout {
@@ -1570,23 +1514,29 @@ export component MainWindow inherits Window {
 
                             VerticalLayout {
                                 spacing: 2px;
-                                FieldLabel { text: "Save to folder"; }
-                                HorizontalLayout {
-                                    spacing: 5px;
 
-                                    LineEdit {
-                                        text <=> root.output-directory;
-                                        height: 28px;
+                                HorizontalLayout {
+                                    spacing: 4px;
+                                    cross-axis-alignment: center;
+
+                                    FieldLabel {
+                                        text: "Save to folder";
                                         horizontal-stretch: 1;
+                                        vertical-alignment: center;
                                     }
 
-                                    AppButton {
+                                    TextButton {
                                         text: "Open folder";
                                         width: 70px;
-                                        height: 28px;
-                                        text-size: 10px;
+                                        height: 20px;
                                         clicked => { root.open-folder(); }
                                     }
+                                }
+
+                                LineEdit {
+                                    text <=> root.output-directory;
+                                    height: 28px;
+                                    min-width: 0px;
                                 }
                             }
 
@@ -1596,6 +1546,7 @@ export component MainWindow inherits Window {
                                 LineEdit {
                                     text <=> root.filename-template;
                                     height: 28px;
+                                    min-width: 0px;
                                 }
                             }
 
@@ -1642,18 +1593,31 @@ export component MainWindow inherits Window {
                     border-color: Theme.success-border;
 
                     VerticalLayout {
-                        padding-left: 10px;
-                        padding-right: 10px;
-                        padding-top: 8px;
-                        padding-bottom: 8px;
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        padding-top: 7px;
+                        padding-bottom: 7px;
                         spacing: 4px;
 
-                        Text {
-                            text: root.last-file;
-                            color: Theme.success-text;
-                            font-size: 11px;
-                            font-weight: 600;
-                            overflow: elide;
+                        HorizontalLayout {
+                            spacing: 4px;
+                            cross-axis-alignment: center;
+
+                            Text {
+                                text: root.last-file;
+                                color: Theme.success-text;
+                                font-size: 11px;
+                                font-weight: 600;
+                                overflow: elide;
+                                horizontal-stretch: 1;
+                            }
+
+                            TextButton {
+                                text: "Copy path";
+                                width: 58px;
+                                height: 20px;
+                                clicked => { root.copy-last-path(); }
+                            }
                         }
 
                         Text {
@@ -1665,28 +1629,21 @@ export component MainWindow inherits Window {
 
                         HorizontalLayout {
                             spacing: 5px;
-                            padding-top: 3px;
+                            padding-top: 1px;
 
                             AppButton {
                                 text: "Open video";
-                                width: 70px;
                                 height: 24px;
                                 text-size: 10px;
+                                horizontal-stretch: 1;
                                 clicked => { root.open-last-recording(); }
                             }
                             AppButton {
                                 text: "Show in Finder";
-                                width: 84px;
                                 height: 24px;
                                 text-size: 10px;
+                                horizontal-stretch: 1;
                                 clicked => { root.reveal-last-recording(); }
-                            }
-                            AppButton {
-                                text: "Copy path";
-                                width: 64px;
-                                height: 24px;
-                                text-size: 10px;
-                                clicked => { root.copy-last-path(); }
                             }
                         }
                     }
@@ -1741,6 +1698,7 @@ export component MainWindow inherits Window {
                                         text <=> root.live-server-url;
                                         placeholder-text: "rtmps://ingest.example.com/live";
                                         height: 28px;
+                                        min-width: 0px;
                                         edited(text) => { root.live-settings-changed(); }
                                     }
                                 }
@@ -1755,6 +1713,7 @@ export component MainWindow inherits Window {
                                         LineEdit {
                                             horizontal-stretch: 1;
                                             height: 28px;
+                                            min-width: 0px;
                                             text <=> root.live-stream-key;
                                             input-type: root.live-key-visible ? InputType.text : InputType.password;
                                             placeholder-text: "Saved in macOS Keychain";
@@ -2061,7 +2020,7 @@ export component MainWindow inherits Window {
                 }
 
                 HintText {
-                    text: "Recordings are saved as MP4 files in the folder above and stay on this Mac. Live broadcasting, when on, sends video and audio only to the server you enter.";
+                    text: "MP4 files stay in the folder above. Live broadcasting sends video and audio only to the server you enter.";
                 }
             }
         }
@@ -2074,9 +2033,9 @@ export component MainWindow inherits Window {
                 width: parent.width;
                 padding-left: 10px;
                 padding-right: 10px;
-                padding-top: 8px;
-                padding-bottom: 8px;
-                spacing: 10px;
+                padding-top: 6px;
+                padding-bottom: 6px;
+                spacing: 8px;
                 alignment: start;
 
                 VerticalLayout {
@@ -2233,9 +2192,9 @@ export component MainWindow inherits Window {
                 width: parent.width;
                 padding-left: 10px;
                 padding-right: 10px;
-                padding-top: 8px;
-                padding-bottom: 8px;
-                spacing: 10px;
+                padding-top: 6px;
+                padding-bottom: 6px;
+                spacing: 8px;
                 alignment: start;
 
                 HorizontalLayout {
@@ -2573,9 +2532,9 @@ export component MainWindow inherits Window {
                 VerticalLayout {
                     padding-left: 10px;
                     padding-right: 10px;
-                    padding-top: 7px;
-                    padding-bottom: 8px;
-                    spacing: 5px;
+                    padding-top: 6px;
+                    padding-bottom: 7px;
+                    spacing: 4px;
 
                     if root.error-text != "" : Text {
                         text: root.error-text;
@@ -2612,8 +2571,8 @@ export component MainWindow inherits Window {
                             ? (root.live-enabled ? "Start recording and go live" : "Start recording")
                             : "Screen Recording access needed";
                         primary: true;
-                        height: 34px;
-                        text-size: 12px;
+                        height: 32px;
+                        text-size: 11.5px;
                         enabled: root.permission-granted && root.capture-enabled;
                         clicked => { root.start-requested(); }
                     }
@@ -2622,170 +2581,172 @@ export component MainWindow inherits Window {
         }
 
         // ---------- Recording dashboard ----------
-        if root.recording : VerticalLayout {
+        if root.recording : ScrollView {
             vertical-stretch: 1;
-            alignment: start;
-            padding-left: 12px;
-            padding-right: 12px;
-            padding-top: 14px;
-            padding-bottom: 10px;
-            spacing: 9px;
 
-            HorizontalLayout {
-                alignment: center;
-                spacing: 6px;
-                cross-axis-alignment: center;
-
-                Rectangle {
-                    width: 7px;
-                    height: 7px;
-                    border-radius: 4px;
-                    background: root.paused ? Theme.amber : Theme.record;
-                }
-
-                Text {
-                    text: root.paused ? "Paused" : root.state-text;
-                    color: root.paused ? Theme.warn-ink : Theme.text-secondary;
-                    font-size: 11px;
-                    font-weight: 500;
-                    vertical-alignment: center;
-                }
-            }
-
-            Text {
+            VerticalLayout {
                 width: parent.width;
-                text: root.elapsed-text;
-                color: Theme.text;
-                font-size: 40px;
-                font-weight: 600;
-                font-family: "Menlo";
-                horizontal-alignment: center;
-            }
-
-            Text {
-                text: root.output-file;
-                color: Theme.text-muted;
-                font-size: 10px;
-                horizontal-alignment: left;
-                overflow: elide;
-            }
-
-            if root.live-status-text != "" : Text {
-                width: parent.width;
-                text: root.live-status-text;
-                color: Theme.text-muted;
-                font-size: 10px;
-                horizontal-alignment: center;
-                wrap: word-wrap;
-                max-lines: 4;
-                overflow: elide;
-            }
-
-            if root.live-active : HorizontalLayout {
-                alignment: center;
-
-                AppButton {
-                    text: "Stop live stream";
-                    width: 118px;
-                    height: 25px;
-                    text-size: 10px;
-                    clicked => { root.stop-live-requested(); }
-                }
-            }
-
-            Rectangle {
-                vertical-stretch: 0;
-                background: Theme.surface;
-                border-radius: 8px;
-                border-width: 1px;
-                border-color: Theme.border;
+                alignment: start;
+                padding-left: 12px;
+                padding-right: 12px;
+                padding-top: 10px;
+                padding-bottom: 8px;
+                spacing: 7px;
 
                 HorizontalLayout {
-                    spacing: 0px;
-
-                    Metric {
-                        value: root.fps-text;
-                        label: "FPS";
-                    }
-
-                    Rectangle {
-                        width: 1px;
-                        background: Theme.border;
-                    }
-
-                    Metric {
-                        value: root.frames-text;
-                        label: "Frames";
-                    }
-
-                    Rectangle {
-                        width: 1px;
-                        background: Theme.border;
-                    }
-
-                    Metric {
-                        value: root.dropped-text;
-                        label: "Dropped";
-                    }
-
-                    Rectangle {
-                        width: 1px;
-                        background: Theme.border;
-                    }
-
-                    Metric {
-                        value: root.skipped-text;
-                        label: "Skipped";
-                    }
-                }
-            }
-
-            if root.guard-text != "" : Rectangle {
-                vertical-stretch: 0;
-                background: root.guard-active ? Theme.warning-bg : Theme.surface;
-                border-radius: 8px;
-                border-width: 1px;
-                border-color: root.guard-active ? Theme.warning-border : Theme.border;
-
-                HorizontalLayout {
-                    padding-left: 10px;
-                    padding-right: 10px;
-                    padding-top: 7px;
-                    padding-bottom: 7px;
-                    spacing: 7px;
+                    alignment: center;
+                    spacing: 6px;
                     cross-axis-alignment: center;
 
                     Rectangle {
-                        width: 5px;
-                        height: 5px;
-                        border-radius: 3px;
-                        background: root.guard-active ? Theme.amber : Theme.green;
+                        width: 7px;
+                        height: 7px;
+                        border-radius: 4px;
+                        background: root.paused ? Theme.amber : Theme.record;
                     }
 
                     Text {
-                        text: root.guard-text;
-                        color: root.guard-active ? Theme.warning-text : Theme.text-secondary;
-                        font-size: 10px;
-                        wrap: word-wrap;
-                        horizontal-stretch: 1;
+                        text: root.paused ? "Paused" : root.state-text;
+                        color: root.paused ? Theme.warn-ink : Theme.text-secondary;
+                        font-size: 11px;
+                        font-weight: 500;
+                        vertical-alignment: center;
                     }
                 }
-            }
 
-            if root.error-text != "" : Text {
-                text: root.error-text;
-                color: Theme.danger-ink;
-                font-size: 10px;
-                wrap: word-wrap;
-                horizontal-alignment: center;
-            }
+                Text {
+                    text: root.elapsed-text;
+                    color: Theme.text;
+                    font-size: 36px;
+                    font-weight: 600;
+                    font-family: "Menlo";
+                    horizontal-alignment: center;
+                }
 
-            if root.notice-text != "" : Text {
-                text: root.notice-text;
-                color: Theme.warning-text;
-                font-size: 10px;
-                wrap: word-wrap;
-                horizontal-alignment: center;
+                Text {
+                    text: root.output-file;
+                    color: Theme.text-muted;
+                    font-size: 10px;
+                    horizontal-alignment: left;
+                    overflow: elide;
+                }
+
+                if root.live-status-text != "" : Text {
+                    text: root.live-status-text;
+                    color: Theme.text-muted;
+                    font-size: 10px;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                    max-lines: 4;
+                    overflow: elide;
+                }
+
+                if root.live-active : HorizontalLayout {
+                    alignment: center;
+
+                    AppButton {
+                        text: "Stop live stream";
+                        width: 118px;
+                        height: 25px;
+                        text-size: 10px;
+                        clicked => { root.stop-live-requested(); }
+                    }
+                }
+
+                Rectangle {
+                    vertical-stretch: 0;
+                    background: Theme.surface;
+                    border-radius: 8px;
+                    border-width: 1px;
+                    border-color: Theme.border;
+
+                    HorizontalLayout {
+                        spacing: 0px;
+
+                        Metric {
+                            value: root.fps-text;
+                            label: "FPS";
+                        }
+
+                        Rectangle {
+                            width: 1px;
+                            background: Theme.border;
+                        }
+
+                        Metric {
+                            value: root.frames-text;
+                            label: "Frames";
+                        }
+
+                        Rectangle {
+                            width: 1px;
+                            background: Theme.border;
+                        }
+
+                        Metric {
+                            value: root.dropped-text;
+                            label: "Dropped";
+                        }
+
+                        Rectangle {
+                            width: 1px;
+                            background: Theme.border;
+                        }
+
+                        Metric {
+                            value: root.skipped-text;
+                            label: "Skipped";
+                        }
+                    }
+                }
+
+                if root.guard-text != "" : Rectangle {
+                    vertical-stretch: 0;
+                    background: root.guard-active ? Theme.warning-bg : Theme.surface;
+                    border-radius: 8px;
+                    border-width: 1px;
+                    border-color: root.guard-active ? Theme.warning-border : Theme.border;
+
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        padding-top: 6px;
+                        padding-bottom: 6px;
+                        spacing: 7px;
+                        cross-axis-alignment: center;
+
+                        Rectangle {
+                            width: 5px;
+                            height: 5px;
+                            border-radius: 3px;
+                            background: root.guard-active ? Theme.amber : Theme.green;
+                        }
+
+                        Text {
+                            text: root.guard-text;
+                            color: root.guard-active ? Theme.warning-text : Theme.text-secondary;
+                            font-size: 10px;
+                            wrap: word-wrap;
+                            horizontal-stretch: 1;
+                        }
+                    }
+                }
+
+                if root.error-text != "" : Text {
+                    text: root.error-text;
+                    color: Theme.danger-ink;
+                    font-size: 10px;
+                    wrap: word-wrap;
+                    horizontal-alignment: center;
+                }
+
+                if root.notice-text != "" : Text {
+                    text: root.notice-text;
+                    color: Theme.warning-text;
+                    font-size: 10px;
+                    wrap: word-wrap;
+                    horizontal-alignment: center;
+                }
             }
         }
 
@@ -2805,15 +2766,15 @@ export component MainWindow inherits Window {
                 HorizontalLayout {
                     padding-left: 10px;
                     padding-right: 10px;
-                    padding-top: 9px;
-                    padding-bottom: 10px;
+                    padding-top: 8px;
+                    padding-bottom: 8px;
                     spacing: 7px;
 
                     AppButton {
                         text: root.paused ? "Resume" : "Pause";
                         enabled: root.can-pause;
                         horizontal-stretch: 1;
-                        height: 34px;
+                        height: 32px;
                         text-size: 11.5px;
                         clicked => { root.pause-requested(); }
                     }
@@ -2823,7 +2784,7 @@ export component MainWindow inherits Window {
                         danger: true;
                         enabled: root.can-stop;
                         horizontal-stretch: 1;
-                        height: 34px;
+                        height: 32px;
                         text-size: 11.5px;
                         clicked => { root.stop-requested(); }
                     }
@@ -2838,8 +2799,8 @@ export component HudWindow inherits Window {
     // A frameless, transparent window lets the recording bar render as a
     // floating rounded bar instead of a tiny window with a native title bar.
     no-frame: true;
-    width: 284px;
-    height: 48px;
+    width: 264px;
+    height: 44px;
     always-on-top: true;
     background: transparent;
 
@@ -2861,7 +2822,7 @@ export component HudWindow inherits Window {
         width: parent.width;
         height: parent.height;
         background: #202022F0;
-        border-radius: 10px;
+        border-radius: 9px;
         border-width: 1px;
         border-color: #FFFFFF24;
         clip: true;
@@ -2875,15 +2836,14 @@ export component HudWindow inherits Window {
         HorizontalLayout {
             width: parent.width;
             height: parent.height;
-            padding-left: 11px;
-            padding-right: 6px;
-            spacing: 7px;
-            alignment: start;
+            padding-left: 10px;
+            padding-right: 5px;
+            spacing: 6px;
             cross-axis-alignment: center;
 
             Rectangle {
-                width: 8px;
-                height: 8px;
+                width: 7px;
+                height: 7px;
                 border-radius: 4px;
                 background: root.paused ? #FFB340 : #FF453A;
             }
@@ -2900,7 +2860,7 @@ export component HudWindow inherits Window {
                     Text {
                         text: root.elapsed-text;
                         color: #FFFFFF;
-                        font-size: 16px;
+                        font-size: 15px;
                         font-weight: 600;
                         font-family: "Menlo";
                         vertical-alignment: center;
@@ -2911,7 +2871,7 @@ export component HudWindow inherits Window {
                     if root.live-text != "" : Text {
                         text: root.live-text;
                         color: #5CE0A0;
-                        font-size: 9px;
+                        font-size: 8.5px;
                         font-weight: 700;
                         vertical-alignment: center;
                         overflow: elide;
@@ -2921,7 +2881,7 @@ export component HudWindow inherits Window {
                 Text {
                     text: (root.paused ? "Paused" : root.state-text) + " · " + root.fps-text + " FPS · " + root.frames-text + " frames";
                     color: #C7C7CC;
-                    font-size: 9px;
+                    font-size: 8.5px;
                     overflow: elide;
                 }
 
@@ -2942,7 +2902,7 @@ export component HudWindow inherits Window {
             HudButton {
                 text: "Stop";
                 danger: true;
-                width: 40px;
+                width: 36px;
                 enabled: root.can-stop;
                 clicked => { root.stop-requested(); }
             }

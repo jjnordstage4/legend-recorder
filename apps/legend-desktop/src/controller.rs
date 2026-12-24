@@ -1156,9 +1156,9 @@ impl Controller {
             (false, false) => "no audio",
         };
         let hardware = if ui.get_hardware_preferred() {
-            "hardware preferred"
+            "hardware"
         } else {
-            "automatic encoder"
+            "auto encoder"
         };
 
         let performance = match (ui.get_low_impact(), ui.get_guard_enabled()) {
@@ -1168,19 +1168,22 @@ impl Controller {
             (false, false) => "balanced",
         };
 
-        ui.set_preflight_summary(
-            format!(
-                "{}  ·  {}  ·  {} FPS  ·  {}  ·  {}  ·  {}  ·  {}",
-                self.source_summary(ui),
-                dimensions,
-                fps,
-                codec.label(),
-                hardware,
-                audio,
-                performance
-            )
-            .into(),
-        );
+        // Keep the footer summary short: show the output size only when the
+        // source summary does not already name it (native display or area
+        // capture), so it fits in two lines in the compact window.
+        let source = self.source_summary(ui);
+        let duplicate_size = source.contains(&dimensions);
+        let mut parts: Vec<String> = Vec::with_capacity(7);
+        parts.push(source);
+        if !duplicate_size {
+            parts.push(dimensions);
+        }
+        parts.push(format!("{fps} FPS"));
+        parts.push(codec.label().to_string());
+        parts.push(hardware.to_string());
+        parts.push(audio.to_string());
+        parts.push(performance.to_string());
+        ui.set_preflight_summary(parts.join(" · ").into());
         ui.set_live_preset_detail(
             Self::live_preset_from_index(ui.get_live_preset_index())
                 .detail()

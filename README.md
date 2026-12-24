@@ -99,21 +99,33 @@ yet.
 After the 0.1.0 release, `main` also has a smaller, faster desktop shell and a
 system-load guard:
 
-- **300×420 setup window** (300×448 with the title bar), down from the 0.1
-  release's 460×740. The interface is a minimal light macOS-style layout:
-  standard gray and white surfaces, near-black text, one calm green accent,
-  and a light native title bar. A header holds the app icon, name, a plain
-  status dot with text, refresh, and a Settings gear. Five plain text tabs
-  (**Capture**, **Audio**, **Video**, **Output**, **Guard**) sit above a
-  one-line CPU/GPU/RAM/Temp readout; the gear opens **Settings**, which ends
-  with the **About** section (`AboutSlint` and credits). There are no
-  decorative icons, gradients, or pills. The recording dashboard shows the
-  timer, metrics, Frame Guard strip, and Pause/Stop; the HUD is **284×48**.
+- **264×352 setup window** (264×380 with the title bar), down from the 0.1
+  release's 460×740 and 25% smaller in area than the earlier 300×420 compact
+  build. The interface is a minimal light macOS-style layout: standard gray
+  and white surfaces, near-black text, one calm green accent, and a light
+  native title bar. A header holds the app icon, name, a plain status dot
+  with text, refresh, and a Settings gear. Five plain text tabs (**Capture**,
+  **Audio**, **Video**, **Output**, **Guard**) sit above a one-line
+  CPU/GPU/RAM/Temp readout; the gear opens **Settings**, which ends with the
+  **About** section (`AboutSlint` and credits). There are no decorative
+  icons, gradients, or pills. The recording dashboard shows the timer,
+  metrics, Frame Guard strip, and Pause/Stop and scrolls when live controls
+  make it taller than the window; the HUD is **264×44**.
 - **New controls**: quick **720p30 / 1080p60 / 4K60** presets on the Video
   tab; a **Show floating HUD** switch in Settings (`ui.show_hud` in the
   profile, default on) that hides the HUD while recording; and a **Copy path**
   button on the Output tab's last-recording card that copies the file path
   with the native pasteboard.
+- **Compact window round**: tighter spacing and a smaller header, tabs, status
+  line, panels, footer button, gauges, and dashboard; the Capture shortcuts
+  panel became one hint line; the Output folder field is full width with a
+  plain **Open folder** text button, so the full path stays visible and the
+  page no longer scrolls sideways; **Copy path** sits on the saved file's
+  title row above equal-width **Open video** and **Show in Finder** buttons;
+  the footer summary drops the repeated size at native resolution; the
+  dashboard scrolls on short windows; and the HUD removes its main-axis
+  `alignment: start`, so the text column stretches and Pause/Stop sit flush
+  at the right edge.
 - **Frame Guard** (Guard tab, on by default): lowers the capture frame-rate cap
   in steps while the Mac is under load, so recording does not starve other apps
   of CPU or GPU time. A new C probe in `crates/legend-sysguard` reads aggregate
@@ -201,8 +213,8 @@ system-load guard:
 | Automatic (up to 600 Mbps) or manual bitrate | Working |
 | System audio + microphone tracks | Working on macOS 13+ |
 | Pause / resume with timestamp correction | Implemented; verified by a manual probe, not headless CI |
-| 300×420 Slint setup window | Working; minimal light interface with five plain text tabs (Capture, Audio, Video, Output, Guard), a one-line load readout, and Settings with an About section; checked in debug-build screenshots |
-| Floating always-on-top recording HUD | Working at 284×48, a neutral dark bar with live frame stats, state, and pause/stop; hidden from capture by default and can be turned off in Settings |
+| 264×352 Slint setup window | Working; minimal light interface with five plain text tabs (Capture, Audio, Video, Output, Guard), a one-line load readout, and Settings with an About section; checked in debug-build screenshots and with pointer clicks on the tabs, Video presets, Settings and Guard switches, wheel scrolling, and Copy path |
+| Floating always-on-top recording HUD | Working at 264×44, a neutral dark bar with live frame stats, state, and pause/stop; checked in debug-build preview screenshots; hidden from capture by default and can be turned off in Settings |
 | Frame Guard (C + Rust sysguard) | Implemented: C CPU/GPU/memory probe, thermal and Low Power inputs, step-down/restore policy with unit tests; not yet measured in a real overloaded recording |
 | Global hotkeys (⌥⌘R, ⌥⌘P), auto-stop timer, pinned window | Implemented; registration tested in a native unit test; key presses, auto-stop, and toggles were not exercised by hand on this machine |
 | In-app update check | Working: GitHub release check, release notes, verified DMG download |
@@ -252,15 +264,16 @@ the macOS 12.0–12.2 compatibility path remain release work.
 - Hardware-preferred and hardware-required modes. Hardware-required fails
   instead of silently using software.
 - Independent system-audio and microphone AAC tracks.
-- A compact 300×420 minimal light layout: a header with icon, name, status
-  dot and text, refresh, and Settings gear; five plain text tabs (Capture,
-  Audio, Video, Output, Guard) with a green underline on the active tab; a
-  one-line CPU/GPU/RAM/Temp readout; white grouped panels on a light gray
-  window; and a fixed footer with the preflight summary and Start button.
-  While recording, the dashboard shows the timer, live status, a Frame Guard
-  strip when the guard is yielding, FPS/frames/dropped/skipped counters, Stop
-  live stream, and Pause/Stop.
-- A frameless, rounded, always-on-top 284×48 HUD (neutral dark bar) that can
+- A compact 264×352 minimal light layout (264×380 with the title bar): a
+  header with icon, name, status dot and text, refresh, and Settings gear;
+  five plain text tabs (Capture, Audio, Video, Output, Guard) with a green
+  underline on the active tab; a one-line CPU/GPU/RAM/Temp readout; white
+  grouped panels on a light gray window; and a fixed footer with the preflight
+  summary and Start button. While recording, the dashboard shows the timer,
+  live status, a Frame Guard strip when the guard is yielding,
+  FPS/frames/dropped/skipped counters, Stop live stream, and Pause/Stop; it
+  scrolls when the content is taller than the window.
+- A frameless, rounded, always-on-top 264×44 HUD (neutral dark bar) that can
   be dragged anywhere by its bar. It shows elapsed time, state, FPS, frames,
   dropped and skipped frames when nonzero, live state, and pause/resume and
   stop. Settings → Show floating HUD can hide it.
@@ -269,7 +282,7 @@ the macOS 12.0–12.2 compatibility path remain release work.
   one-click maximum-quality setup, and an About section with `AboutSlint`.
 - **Quick presets and clipboard:** Video → Presets sets 720p30, 1080p60, or
   4K60 in one click; the Output tab's last-recording card has **Copy path**
-  next to **Open video** and **Show in Finder**.
+  on the file title row above **Open video** and **Show in Finder**.
 - **Frame Guard** (Guard tab, on by default) watches CPU load, GPU utilization,
   memory, thermal state, and Low Power Mode. It steps the capture FPS cap down
   by 25% while CPU or GPU stays at 80% or more, the Mac is under serious or
@@ -661,6 +674,9 @@ verification):
 | Minimal light UI + speed round, debug build (2026-12-23) | 300×420 window (300×448 with title bar) inspected in screenshots: Capture (granted and with the permission banner), Audio (microphone picker), Video (1080p60 preset selected; custom size with manual 24 Mbps bitrate), Output (saved card with Open video, Show in Finder, and Copy path; live panel on and off, scrolled to the end), Guard (gauges and policy), Settings with the new Show floating HUD switch, About (`AboutSlint`), a static recording dashboard preview, and the 284×48 HUD (recording, paused, and live with dropped/skipped lines). The Capture page fits without scrolling; other pages scroll. Controls were not clicked through with a pointer |
 | Load probe micro-benchmark (release build, 2026-12-23) | `LoadSampler::sample` cost ~190–365 µs/call on this Intel Mac; the IOKit GPU `PerformanceStatistics` read alone was ~186–457 µs, CPU ticks ~2.6–2.9 µs, memory ~1.7–3.2 µs. The probe now resolves the host port, memory constants, and accelerator services once; the sampler reuses a GPU reading for 1 s; desktop meters refresh every 2 s idle / 500 ms recording; the Swift JSON power probe runs at 1 Hz recording / 0.2 Hz idle |
 | Rebuilt release bundle (2026-12-23, minimal light UI + speed round) | `scripts/build-app.sh release` finished (optimized, thin LTO, stripped, `panic = "abort"`); `codesign --verify --deep --strict` passed; binary 16,356,752 bytes (15.6 MiB, down from 19,143,232 bytes / 18.3 MiB), x86_64; bundle 17.2 MB on disk. The launched release binary showed a 300×448 window inspected in a screenshot: **Ready** status, live CPU/GPU/RAM/Temp values, Source and Shortcuts panels, preflight footer, and enabled Start button all visible without scrolling. Controls were not clicked through. Idle CPU time taps (30 s, `ps` CPU time) on this Intel Mac: new release 0.23–0.57% in quiet samples, RSS ~106–108 MB; old release 0.43–0.57% in quiet samples, RSS ~107–110 MB; samples were noisy because another app was using the CPU at times. `python3 scripts/doctor.py` reported Slint 2951 lines and a valid signature |
+| Compact window round, debug build (2026-12-24) | 264×352 window (264×380 with title bar) and 264×44 HUD inspected in screenshots. With pointer clicks and wheel events: switched all five tabs and Settings; selected the Video 1080p60 preset (footer updated to 1728×1080 and stayed two lines); toggled Settings → Keep Legend on top and Guard → Yield frames under load on and off; scrolled Video, Audio, Output, Guard, and Settings to the end; clicked Copy path (the clipboard received the exact path, then was restored). No horizontal scrollbars on any page after the LineEdit `min-width` and folder-row fixes. Preview screenshots (temporary env hooks, removed before the release build): recording dashboard, recording with live status, Stop live stream and Frame Guard yielding, paused, saved card, live panel with Custom preset, and the HUD in recording, paused, and live states with dropped/skipped lines. After removing main-axis `alignment: start` from the HUD layout (the text column now stretches, Pause/Stop sit flush right; pixel scan at 264 wide: Pause 175–216, Stop 223–258), debug preview screenshots of the recording and live HUD states were rechecked. The permission banner was inspected with Screen Recording off; Start, live controls, Pause/Stop, hotkeys, auto-stop, pin floating behavior, and a real recording were not exercised in the debug build (see the desktop recording row below) |
+| Desktop recording, release build (2026-12-24) | The release bundle launched with a 264×380 window; after the user repaired and turned on Screen Recording, the app picked it up as **Ready** on its 2 s poll. Real recordings with pointer clicks: (1) Start recording → dashboard showed Recording, 00:02, 40 FPS, 111 frames, 0 dropped, 1 skipped, Frame Guard off strip, Pause/Stop; the 264×44 HUD showed 00:02, Recording · 34 FPS · 91 frames, 0 dropped · 1 skipped, Pause, Stop; Stop from the main button finished a 56.425 s MP4 (H.264 1440×900, 1774 frames, AAC 48 kHz stereo, 2645 packets, 7,877,062 bytes); QuickTime Player opened it and Finder revealed it; the saved card showed title, Copy path, summary, Open video, and Show in Finder, and Copy path put the exact path on the clipboard (clipboard restored). (2) Start → HUD Pause (amber dot, Paused · 0 FPS, Resume) → HUD Resume (red dot, 60 FPS) → HUD Stop (HUD closed; 5.811 s, 349 frames, AAC 274 packets, 1,352,659 bytes). Both test MP4s were deleted, QuickTime quit, and the Finder window closed. The HUD layout was adjusted after these runs for flush-right buttons and rechecked in debug previews; the release was then rebuilt (see the next row) |
+| Rebuilt release bundle (2026-12-24, compact window round) | `scripts/build-app.sh release` finished in 2m53s (optimized, thin LTO, stripped); `codesign --verify --deep --strict` passed; binary 16,377,456 bytes (15.6 MiB), x86_64; bundle 17 MB on disk; `python3 scripts/doctor.py` reported Slint 2911 lines, a valid signature, and the compact-window checklist line. The launched release binary showed a 264×380 window (264×352 content) with **Setup needed**, the permission banner, live meters, the Capture tab, and a disabled Start button, because ad-hoc re-signing reset Screen Recording after the rebuild. The user needs to click Repair and turn on Legend in System Settings → Screen Recording before a real recording on this binary; the flush-right HUD layout was checked in debug preview screenshots (recording and live states) |
 
 RTMPS was verified against a local test certificate authority, not a public
 streaming service. Live audio was verified with the debug CLI build against the
@@ -777,18 +793,23 @@ The pause probe is checked in as an ignored manual test:
   verified that 1.5 s of paused time was excluded (4.64 s wall clock produced a
   2.53 s MP4). It records the real display, so it is an ignored test rather than
   headless CI coverage.
-- The 300×420 light setup window (300×448 with the title bar), its five tabs
+- The 264×352 light setup window (264×380 with the title bar), its five tabs
   (Capture, Audio, Video, Output, Guard), the Settings screen with its About
-  section, and the 284×48 HUD were launched and visually inspected on this
-  machine in a debug build (screenshots). The Capture page fits without
-  scrolling; the other pages scroll. The recording dashboard and the "Frame
-  Guard yielding" strip were inspected in a static preview, not through a real
-  recording. The rebuilt release bundle was launched after the ad-hoc re-sign,
-  and its window was inspected in a screenshot (see the verification table).
-  The new presets, Show floating HUD switch, and Copy path button, the
-  maximum-quality shortcut, global hotkey key presses, the auto-stop timer,
-  the pin toggle, and the desktop completion hand-off were not exercised by
-  hand; the native recording path itself was verified through the CLI.
+  section, and the 264×44 HUD were launched and inspected on this machine in
+  debug builds and in the release bundle (screenshots, plus pointer clicks on
+  the tabs, Video presets, Settings and Guard switches, wheel scrolling, and
+  Copy path). Real recordings were made from the release UI with pointer
+  clicks: Start, Pause/Resume and Stop on the HUD, Stop in the main window,
+  the recording dashboard and HUD live stats, the saved-recording card,
+  Copy path, and the QuickTime/Finder completion hand-off all worked (see the
+  verification table). The Capture page fits without scrolling; the other
+  pages scroll. The release was rebuilt after a HUD layout tweak (flush-right
+  buttons) and ad-hoc re-signing reset Screen Recording; the app then showed
+  Setup needed until permission is granted again. The live fields, the Show
+  floating HUD switch, the maximum-quality shortcut, global hotkey key
+  presses, the auto-stop timer, the pin floating behavior, and a real
+  Frame Guard step-down were not exercised by hand; the native recording path
+  itself was also verified through the CLI.
 - Ad-hoc code signing only by default; Developer ID signing and notarization are
   separate release steps that `build-app.sh`/`build-dmg.sh` do not perform unless
   an identity is supplied. The DMG is not a notarized public download.
