@@ -25,7 +25,7 @@ use legend_settings::{
     MIN_AUDIO_BITRATE_KBPS, MIN_RESOLUTION_DIMENSION,
 };
 use legend_sysguard::{FrameGuard, FrameGuardConfig, LoadSampler, ThermalState};
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, ModelRc, PhysicalPosition, SharedString, VecModel};
 
 use crate::{HudWindow, MainWindow};
 
@@ -153,6 +153,7 @@ pub struct Controller {
     live_fps: f64,
     seen_state: SessionState,
     hud_visible: bool,
+    hud_placed: Option<(i32, i32)>,
     closing: bool,
     launch_notice: String,
     last_permission_poll: Instant,
@@ -221,6 +222,7 @@ impl Controller {
             live_fps: 0.0,
             seen_state: SessionState::Idle,
             hud_visible: false,
+            hud_placed: None,
             closing: false,
             launch_notice: load_notice,
             last_permission_poll: Instant::now(),
@@ -427,7 +429,9 @@ impl Controller {
         ui.set_live_adaptive_bitrate(self.settings.live.adaptive_bitrate);
         ui.set_live_enabled(self.settings.live.enabled);
         ui.set_live_server_url(self.settings.live.server_url.clone().into());
-        ui.set_live_stream_key("".into());
+        // Keep whatever the user typed in the stream key field. Refresh and the
+        // microphone prompt also call populate_ui; the key is cleared only after
+        // it is saved to the Keychain or removed.
         ui.set_live_key_note("".into());
         ui.set_live_status_text("".into());
         ui.set_live_bitrate_auto(self.settings.live.bitrate_kbps.is_none());
@@ -822,6 +826,7 @@ impl Controller {
         let show_hud = active && self.settings.ui.show_hud;
         if show_hud != self.hud_visible {
             if show_hud {
+                self.place_hud(ui, hud);
                 let _ = hud.show();
             } else {
                 let _ = hud.hide();
@@ -972,6 +977,33 @@ impl Controller {
         self.seen_state = status.state;
     }
 
+    /// Place the floating HUD above the setup window the first time it opens,
+    /// or below it when there is no room above, so it does not cover the
+    /// recording dashboard. A position the user has dragged is kept.
+    fn place_hud(&mut self, ui: &MainWindow, hud: &HudWindow) {
+        let current = hud.window().position();
+        if let Some((x, y)) = self.hud_placed {
+            if current.x != x || current.y != y {
+                return;
+            }
+        }
+        let main = ui.window().position();
+        let main_size = ui.window().size();
+        let scale = ui.window().scale_factor();
+        let hud_size = hud.window().size();
+        let gap = (8.0 * scale).round() as i32;
+        let title_bar = (28.0 * scale).round() as i32;
+        let x = main.x + (main_size.width as i32 - hud_size.width as i32) / 2;
+        let above = main.y - hud_size.height as i32 - gap;
+        let y = if above >= gap {
+            above
+        } else {
+            main.y + main_size.height as i32 + title_bar + gap
+        };
+        hud.window().set_position(PhysicalPosition::new(x, y));
+        self.hud_placed = Some((x, y));
+    }
+
     /// Persist the privacy and post-recording preferences immediately.
     pub fn on_settings_changed(&mut self, ui: &MainWindow) {
         self.settings.capture.hide_hud_from_capture = ui.get_hide_hud();
@@ -981,6 +1013,8 @@ impl Controller {
         self.settings.ui.check_updates_on_launch = ui.get_check_updates();
         self.settings.ui.always_on_top = ui.get_pinned();
         self.settings.output.auto_stop_minutes = ui.get_auto_stop_minutes().clamp(0, 1440) as u32;
+        self.settings.output.directory = ui.get_output_directory().trim().to_string();
+        self.settings.output.filename_template = ui.get_filename_template().trim().to_string();
         self.settings.audio.audio_bitrate_kbps = ui
             .get_audio_bitrate_kbps()
             .clamp(MIN_AUDIO_BITRATE_KBPS as i32, MAX_AUDIO_BITRATE_KBPS as i32)
@@ -1582,10 +1616,17 @@ impl Controller {
                 self.live_test = None;
                 ui.set_live_test_busy(false);
                 ui.set_live_test_ok(true);
-                ui.set_live_test_text(
+                let rtmps = ui
+                    .get_live_server_url()
+                    .trim()
+                    .to_ascii_lowercase()
+                    .starts_with("rtmps://");
+                let message = if rtmps {
                     "Server reachable. RTMPS certificates and host names are verified. The stream key is checked when you go live."
-                        .into(),
-                );
+                } else {
+                    "Server reachable. Plain RTMP has no certificate check. The stream key is checked when you go live."
+                };
+                ui.set_live_test_text(message.into());
             }
             Ok(Err(message)) => {
                 self.live_test = None;
@@ -1862,13 +1903,18 @@ impl Controller {
 
     pub fn open_output_folder(&mut self, ui: &MainWindow) -> Result<(), String> {
         // Pick up edits made on the Output page without requiring a recording
-        // to be started first.
-        self.settings.output.directory = ui.get_output_directory().trim().to_string();
-        let directory = self
-            .output_path
-            .as_ref()
-            .and_then(|path| path.parent().map(PathBuf::from))
-            .unwrap_or_else(|| expand_path(&self.settings.output.directory));
+        // to be started first. Use the folder shown in the field even when an
+        // earlier recording was saved somewhere else.
+        let typed = ui.get_output_directory().trim().to_string();
+        self.settings.output.directory = typed.clone();
+        let directory = if !typed.is_empty() {
+            expand_path(&typed)
+        } else {
+            self.output_path
+                .as_ref()
+                .and_then(|path| path.parent().map(PathBuf::from))
+                .unwrap_or_else(|| expand_path(&self.settings.output.directory))
+        };
 
         std::fs::create_dir_all(&directory)
             .map_err(|error| format!("Could not open the output folder: {error}"))?;
@@ -2476,17 +2522,27 @@ fn format_duration(duration_ms: u64) -> String {
 fn format_bytes(bytes: u64) -> String {
     if bytes >= 1_000_000_000 {
         format!("{:.2} GB", bytes as f64 / 1_000_000_000.0)
-    } else {
+    } else if bytes >= 1_000_000 {
         format!("{:.1} MB", bytes as f64 / 1_000_000.0)
+    } else {
+        format!("{} KB", (bytes as f64 / 1_000.0).round() as u64)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::recent_recordings;
+    use super::{format_bytes, recent_recordings};
     use std::fs;
     use std::thread::sleep;
     use std::time::Duration;
+
+    #[test]
+    fn byte_labels_use_kb_mb_and_gb() {
+        assert_eq!(format_bytes(0), "0 KB");
+        assert_eq!(format_bytes(223_017), "223 KB");
+        assert_eq!(format_bytes(7_877_062), "7.9 MB");
+        assert_eq!(format_bytes(2_500_000_000), "2.50 GB");
+    }
 
     #[test]
     fn recent_recordings_are_newest_first_and_skip_other_files() {

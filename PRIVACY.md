@@ -19,8 +19,9 @@ capture records only the selected window.
 ## Where data is stored
 
 - **Recordings:** the output folder shown in the Output tab. The default is
-  `~/Movies/Legend`. The final MP4 and any partial file AVAssetWriter creates
-  stay in that folder. Legend does not upload or move them.
+  `~/Movies/Legend`. The final MP4 or MOV file and any partial file
+  AVAssetWriter creates stay in that folder. Legend does not upload or move
+  them.
 - **Settings and profiles:** a TOML file managed by the app at
   `~/Library/Application Support/Legend/profiles.toml`.
 
@@ -35,10 +36,10 @@ capture records only the selected window.
 - **Live stream keys (desktop app):** saved in the macOS login Keychain as
   generic-password items with service `so.legend.recorder.live` and account
   `live-stream-key:<profile>`. The Keychain calls are made by the Swift native
-  helper. A key is written only when you enter it in Output → Live
-  broadcasting and start a recording; the field is then cleared. **Forget saved
-  key** deletes the item for the active profile. Keys are never written to
-  `profiles.toml` or logs.
+  helper. A key is written only when you enter it on the **Stream** page with
+  broadcasting switched on and start a recording; the field is then cleared.
+  **Forget key** deletes the item for the active profile. Keys are never
+  written to `profiles.toml` or logs.
 - **Permissions:** macOS stores Screen Recording and Microphone decisions in
   TCC, outside Legend. The Repair action runs `tccutil reset ScreenCapture` for
   Legend's own bundle id and then asks macOS again.
@@ -70,9 +71,8 @@ An update check contacts
 
 ### Live streaming (Legend Live)
 
-Live streaming is off unless the user starts it. It is available in the
-desktop app under **Output → Live broadcasting** and in the CLI:
-`legend-cli record --rtmp URL`.
+Live streaming is off unless the user starts it. It is available on the
+desktop app's **Stream** page and in the CLI: `legend-cli record --rtmp URL`.
 
 - Legend connects directly to the ingest address supplied by the user: plain
   RTMP (default port 1935) or RTMPS with TLS certificate and host name
@@ -132,9 +132,9 @@ pin-window choice; it stores no readings or measurements.
 
 Legend does not delete recordings or settings automatically. To remove data:
 
-1. Delete the MP4 files in the output folder.
+1. Delete the recording files (MP4 or MOV) in the output folder.
 2. Delete `profiles.toml` at the path above to reset settings.
-3. Delete saved stream keys with **Forget saved key** in the Output tab, in
+3. Delete saved stream keys with **Forget key** on the Stream page, in
    Keychain Access (items labelled "Legend Live stream key", service
    `so.legend.recorder.live`), or run
    `security delete-generic-password -s so.legend.recorder.live -a live-stream-key:default`

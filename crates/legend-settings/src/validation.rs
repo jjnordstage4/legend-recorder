@@ -737,6 +737,14 @@ pub fn validate(
         }
     }
 
+    if settings.output.auto_stop_minutes > 1440 {
+        issues.push(issue(
+            "auto_stop",
+            Severity::Error,
+            "Auto-stop must be between 0 and 1440 minutes.",
+        ));
+    }
+
     if !(MIN_AUDIO_BITRATE_KBPS..=MAX_AUDIO_BITRATE_KBPS)
         .contains(&settings.audio.audio_bitrate_kbps)
     {
@@ -1697,6 +1705,19 @@ mod tests {
             .issues
             .iter()
             .any(|issue| issue.field == "audio_bitrate"));
+    }
+
+    #[test]
+    fn auto_stop_is_bounded_to_one_day() {
+        let mut settings = settings_in("auto-stop");
+        settings.output.auto_stop_minutes = 1440;
+        let report = validate(&settings, &capabilities(), Local::now());
+        assert!(!report.has_errors(), "{:?}", report.issues);
+
+        settings.output.auto_stop_minutes = 1441;
+        let report = validate(&settings, &capabilities(), Local::now());
+        assert!(report.has_errors());
+        assert!(report.issues.iter().any(|issue| issue.field == "auto_stop"));
     }
 
     #[test]

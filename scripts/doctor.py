@@ -197,7 +197,7 @@ def main() -> int:
     print("  - Idle controller skips native status polling and Slint repaints; GPU probe cached for 1 s")
     print("  - Compact window: 264×352 (264×380 with title bar); floating HUD 264×44")
     print("  - UI: Legend Deck — adaptive light/dark, dark icon dock with 7 tabs (Capture, Audio, Video, Stream, Output, Guard, System)")
-    print("  - Video: H.264 on GPU, HEVC on CPU; ProRes 422 LT / 422 / 422 HQ / 4444 to QuickTime .mov; AAC bitrate 96–256 kbps")
+    print("  - Video: H.264 on GPU, HEVC on CPU; ProRes 422 LT / 422 / 422 HQ / 4444 to QuickTime .mov; AAC bitrate buttons 96/128/192/256 kbps (range 64–320)")
     print("  - Release profile: opt-level 3, codegen-units 1, thin LTO, stripped, panic=abort")
     print("  - Slint features: winit backend, femtovg renderer, accessibility, std/compat only")
     return 0

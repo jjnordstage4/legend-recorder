@@ -34,6 +34,27 @@ private func legendKeychainQuery(service: String, account: String) -> [String: A
     ]
 }
 
+// Find an item reference without reading its secret. A reference lookup needs
+// no trust, so it works silently for an item saved by an earlier build.
+private func legendKeychainItemRef(service: String, account: String) -> SecKeychainItem? {
+    var query = legendKeychainQuery(service: service, account: account)
+    query[kSecReturnRef as String] = true
+    query[kSecMatchLimit as String] = kSecMatchLimitOne
+    var result: CFTypeRef?
+    let status = SecItemCopyMatching(query as CFDictionary, &result)
+    guard status == errSecSuccess, let result = result else {
+        return nil
+    }
+    return (result as! SecKeychainItem)
+}
+
+// Delete through the item reference. SecItemDelete refuses an item created by
+// a different build of an ad-hoc signed app with errSecInvalidOwnerEdit
+// (-25244); the reference delete removes it without a prompt.
+private func legendKeychainDeleteRef(_ item: SecKeychainItem) -> OSStatus {
+    return SecKeychainItemDelete(item)
+}
+
 @_cdecl("legend_keychain_set")
 public func legendKeychainSet(_ servicePointer: UnsafePointer<CChar>?,
                               _ accountPointer: UnsafePointer<CChar>?,
@@ -45,17 +66,27 @@ public func legendKeychainSet(_ servicePointer: UnsafePointer<CChar>?,
     }
     let data = Data(bytes: secretPointer, count: strlen(secretPointer))
     let query = legendKeychainQuery(service: service, account: account)
-    let update: [String: Any] = [kSecValueData as String: data]
-    // Update first so an existing key is replaced in place under the same
-    // item and access record; add only when no item exists yet.
-    var status = SecItemUpdate(query as CFDictionary, update as CFDictionary)
-    if status == errSecItemNotFound {
-        var add = query
-        add[kSecValueData as String] = data
-        add[kSecAttrLabel as String] = "Legend Live stream key"
-        add[kSecAttrDescription as String] = "Legend Live stream key"
-        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
-        status = SecItemAdd(add as CFDictionary, nil)
+    // Replace by removing the old item through its reference and adding a new
+    // one. Updating another build's item in place succeeds, but the old build
+    // stays the only trusted reader, so the next launch asks for the Mac
+    // password. A new item trusts the build that saves it.
+    if let existing = legendKeychainItemRef(service: service, account: account) {
+        let deleteStatus = legendKeychainDeleteRef(existing)
+        if deleteStatus != errSecSuccess && deleteStatus != errSecItemNotFound {
+            let update: [String: Any] = [kSecValueData as String: data]
+            let status = SecItemUpdate(query as CFDictionary, update as CFDictionary)
+            return status == errSecSuccess ? 0 : Int32(status)
+        }
+    }
+    var add = query
+    add[kSecValueData as String] = data
+    add[kSecAttrLabel as String] = "Legend Live stream key"
+    add[kSecAttrDescription as String] = "Legend Live stream key"
+    add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+    var status = SecItemAdd(add as CFDictionary, nil)
+    if status == errSecDuplicateItem {
+        let update: [String: Any] = [kSecValueData as String: data]
+        status = SecItemUpdate(query as CFDictionary, update as CFDictionary)
     }
     return status == errSecSuccess ? 0 : Int32(status)
 }
@@ -105,7 +136,21 @@ public func legendKeychainDelete(_ servicePointer: UnsafePointer<CChar>?,
     }
     let query = legendKeychainQuery(service: service, account: account)
     let status = SecItemDelete(query as CFDictionary)
-    return (status == errSecSuccess || status == errSecItemNotFound) ? 0 : Int32(status)
+    if status == errSecSuccess || status == errSecItemNotFound {
+        return 0
+    }
+    // Items saved by an earlier build (a different ad-hoc code signature)
+    // refuse SecItemDelete with errSecInvalidOwnerEdit. Remove those through
+    // their item reference, which works without a prompt.
+    if status == errSecInvalidOwnerEdit,
+       let item = legendKeychainItemRef(service: service, account: account) {
+        let refStatus = legendKeychainDeleteRef(item)
+        if refStatus == errSecSuccess || refStatus == errSecItemNotFound {
+            return 0
+        }
+        return Int32(refStatus)
+    }
+    return Int32(status)
 }
 
 // MARK: - Recording activity and system performance

@@ -67,8 +67,10 @@ the 0.1.0 release, available in the desktop app on the **Stream** page and in
 - In the desktop app the stream key is stored in the macOS login Keychain
   (per profile) when recording starts and is never written to `profiles.toml`.
   The Stream page has a quality preset, custom live size/FPS fields, show/hide
-  key switch, Forget saved key, Test server (DNS/TCP and RTMPS TLS check
-  without sending the key or media), automatic video bitrate or manual Mbps,
+  key switch, Forget key (also removes items saved by an older build, which
+  macOS refuses to delete through the normal API), Test server (DNS/TCP and
+  RTMPS TLS check without sending the key or media), automatic video bitrate
+  or manual Mbps,
   AAC bitrate, a 1–10 s keyframe interval, adaptive bitrate, an auto-reconnect
   switch, and a Stop live stream button while recording. Live preferences
   (profile schema 5) are saved in the versioned profile store.
@@ -219,13 +221,13 @@ system-load guard, and a new interface round:
 | Automatic (up to 600 Mbps) or manual bitrate | Working |
 | System audio + microphone tracks | Working on macOS 13+ |
 | Pause / resume with timestamp correction | Implemented; verified by a manual probe, not headless CI |
-| 264×352 Slint setup window | Working; current "Legend Deck" design with a dark bottom icon dock, seven tabs (Capture, Audio, Video, Stream, Output, Guard, System), light/dark system theme, blue accent, quick preset tiles, and custom steppers; checked in debug-build screenshots (dark and light) and pointer clicks on the dock, presets, FPS segment, codec popup, audio bitrate, steppers, Stream controls, Guard, and System switches; the recording and HUD states were preview-checked |
+| 264×352 Slint setup window | Working; current "Legend Deck" design with a dark bottom icon dock, seven tabs (Capture, Audio, Video, Stream, Output, Guard, System), light/dark system theme, blue accent, quick preset tiles, and custom steppers; checked in debug-build screenshots (dark and light) and pointer clicks on the dock, presets, FPS segment, codec popup, audio bitrate, steppers, Stream controls, Guard, and System switches; real recordings, hotkeys, auto-stop, HUD placement, and a local live run were exercised on the debug build (see the verification table) |
 | Video codecs | H.264 (GPU hardware encoder when present), HEVC (CPU software), and ProRes 422 LT / 422 / 422 HQ / 4444 (constant quality, QuickTime .mov); AV1 stays in the enum but is not offered unless the probe reports an encoder |
 | Floating always-on-top recording HUD | Working at 264×44, a rounded theme-aware bar with a red recording tick (amber when paused), state, timer, live badge, and pause/stop; checked in debug previews for recording, paused, live, dark, and light; hidden from capture by default and can be turned off on System |
-| Frame Guard (C + Rust sysguard) | Implemented: C CPU/GPU/memory probe, thermal and Low Power inputs, step-down/restore policy with unit tests; not yet measured in a real overloaded recording |
-| Global hotkeys (⌥⌘R, ⌥⌘P), auto-stop timer, pinned window | Implemented; registration tested in a native unit test; key presses, auto-stop, and toggles were not exercised by hand on this machine |
+| Frame Guard (C + Rust sysguard) | Implemented: C CPU/GPU/memory probe, thermal and Low Power inputs, step-down/restore policy with unit tests; in a debug-build recording under 4-core CPU stress the capture cap stepped 60 → 20 FPS at 87% CPU and recovered 20 → 27 FPS after calm; GPU readings still depend on IOKit utilization keys |
+| Global hotkeys (⌥⌘R, ⌥⌘P), auto-stop timer, pinned window | ⌥⌘R start/stop, ⌥⌘P pause/resume, and the 1-minute auto-stop were exercised by hand on the debug build; registration is unit-tested; the pinned-window toggle was not rechecked this round |
 | In-app update check | Working: GitHub release check, release notes, verified DMG download |
-| Live streaming (RTMP/RTMPS, H.264 + AAC, presets, adaptive bitrate, GPU-aware load governor) | Unreleased: desktop Stream page and CLI; tested against a local ingest server; the Stream page was checked in debug screenshots and pointer checks of its on/off switch, preset picker, and stepper; Test server, Forget key, and a live stream from the desktop UI were not re-run in this round |
+| Live streaming (RTMP/RTMPS, H.264 + AAC, presets, adaptive bitrate, GPU-aware load governor) | Unreleased: desktop Stream page and CLI; the debug desktop build ran Test server, broadcast, Stop live stream, Keychain save/reuse, and Forget key against a local RTMP ingest; a public ingest, RTMPS from the desktop page, and release-build live audio were not tested this round |
 | Low-impact performance mode + Swift native layer | Working: variable-frame-rate low-impact capture, background-friendly scheduling, Swift Keychain/power APIs; tests pass |
 | Headless CLI | Working on macOS |
 | Custom DMG installer | Working: branded 800×508 Finder window, app + Applications target, custom icons, checksum |
@@ -444,7 +446,7 @@ If the app still reports **Setup needed** while Legend is already switched on,
 macOS is holding a stale permission record from an older build (ad-hoc signed
 builds get a new signature on every rebuild). Use **Repair** in the access
 banner: it clears Legend's own Screen Recording record, asks again, and opens
-the settings pane. **Fix access** re-requests the permission and opens the pane;
+the settings pane. **Settings** re-requests the permission and opens the pane;
 **Relaunch** restarts Legend so a new grant takes effect.
 
 Set `LEGEND_SIGN_IDENTITY` when building to sign with a real Developer ID
@@ -697,6 +699,8 @@ verification):
 | Rebuilt release bundle (2026-12-24, compact window round) | `scripts/build-app.sh release` finished in 2m53s (optimized, thin LTO, stripped); `codesign --verify --deep --strict` passed; binary 16,377,456 bytes (15.6 MiB), x86_64; bundle 17 MB on disk; `python3 scripts/doctor.py` reported Slint 2911 lines, a valid signature, and the compact-window checklist line. The launched release binary showed a 264×380 window (264×352 content) with **Setup needed**, the permission banner, live meters, the Capture tab, and a disabled Start button, because ad-hoc re-signing reset Screen Recording after the rebuild. The user needs to click Repair and turn on Legend in System Settings → Screen Recording before a real recording on this binary; the flush-right HUD layout was checked in debug preview screenshots (recording and live states) |
 | Legend Deck UI + ProRes + audio quality, debug build (2026-12-24) | 264×352 window (264×380 with title bar) and 264×44 HUD inspected in dark and light screenshots (per-app `NSRequiresAquaSystemAppearance` set, then deleted): all seven pages (Capture with banner, ready, and Screen/Window/Area; Audio with microphone on and AAC bitrate buttons; Video with 720p30/1080p60/1440p60/4K60 tiles, HEVC, and ProRes 422 HQ with bitrate hidden; Stream off/on/Custom with live preflight; Output with last-saved card and recent list; Guard with gauges; System with permissions/updates/hotkeys/About), the recording dashboard (LIVE, Frame Guard strip, Stop live stream), paused, and the HUD in dark/light recording and paused states. Adding a codec popup, clicking tiles, and typing/stepping showed no clipping after the stock SpinBox was replaced with a custom compact stepper. Pointer checks (CGEvent): dock tabs, 1080p60 and 720p30 tiles (resolution and FPS changed), FPS 120 segment, codec popup → ProRes 4444, Audio 192/256/128 kbps buttons (saved 192 and 256, restored 128), Stream broadcast switch and preset picker (saved, plus live keyframe stepper 2→3→2), Guard switch and Low impact/Balanced (saved, restored), System Keep Legend on top, Show floating HUD, Hide HUD from recordings, and Output Auto-stop stepper (saved/restored); the profile was restored from the pre-test backup. Native Swift probe on this Intel Mac: AVAssetWriter wrote 10-frame ProRes 422, 422 HQ, and 4444 QuickTime `.mov` files with AAC 192 kbps (27,167 / 27,167 / 37,407 bytes) when `AVVideoAllowFrameReorderingKey` is omitted (it is rejected for ProRes); `legend-cli inspect` reported each ProRes codec and still read an H.264 `.mp4` probe. `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` (132 passed, 1 ignored), `cargo fmt --all`, and `git diff --check` passed. Real recording, Start/Stop, Pause/Stop, hotkeys, update download, live server test, and live streaming were not re-run in this round (Screen Recording is off for the re-signed debug app; the CLI reported no displays) |
 | Rebuilt release bundle (2026-12-24, Legend Deck UI + ProRes + audio quality) | `scripts/build-app.sh release` finished in 4m45s (optimized, thin LTO, stripped); `codesign --verify --deep --strict` passed; binary 16,498,624 bytes (15.7 MiB), x86_64; bundle 17.4 MB on disk; `python3 scripts/doctor.py` reported Slint 3030 lines, a valid signature, and the new Legend Deck / ProRes / AAC checklist lines. The launched release binary showed a 264×380 window (264×352 content) with the new Capture page, the dark bottom icon dock (seven tabs), **Setup needed**, the permission banner, preflight summary, and a disabled Record button, because ad-hoc re-signing reset Screen Recording after the rebuild. A real recording on this binary was not run; the user needs to click Repair and turn on Legend in System Settings → Screen Recording before a capture. The profile was restored from the pre-test backup (schema 4) after pointer tests |
+| Legend Deck real capture, hotkeys, auto-stop, Frame Guard, and local live round (debug build, 2026-12-24) | CLI (debug, terminal Screen Recording and Microphone granted): H.264 MP4 1152×720 2.2 s with system audio at 192 kbps (54 frames, AAC 48 kHz stereo, 106 packets); ProRes 422 LT / 422 / 422 HQ / 4444 QuickTime .mov files (57 / 65 / 61 frames in about 2 s; HQ with 256 kbps system audio: 4.3 MB, AAC 104 packets); ignored pause probe passed (2.505 s media, ~4.6 s wall clock). Desktop debug UI with real capture: fixed the Output page so Save folder and File name edits save immediately, refresh Recent recordings (KB labels below 1 MB), and Open folder uses the typed folder; Auto-stop accepts 0–1440 minutes with validation; the 264×44 HUD now opens above the setup window at 588,82 instead of covering the recording dashboard; the stream-key field text survives Refresh. Pointer and hotkey recordings: Record/Stop (38.303 s, 1440×900 H.264, 1872 frames, AAC 48 kHz stereo, 1795 packets, 4,044,177 bytes); ⌥⌘R start/stop; ⌥⌘P pause/resume (amber Paused, 0 FPS, Resume button); main Pause/Resume/Stop (5.926 s, 284 frames); Auto-stop 1 min stopped and saved by itself (60.200 s, 2997 frames, 6.6 MB, notice "Auto-stop ended the recording after 1 min."); Recent recordings listed the new files. Frame Guard on during 4 CPU burners: "Frame Guard ready, 60 FPS, 45% CPU, 8% GPU" → "Frame Guard yielding, 20 of 60 FPS, 87% CPU, 3% GPU" → recovered to "27 of 60 FPS, 49% CPU, 4% GPU" after the load stopped. Stream page with local ingest rtmp://127.0.0.1:19350/live: Test server reported the server reachable (plain RTMP, so no certificate check), broadcasting published H.264 + AAC (ingest saw 321 video tags, 4 keyframes, 267 audio tags), Stop live stream cleared LIVE while the MP4 kept recording, the saved Keychain key was reused silently on the next recording, and Forget key removed it. Fixed Keychain error -25244: Forget key falls back to SecKeychainItemDelete on the item reference, and saving a key deletes the old item and adds a new one owned by the running build (a key created 2026-12-18 by an older build was removed silently). `cargo test --workspace`: 134 passed, 1 ignored; `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --all`, and `git diff --check` passed. Profile restored from the pre-test backup; test recordings deleted |
+| Rebuilt release bundle (2026-12-24, real capture, hotkeys, auto-stop, Frame Guard, and Keychain round) | `scripts/build-app.sh release` finished in 4m26s (optimized, thin LTO, stripped); `codesign --verify --deep --strict` passed ("valid on disk", "satisfies its Designated Requirement"); binary 16,515,440 bytes (15.8 MiB), x86_64; bundle 17.4 MB on disk; `python3 scripts/doctor.py` reported a valid signature and the updated AAC bitrate checklist line. The launched release bundle showed a 264×380 window (264×352 content) with the Legend Deck Capture page, seven-tab dock, **Setup needed**, the permission banner (Settings, Repair, Relaunch), preflight summary, and a disabled Record button, because ad-hoc re-signing reset Screen Recording after the rebuild. A real recording on this binary was not run; use Repair and relaunch, or enable Legend in System Settings → Screen Recording, before capturing |
 
 RTMPS was verified against a local test certificate authority, not a public
 streaming service. Live audio was verified with the debug CLI build against the
@@ -732,10 +736,11 @@ The pause probe is checked in as an ignored manual test:
 ## Current limitations (honest list)
 
 - **Live streaming is unreleased.** It is on `main` after 0.1.0 and not in the
-  0.1.0 DMG. The desktop UI compiles and its validation/Keychain paths are
-  covered by crate tests, but no automated test drives the desktop live flow
-  end to end; a public RTMP/RTMPS ingest, release-build audio, and long sessions
-  were not tested.
+  0.1.0 DMG. The debug desktop build ran the Stream page flow end to end
+  against a local RTMP ingest (Test server, publish, Stop live stream,
+  Keychain save/reuse, Forget key), but no automated test drives it; a public
+  RTMP/RTMPS ingest, RTMPS from the desktop page, release-build live audio, and
+  long sessions were not tested.
 - **Live encoding costs extra work.** Streaming runs a second H.264 encoder
   beside the recording encoder plus a native AAC mixer/encoder. Live video and
   audio work now run off the capture callbacks on separate serial queues, and
@@ -751,10 +756,14 @@ The pause probe is checked in as an ignored manual test:
   frames. Low-impact speed and CPU savings were not benchmarked with a power
   meter or Activity Monitor in this pass.
 - **Stream key storage differs by surface.** The desktop app stores keys in the
-  macOS login Keychain per profile and clears the key field after saving; an
-  unsigned or ad-hoc rebuilt app can make macOS ask for Keychain access again.
-  Use **Forget saved key** on the Stream page to remove the key for the active
-  profile. The CLI still takes the key in `--rtmp`, so it can appear in shell
+  macOS login Keychain per profile and clears the key field after saving.
+  Saving a key removes the old item and adds a new one owned by the running
+  build, so a rebuilt ad-hoc app reads its own key without a prompt; reading a
+  key saved by an older build can still make macOS ask for access once until
+  the key is entered again or removed. Use **Forget key** on the Stream page to
+  remove the key for the active profile; it also removes items saved by an
+  older build, which macOS refuses to delete through the normal API (error
+  -25244). The CLI still takes the key in `--rtmp`, so it can appear in shell
   history or the process list.
 - **Live reconnect limits.** Each connection is a fresh publish session with
   timestamps starting at zero and fresh AVC/AAC headers; destinations that
@@ -782,7 +791,7 @@ The pause probe is checked in as an ignored manual test:
   come from the existing Swift helper.
 - Window capture on other platforms, Windows 7, and Linux capture do not exist
   because Legend is macOS-only today.
-- MP4 only. No MKV/WebM/MOV selection yet.
+- **Containers:** MP4 for H.264 and HEVC, or QuickTime MOV for ProRes 422 LT / 422 / 422 HQ / 4444. No MKV or WebM.
 - 8K and 120 FPS are supported settings, not a promise that every Mac can
   encode them in real time. On this Intel Mac, 8K30 produced a valid full-length
   file with only 12 frames in 2 s, while 4K60 ranged from about 48 to 58 FPS and
@@ -808,28 +817,32 @@ The pause probe is checked in as an ignored manual test:
   (for example by the window manager) stops the recording and keeps the HUD
   visible until finalization completes.
 - The UI is intentionally compact and not yet fully keyboard/screen-reader
-  accessible; the standard combo boxes and spin boxes are the current baseline.
+  accessible. Stock combo boxes and switches are used alongside custom compact
+  steppers and segmented controls (typed input, arrow keys, and step arrows);
+  full keyboard focus order and VoiceOver labels for every control are not done.
 - Pause/resume is wired through the engine and HUD. A manual macOS probe
   verified that 1.5 s of paused time was excluded (4.64 s wall clock produced a
   2.53 s MP4). It records the real display, so it is an ignored test rather than
   headless CI coverage.
-- The 264×352 light setup window (264×380 with the title bar), its five tabs
-  (Capture, Audio, Video, Output, Guard), the Settings screen with its About
-  section, and the 264×44 HUD were launched and inspected on this machine in
-  debug builds and in the release bundle (screenshots, plus pointer clicks on
-  the tabs, Video presets, Settings and Guard switches, wheel scrolling, and
-  Copy path). Real recordings were made from the release UI with pointer
-  clicks: Start, Pause/Resume and Stop on the HUD, Stop in the main window,
-  the recording dashboard and HUD live stats, the saved-recording card,
-  Copy path, and the QuickTime/Finder completion hand-off all worked (see the
-  verification table). The Capture page fits without scrolling; the other
-  pages scroll. The release was rebuilt after a HUD layout tweak (flush-right
-  buttons) and ad-hoc re-signing reset Screen Recording; the app then showed
-  Setup needed until permission is granted again. The live fields, the Show
-  floating HUD switch, the maximum-quality shortcut, global hotkey key
-  presses, the auto-stop timer, the pin floating behavior, and a real
-  Frame Guard step-down were not exercised by hand; the native recording path
-  itself was also verified through the CLI.
+- The 264×352 **Legend Deck** window (264×380 with the title bar), its seven
+  tabs (Capture, Audio, Video, Stream, Output, Guard, System), and the 264×44
+  HUD were inspected in debug builds and in the release bundle (screenshots,
+  plus pointer clicks on dock tabs, video preset tiles, the FPS segment, the
+  codec popup, audio bitrate buttons, steppers, Stream controls, Guard, and
+  System switches). The Capture page fits without scrolling; the other pages
+  scroll. Real recordings from the desktop UI were last made on the earlier
+  compact build with pointer clicks: Start, Pause/Resume and Stop on the HUD,
+  Stop in the main window, the dashboard and HUD stats, the saved-recording
+  card, Copy path, and the QuickTime/Finder hand-off (see the verification
+  table). With the Legend Deck code, the debug build made real recordings from
+  the desktop UI: pointer Record/Stop, main Pause/Resume/Stop, ⌥⌘R start/stop,
+  ⌥⌘P pause/resume, a 1-minute auto-stop run, Frame Guard stepping down under
+  4-core CPU stress, and a Stream page test/publish/Stop live stream/Forget key
+  run against a local ingest. The debug CLI also rechecked H.264 MP4 with
+  system audio, ProRes 422 LT / 422 / 422 HQ / 4444 MOV files, and the manual
+  pause probe. The pinned-window toggle and a public live ingest were not
+  rechecked. Ad-hoc re-signing can reset Screen Recording; use Repair and
+  relaunch if the app shows Setup needed.
 - Ad-hoc code signing only by default; Developer ID signing and notarization are
   separate release steps that `build-app.sh`/`build-dmg.sh` do not perform unless
   an identity is supplied. The DMG is not a notarized public download.
@@ -863,12 +876,13 @@ cargo test --workspace
 ```
 
 `legend-capabilities` has a native integration test that reads the real machine
-inventory; it does not prompt for permissions. The workspace currently has 125
-passing tests (3 in `legend-capabilities`, 15 in `legend-core`, 45 in
-`legend-live`, 43 in `legend-settings`, 7 in `legend-sysguard`, 4 in
-`legend-platform-macos`, and 8 in `legend-update`) plus one ignored manual
-pause probe. `cargo clippy --workspace --all-targets -- -D warnings`,
-`cargo fmt --all`, and `git diff --check` pass on 2026-12-20.
+inventory; it does not prompt for permissions. The workspace currently has 134
+passing tests (1 in `legend-capabilities`, 4 in `legend-cli`, 16 in
+`legend-core`, 2 in `legend-desktop`, 45 in `legend-live`, 4 in
+`legend-platform-macos`, 47 in `legend-settings`, 7 in `legend-sysguard`, and 8
+in `legend-update`) plus one ignored manual pause probe.
+`cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --all`, and
+`git diff --check` pass on 2026-12-24.
 
 ## Roadmap
 

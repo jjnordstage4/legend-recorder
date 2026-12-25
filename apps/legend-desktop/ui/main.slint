@@ -308,6 +308,14 @@ component CompactSpin inherits Rectangle {
             text-input.text = root.value;
         }
 
+        // Drop a partial or out-of-range entry when focus leaves the field so
+        // the text always matches the value that Record will use.
+        changed has-focus => {
+            if !text-input.has-focus {
+                text-input.text = root.value;
+            }
+        }
+
         edited => {
             if self.text.is-float() {
                 let typed = self.text.to-float();
@@ -1499,6 +1507,10 @@ export component MainWindow inherits Window {
                         HintText {
                             text: "AAC bitrate for each audio track in the recording file.";
                         }
+
+                        if root.audio-bitrate-kbps != 96 && root.audio-bitrate-kbps != 128 && root.audio-bitrate-kbps != 192 && root.audio-bitrate-kbps != 256 : HintText {
+                            text: "Current profile setting: " + root.audio-bitrate-kbps + " kbps. Pick a value above to change it.";
+                        }
                     }
 
                     HintText {
@@ -2127,6 +2139,7 @@ export component MainWindow inherits Window {
                             text <=> root.output-directory;
                             height: 28px;
                             min-width: 0px;
+                            edited(text) => { root.settings-changed(); }
                         }
                     }
 
@@ -2139,6 +2152,7 @@ export component MainWindow inherits Window {
                             text <=> root.filename-template;
                             height: 28px;
                             min-width: 0px;
+                            edited(text) => { root.settings-changed(); }
                         }
                     }
 
@@ -2162,7 +2176,7 @@ export component MainWindow inherits Window {
                         CompactSpin {
                             value <=> root.auto-stop-minutes;
                             minimum: 0;
-                            maximum: 480;
+                            maximum: 1440;
                             field-width: 54px;
                             edited(v) => { root.settings-changed(); }
                         }
@@ -2174,6 +2188,10 @@ export component MainWindow inherits Window {
                             width: 22px;
                             vertical-alignment: center;
                         }
+                    }
+
+                    HintText {
+                        text: "0 turns it off. The file is saved at the limit.";
                     }
 
                     if root.last-saved : Rectangle {
