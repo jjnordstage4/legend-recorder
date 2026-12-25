@@ -13,7 +13,8 @@ Depending on the source you choose, Legend reads:
 - the system output audio mix, when system audio is enabled;
 - one microphone input, when a microphone is enabled.
 
-Legend excludes its own setup window and HUD from **display** capture. Window
+Legend excludes its own window from **display** capture by default. The
+**Hide Legend windows** switch on the Capture page controls this. Window
 capture records only the selected window.
 
 ## Where data is stored
@@ -21,13 +22,24 @@ capture records only the selected window.
 - **Recordings:** the output folder shown in the Output tab. The default is
   `~/Movies/Legend`. The final MP4 or MOV file and any partial file
   AVAssetWriter creates stay in that folder. Legend does not upload or move
-  them.
+  them. **Stream** mode saves no file.
+- **Screenshots:** **Tools → Take screenshot** saves a PNG of the current
+  source to the output folder. It uses the same screen, window, or area choice
+  as a recording.
+- **Clipboard:** only when you ask for it, **Copy path**, **Copy path when
+  saved**, and **Copy diagnostics** put plain text on the system clipboard.
+  Diagnostics contain app version, macOS version, Mac model, CPU cores,
+  profile name, session mode, source summary, displays, codecs, live on/off,
+  output folder, and profile path. They never include the stream key or
+  recording contents.
 - **Settings and profiles:** a TOML file managed by the app at
   `~/Library/Application Support/Legend/profiles.toml`.
 
   It stores capture mode, display/window/area selection, codec, FPS, bitrate,
   audio flags, microphone id, output folder, filename template, interface
-  preferences, the low-impact performance choice, and live preferences
+  preferences, the low-impact performance choice, the session mode (Record,
+  Stream, or Both), the start delay, the recording keyframe interval, the
+  Hide Legend windows choice, Copy path when saved, and live preferences
   (whether live is on, the server address without the stream key, quality
   preset, custom live size and frame-rate cap, automatic or manual live video
   bitrate, adaptive-bitrate choice, audio bitrate, keyframe interval, and
@@ -37,7 +49,8 @@ capture records only the selected window.
   generic-password items with service `so.legend.recorder.live` and account
   `live-stream-key:<profile>`. The Keychain calls are made by the Swift native
   helper. A key is written only when you enter it on the **Stream** page with
-  broadcasting switched on and start a recording; the field is then cleared.
+  **Live streaming** switched on and start a stream or a recording with live;
+  the field is then cleared.
   **Forget key** deletes the item for the active profile. Keys are never
   written to `profiles.toml` or logs.
 - **Permissions:** macOS stores Screen Recording and Microphone decisions in

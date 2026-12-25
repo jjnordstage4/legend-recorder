@@ -16,18 +16,19 @@ use legend_live::{
 };
 use legend_platform_macos::{MacRecorder as Recorder, StreamEncoderConfig};
 use legend_settings::{
-    default_profile_path, expand_path, resolve_dimensions_for, validate, validate_live,
-    CaptureMode, LivePreset, LiveResolution, ProfileStore, RecordingSettings, RegionSettings,
-    ResolutionPreset, LIVE_DEFAULT_AUDIO_BITRATE_KBPS, LIVE_MAX_AUDIO_BITRATE_KBPS,
-    LIVE_MAX_FPS as LIVE_SETTINGS_MAX_FPS, LIVE_MAX_KEYFRAME_INTERVAL_SECS,
-    LIVE_MIN_AUDIO_BITRATE_KBPS, LIVE_MIN_FPS as LIVE_SETTINGS_MIN_FPS,
-    LIVE_MIN_KEYFRAME_INTERVAL_SECS, MAX_AUDIO_BITRATE_KBPS, MAX_FPS, MAX_RESOLUTION_DIMENSION,
-    MIN_AUDIO_BITRATE_KBPS, MIN_RESOLUTION_DIMENSION,
+    default_profile_path, expand_path, free_space_bytes, resolve_dimensions_for, validate_for,
+    validate_live, CaptureMode, LivePreset, LiveResolution, ProfileStore, RecordingSettings,
+    RegionSettings, ResolutionPreset, SessionMode, LIVE_DEFAULT_AUDIO_BITRATE_KBPS,
+    LIVE_MAX_AUDIO_BITRATE_KBPS, LIVE_MAX_FPS as LIVE_SETTINGS_MAX_FPS,
+    LIVE_MAX_KEYFRAME_INTERVAL_SECS, LIVE_MIN_AUDIO_BITRATE_KBPS,
+    LIVE_MIN_FPS as LIVE_SETTINGS_MIN_FPS, LIVE_MIN_KEYFRAME_INTERVAL_SECS, MAX_AUDIO_BITRATE_KBPS,
+    MAX_COUNTDOWN_SECS, MAX_FPS, MAX_KEYFRAME_INTERVAL_SECS, MAX_RESOLUTION_DIMENSION,
+    MIN_AUDIO_BITRATE_KBPS, MIN_KEYFRAME_INTERVAL_SECS, MIN_RESOLUTION_DIMENSION,
 };
 use legend_sysguard::{FrameGuard, FrameGuardConfig, LoadSampler, ThermalState};
-use slint::{ComponentHandle, ModelRc, PhysicalPosition, SharedString, VecModel};
+use slint::{ModelRc, SharedString, VecModel};
 
-use crate::{HudWindow, MainWindow};
+use crate::MainWindow;
 
 /// Keychain service for live stream keys. The account is per profile, so each
 /// profile has its own stream key and no key is written to profiles.toml.
@@ -152,8 +153,12 @@ pub struct Controller {
     last_measure: Instant,
     live_fps: f64,
     seen_state: SessionState,
-    hud_visible: bool,
-    hud_placed: Option<(i32, i32)>,
+    /// Mode of the session that is running (or ran last).
+    active_mode: SessionMode,
+    /// Deadline of a pending start delay. None when no delay is running.
+    countdown_deadline: Option<Instant>,
+    countdown_text: String,
+    last_screenshot: Option<PathBuf>,
     closing: bool,
     launch_notice: String,
     last_permission_poll: Instant,
@@ -186,7 +191,10 @@ impl Controller {
                 format!("Saved settings could not be loaded ({error}); defaults are in use."),
             ),
         };
-        let settings = profile_store.active().clone();
+        let mut settings = profile_store.active().clone();
+        if settings.session.mode.goes_live() && !settings.live.enabled {
+            settings.session.mode = SessionMode::Record;
+        }
         let resolutions = vec![
             ResolutionPreset::Native,
             ResolutionPreset::P720,
@@ -221,8 +229,10 @@ impl Controller {
             last_measure: Instant::now(),
             live_fps: 0.0,
             seen_state: SessionState::Idle,
-            hud_visible: false,
-            hud_placed: None,
+            active_mode: SessionMode::Record,
+            countdown_deadline: None,
+            countdown_text: String::new(),
+            last_screenshot: None,
             closing: false,
             launch_notice: load_notice,
             last_permission_poll: Instant::now(),
@@ -428,6 +438,7 @@ impl Controller {
         );
         ui.set_live_adaptive_bitrate(self.settings.live.adaptive_bitrate);
         ui.set_live_enabled(self.settings.live.enabled);
+        ui.set_live_service(Self::live_service_index(&self.settings.live.server_url));
         ui.set_live_server_url(self.settings.live.server_url.clone().into());
         // Keep whatever the user typed in the stream key field. Refresh and the
         // microphone prompt also call populate_ui; the key is cleared only after
@@ -478,12 +489,33 @@ impl Controller {
         ui.set_output_directory(self.settings.output.directory.clone().into());
         ui.set_filename_template(self.settings.output.filename_template.clone().into());
         self.refresh_recent_files(ui);
-        ui.set_show_hud(self.settings.ui.show_hud);
-        ui.set_hide_hud(self.settings.capture.hide_hud_from_capture);
+        ui.set_session_mode(Self::session_mode_index(self.settings.session.mode));
+        ui.set_mode_detail(self.settings.session.mode.detail().into());
+        ui.set_exclude_legend_windows(self.settings.capture.exclude_legend_windows);
+        ui.set_countdown_secs(self.settings.capture.countdown_secs.min(MAX_COUNTDOWN_SECS) as i32);
+        ui.set_keyframe_seconds(
+            self.settings
+                .video
+                .keyframe_interval_secs
+                .clamp(MIN_KEYFRAME_INTERVAL_SECS, MAX_KEYFRAME_INTERVAL_SECS) as i32,
+        );
+        ui.set_copy_path_on_finish(self.settings.ui.copy_path_on_finish);
+        ui.set_counting_down(false);
+        ui.set_countdown_text("".into());
+        ui.set_stream_only(false);
+        ui.set_screenshot_note("".into());
+        ui.set_has_screenshot(
+            self.last_screenshot
+                .as_ref()
+                .is_some_and(|path| path.exists()),
+        );
+        self.countdown_deadline = None;
+        self.countdown_text.clear();
         ui.set_open_video_on_finish(self.settings.ui.open_video_on_finish);
         ui.set_reveal_in_finder_on_finish(self.settings.ui.reveal_in_finder_on_finish);
         ui.set_check_updates(self.settings.ui.check_updates_on_launch);
         ui.set_status_line(self.status_line(permission_granted).into());
+        ui.set_storage_text(self.storage_text(ui).into());
         self.refresh_system(ui, false, false, true);
         self.refresh_preflight(ui);
 
@@ -494,33 +526,49 @@ impl Controller {
     }
 
     pub fn start_from_ui(&mut self, ui: &MainWindow) -> Result<(), String> {
+        // A click or hotkey during the start delay cancels it.
+        if self.countdown_deadline.is_some() {
+            self.cancel_countdown(ui);
+            return Ok(());
+        }
+        self.sync_settings_from_ui(ui);
+        let precheck = self.precheck_from_ui(ui);
+        self.refresh_preflight(ui);
+        precheck?;
+        let countdown = self.settings.capture.countdown_secs.min(MAX_COUNTDOWN_SECS);
+        if countdown > 0 {
+            self.countdown_deadline =
+                Some(Instant::now() + Duration::from_secs(u64::from(countdown)));
+            self.countdown_text.clear();
+            ui.set_counting_down(true);
+            ui.set_countdown_text(format!("Starts in {countdown} s. Press Cancel to stop.").into());
+            ui.set_error_text("".into());
+            ui.set_notice_text("".into());
+            return Ok(());
+        }
+        self.start_now(ui)
+    }
+
+    /// Copy every visible control into the saved settings and write the
+    /// profile. Returns the save warning, if any.
+    fn sync_settings_from_ui(&mut self, ui: &MainWindow) -> Option<String> {
         let display_index = ui.get_selected_display().max(0) as usize;
-        let mode = Self::mode_from_index(ui.get_source_mode());
-        let display = self
+        let capture_mode = Self::mode_from_index(ui.get_source_mode());
+        self.settings.capture.mode = capture_mode;
+        if let Some(display) = self
             .capabilities
             .displays
             .get(display_index)
-            .cloned()
-            .or_else(|| self.capabilities.default_display().cloned())
-            .ok_or_else(|| "No display is detected.".to_string())?;
-
-        let resolution = self.selected_resolution(ui);
-        let fps = ui.get_fps_value().clamp(1, MAX_FPS as i32) as u32;
-        let codec = self
-            .codecs
-            .get(ui.get_selected_codec().max(0) as usize)
-            .copied()
-            .unwrap_or(VideoCodec::H264);
-
-        self.settings.capture.mode = mode;
-        self.settings.capture.display_id = Some(display.id);
-        match mode {
+            .or_else(|| self.capabilities.default_display())
+        {
+            self.settings.capture.display_id = Some(display.id);
+        }
+        match capture_mode {
             CaptureMode::Window => {
                 let index = ui.get_selected_window().max(0) as usize;
-                let window = self.capabilities.windows.get(index).ok_or_else(|| {
-                    "Choose a window to record. Press Refresh if it was just opened.".to_string()
-                })?;
-                self.settings.capture.window_id = Some(window.id);
+                if let Some(window) = self.capabilities.windows.get(index) {
+                    self.settings.capture.window_id = Some(window.id);
+                }
             }
             CaptureMode::Region => {
                 self.settings.capture.region = Some(RegionSettings {
@@ -532,21 +580,37 @@ impl Controller {
             }
             CaptureMode::Display => {}
         }
+        let resolution = self.selected_resolution(ui);
+        let fps = ui.get_fps_value().clamp(1, MAX_FPS as i32) as u32;
+        let codec = self
+            .codecs
+            .get(ui.get_selected_codec().max(0) as usize)
+            .copied()
+            .unwrap_or(VideoCodec::H264);
         self.settings.video.resolution = resolution;
         self.settings.video.fps = fps;
         self.settings.video.codec = codec;
+        self.settings.video.keyframe_interval_secs = ui.get_keyframe_seconds().clamp(
+            MIN_KEYFRAME_INTERVAL_SECS as i32,
+            MAX_KEYFRAME_INTERVAL_SECS as i32,
+        ) as u32;
         self.settings.encoder.bitrate_kbps = if ui.get_bitrate_auto() {
             None
         } else {
             Some((ui.get_bitrate_mbps().clamp(1, 600) as u32).saturating_mul(1_000))
         };
         self.settings.capture.include_cursor = ui.get_include_cursor();
-        self.settings.capture.hide_hud_from_capture = ui.get_hide_hud();
-        self.settings.ui.show_hud = ui.get_show_hud();
+        self.settings.capture.exclude_legend_windows = ui.get_exclude_legend_windows();
+        self.settings.capture.countdown_secs =
+            ui.get_countdown_secs().clamp(0, MAX_COUNTDOWN_SECS as i32) as u32;
+        self.settings.session.mode = Self::session_mode_from_index(ui.get_session_mode());
+        self.settings.ui.copy_path_on_finish = ui.get_copy_path_on_finish();
         self.settings.ui.open_video_on_finish = ui.get_open_video_on_finish();
         self.settings.ui.reveal_in_finder_on_finish = ui.get_reveal_in_finder_on_finish();
+        self.settings.ui.always_on_top = ui.get_pinned();
         self.settings.output.directory = ui.get_output_directory().trim().to_string();
         self.settings.output.filename_template = ui.get_filename_template().trim().to_string();
+        self.settings.output.auto_stop_minutes = ui.get_auto_stop_minutes().clamp(0, 1440) as u32;
         self.settings.audio.system_audio = ui.get_system_audio() && ui.get_system_audio_enabled();
         let microphone_enabled = ui.get_microphone() && ui.get_mic_enabled();
         self.settings.audio.microphone = microphone_enabled;
@@ -568,8 +632,6 @@ impl Controller {
         self.settings.encoder.hardware = self.encoder_preference_for(codec);
         self.settings.performance.low_impact = ui.get_low_impact();
         self.settings.performance.guard_enabled = ui.get_guard_enabled();
-        self.settings.ui.always_on_top = ui.get_pinned();
-        self.settings.output.auto_stop_minutes = ui.get_auto_stop_minutes().clamp(0, 1440) as u32;
         self.settings.live.enabled = ui.get_live_enabled();
         self.settings.live.server_url = ui.get_live_server_url().trim().to_string();
         self.settings.live.preset = Self::live_preset_from_index(ui.get_live_preset_index());
@@ -594,15 +656,56 @@ impl Controller {
         ) as u32;
         self.settings.live.reconnect = ui.get_live_reconnect();
         self.settings.live.adaptive_bitrate = ui.get_live_adaptive_bitrate();
-
         *self.profile_store.active_mut() = self.settings.clone();
-        let save_warning = self
-            .profile_store
+        self.profile_store
             .save(&self.profile_path)
             .err()
-            .map(|error| format!("Settings could not be saved: {error}"));
+            .map(|error| format!("Settings could not be saved: {error}"))
+    }
 
-        let report = validate(&self.settings, &self.capabilities, Local::now());
+    /// Cheap start check used before a start delay: validates the saved
+    /// settings for the chosen mode and the live destination shape without
+    /// reading the Keychain or touching the encoder.
+    fn precheck_from_ui(&self, ui: &MainWindow) -> Result<(), String> {
+        let mode = self.settings.session.mode;
+        if mode.goes_live() && !self.settings.live.enabled {
+            return Err(
+                "Live streaming is off. Turn on Live streaming in the Stream tab, or choose Record mode."
+                    .into(),
+            );
+        }
+        let report = validate_for(&self.settings, &self.capabilities, Local::now(), mode);
+        if let Some(error) = report.first_error() {
+            return Err(error.to_string());
+        }
+        if mode.goes_live() {
+            let typed_value = ui.get_live_stream_key();
+            let typed_key = typed_value.trim();
+            let key = if typed_key.is_empty() {
+                "legend-probe-key"
+            } else {
+                typed_key
+            };
+            validate_live(&self.settings, Some(key)).map_err(|error| error.to_string())?;
+        }
+        Ok(())
+    }
+
+    fn start_now(&mut self, ui: &MainWindow) -> Result<(), String> {
+        self.countdown_deadline = None;
+        self.countdown_text.clear();
+        ui.set_counting_down(false);
+        ui.set_countdown_text("".into());
+        let save_warning = self.sync_settings_from_ui(ui);
+        let mode = self.settings.session.mode;
+        if mode.goes_live() && !self.settings.live.enabled {
+            return Err(
+                "Live streaming is off. Turn on Live streaming in the Stream tab, or choose Record mode."
+                    .into(),
+            );
+        }
+
+        let report = validate_for(&self.settings, &self.capabilities, Local::now(), mode);
         let mut warnings: Vec<String> = report
             .warnings()
             .iter()
@@ -615,19 +718,19 @@ impl Controller {
             .plan
             .ok_or_else(|| "No valid recording configuration was produced.".to_string())?;
 
-        // Any live thread from an earlier recording has already been stopped
-        // when that recording completed; make sure before touching the encoder.
+        // Any live thread from an earlier session has already been stopped
+        // when that session completed; make sure before touching the encoder.
         if let Some(mut previous) = self.live.take() {
             previous.stop();
         }
         ui.set_live_status_text("".into());
 
-        // Prepare live broadcasting only after the recording plan is valid.
-        // The stream key is read from the field the user just filled or from
-        // the login Keychain; it is never written to profiles.toml.
+        // Prepare live broadcasting only after the plan is valid. The stream
+        // key is read from the field the user just filled or from the login
+        // Keychain; it is never written to profiles.toml.
         let account = live_keychain_account(&self.profile_store.active_profile);
         let mut live_start: Option<LiveStart> = None;
-        if self.settings.live.enabled {
+        if mode.goes_live() {
             let typed_key = ui.get_live_stream_key().trim().to_string();
             let (key, typed) = if typed_key.is_empty() {
                 let stored = legend_platform_macos::keychain_get(LIVE_KEYCHAIN_SERVICE, &account)
@@ -637,7 +740,7 @@ impl Controller {
                     )
                 })?;
                 let Some(key) = stored.filter(|key| !key.trim().is_empty()) else {
-                    return Err("Live broadcasting is on, but no stream key is saved. Enter the stream key on the Stream tab.".into());
+                    return Err("Live streaming is on, but no stream key is saved. Enter the stream key on the Stream tab.".into());
                 };
                 (key, false)
             } else {
@@ -645,7 +748,7 @@ impl Controller {
             };
             let live_plan = validate_live(&self.settings, Some(&key))
                 .map_err(|error| error.to_string())?
-                .ok_or_else(|| "Live broadcasting is enabled but not configured.".to_string())?;
+                .ok_or_else(|| "Live streaming is enabled but not configured.".to_string())?;
             if typed {
                 legend_platform_macos::keychain_set(LIVE_KEYCHAIN_SERVICE, &account, &key)
                     .map_err(|error| {
@@ -710,7 +813,7 @@ impl Controller {
                 fps_cap: live_target.fps,
             });
         } else {
-            // Remove a live encoder left over from an earlier live recording so
+            // Remove a live encoder left over from an earlier live session so
             // a local-only recording does not keep encoding a stream for nothing.
             self.session
                 .backend_mut()
@@ -776,7 +879,13 @@ impl Controller {
             self.live = Some(session);
         }
 
-        self.output_path = Some(plan.output_path.clone());
+        self.active_mode = mode;
+        let stream_only = mode == SessionMode::Stream;
+        self.output_path = if plan.record_to_file {
+            Some(plan.output_path.clone())
+        } else {
+            None
+        };
         self.current_plan = Some(plan.clone());
         self.last_frames = 0;
         self.last_measure = Instant::now();
@@ -788,6 +897,7 @@ impl Controller {
         }
 
         ui.set_recording(true);
+        ui.set_stream_only(stream_only);
         ui.set_paused(false);
         ui.set_can_pause(false);
         ui.set_can_stop(true);
@@ -798,7 +908,14 @@ impl Controller {
         ui.set_frames_text(self.live_text.frames_text.clone());
         ui.set_dropped_text(self.live_text.dropped_text.clone());
         ui.set_skipped_text(self.live_text.skipped_text.clone());
-        ui.set_output_file(plan.output_path.display().to_string().into());
+        ui.set_output_file(
+            if plan.record_to_file {
+                plan.output_path.display().to_string()
+            } else {
+                "Stream only. No file is saved.".to_string()
+            }
+            .into(),
+        );
         ui.set_error_text("".into());
         ui.set_last_saved(false);
         ui.set_live_status_text("".into());
@@ -808,8 +925,9 @@ impl Controller {
         Ok(())
     }
 
-    pub fn tick(&mut self, ui: &MainWindow, hud: &HudWindow) {
+    pub fn tick(&mut self, ui: &MainWindow) {
         self.poll_live_test(ui);
+        self.tick_countdown(ui);
 
         // An idle window whose session state has not changed needs no native
         // status snapshot (ObjC + JSON). Refresh only the low-cost load
@@ -822,17 +940,11 @@ impl Controller {
 
         let status = self.session.poll();
         let active = status.state.is_active();
-
-        let show_hud = active && self.settings.ui.show_hud;
-        if show_hud != self.hud_visible {
-            if show_hud {
-                self.place_hud(ui, hud);
-                let _ = hud.show();
-            } else {
-                let _ = hud.hide();
-            }
-            self.hud_visible = show_hud;
-        }
+        let stream_only = self.active_mode == SessionMode::Stream;
+        let record_to_file = self
+            .current_plan
+            .as_ref()
+            .is_none_or(|plan| plan.record_to_file);
 
         if !active && self.seen_state == status.state {
             self.refresh_system(ui, false, false, false);
@@ -844,49 +956,55 @@ impl Controller {
         // current rate until recording resumes.
         self.refresh_system(ui, active, status.state == SessionState::Recording, false);
 
+        let mut stop_after_failure = false;
         if active {
-            hud.set_paused(status.state == SessionState::Paused);
-            hud.set_state_text(Self::state_label(status.state).into());
-            hud.set_elapsed_text(self.live_text.elapsed(status.duration_ms));
-            hud.set_frames_text(self.live_text.frames(status.frames_appended));
-            hud.set_dropped_text(self.live_text.dropped(status.frames_dropped));
-            hud.set_skipped_text(self.live_text.skipped(status.frames_skipped));
-            hud.set_can_pause(matches!(
-                status.state,
-                SessionState::Recording | SessionState::Paused
-            ));
-            hud.set_can_stop(matches!(
-                status.state,
-                SessionState::Preparing | SessionState::Recording | SessionState::Paused
-            ));
             if let Some(live_session) = &self.live {
                 let live = live_session.status();
                 ui.set_live_active(live.state.is_active());
                 ui.set_live_status_text(format_live_status(&live).into());
-                hud.set_live_text(live_hud_label(live.state).into());
+                // A stream-only session has no file to save; when the stream
+                // fails for good, stop capturing and report it.
+                if stream_only
+                    && live.state == LiveState::Failed
+                    && matches!(status.state, SessionState::Recording | SessionState::Paused)
+                {
+                    stop_after_failure = true;
+                }
             } else {
                 ui.set_live_active(false);
-                hud.set_live_text("".into());
+            }
+        }
+        if stop_after_failure {
+            if let Err(error) = self.stop() {
+                ui.set_error_text(error.into());
             }
         }
 
+        let paused = status.state == SessionState::Paused;
+        let state_text = match (stream_only, status.state) {
+            (true, SessionState::Recording) => "Live",
+            (true, SessionState::Finalizing) => "Stopping…",
+            _ => Self::state_label(status.state),
+        };
         ui.set_recording(active);
-        ui.set_paused(status.state == SessionState::Paused);
-        ui.set_can_pause(matches!(
-            status.state,
-            SessionState::Recording | SessionState::Paused
-        ));
+        ui.set_stream_only(stream_only);
+        ui.set_paused(paused);
+        ui.set_can_pause(
+            !stream_only && matches!(status.state, SessionState::Recording | SessionState::Paused),
+        );
         ui.set_can_stop(matches!(
             status.state,
             SessionState::Preparing | SessionState::Recording | SessionState::Paused
         ));
-        ui.set_state_text(Self::state_label(status.state).into());
+        ui.set_state_text(state_text.into());
         ui.set_elapsed_text(self.live_text.elapsed(status.duration_ms));
         ui.set_frames_text(self.live_text.frames(status.frames_appended));
         ui.set_dropped_text(self.live_text.dropped(status.frames_dropped));
         ui.set_skipped_text(self.live_text.skipped(status.frames_skipped));
-        if let Some(path) = &status.path {
-            ui.set_output_file(path.display().to_string().into());
+        if !stream_only {
+            if let Some(path) = &status.path {
+                ui.set_output_file(path.display().to_string().into());
+            }
         }
 
         if status.state == SessionState::Recording {
@@ -900,55 +1018,74 @@ impl Controller {
         } else if status.state == SessionState::Paused {
             self.live_fps = 0.0;
         }
-        let fps_text = self.live_text.fps(self.live_fps);
-        ui.set_fps_text(fps_text.clone());
-        if active {
-            hud.set_fps_text(fps_text);
-        }
+        ui.set_fps_text(self.live_text.fps(self.live_fps));
 
         if status.state == SessionState::Completed && self.seen_state != SessionState::Completed {
             self.frame_guard = None;
-            ui.set_last_saved(true);
-            ui.set_last_file(
-                status
-                    .path
-                    .as_ref()
-                    .and_then(|path| path.file_name())
-                    .and_then(|name| name.to_str())
-                    .unwrap_or("Recording")
-                    .to_string()
-                    .into(),
-            );
-            ui.set_last_summary(self.completion_summary(&status).into());
-            self.refresh_recent_files(ui);
-            ui.set_error_text("".into());
-            ui.set_live_status_text("".into());
-            hud.set_live_text("".into());
-            let live_warning = self.finish_live(ui, true);
-            ui.set_notice_text(status.message.as_deref().unwrap_or("").to_string().into());
-            self.open_finished_recording(&status, ui);
-            if let Some(warning) = live_warning {
-                let existing = ui.get_notice_text().to_string();
-                let notice = if existing.is_empty() {
-                    warning
-                } else {
-                    format!("{existing} {warning}")
-                };
+            if stream_only {
+                let (live_warning, live_summary) = self.finish_live(ui, false);
+                let mut notice = live_summary.unwrap_or_else(|| "Stream ended.".into());
+                if let Some(warning) = live_warning {
+                    // Lead with the reason so it is never cut off by the
+                    // two-line footer; the counters follow it.
+                    notice = format!("{warning} {notice}");
+                }
+                if !self.auto_stop_note.is_empty() {
+                    let note = std::mem::take(&mut self.auto_stop_note);
+                    notice = format!("{notice} {note}");
+                }
+                ui.set_last_saved(false);
+                ui.set_output_file("".into());
+                ui.set_error_text("".into());
+                ui.set_live_active(false);
                 ui.set_notice_text(notice.into());
-            }
-            if !self.auto_stop_note.is_empty() {
-                let note = std::mem::take(&mut self.auto_stop_note);
-                let existing = ui.get_notice_text().to_string();
-                let notice = if existing.is_empty() {
-                    note
-                } else {
-                    format!("{existing} {note}")
-                };
-                ui.set_notice_text(notice.into());
+            } else {
+                ui.set_last_saved(true);
+                ui.set_last_file(
+                    status
+                        .path
+                        .as_ref()
+                        .and_then(|path| path.file_name())
+                        .and_then(|name| name.to_str())
+                        .unwrap_or("Recording")
+                        .to_string()
+                        .into(),
+                );
+                ui.set_last_summary(self.completion_summary(&status).into());
+                self.refresh_recent_files(ui);
+                ui.set_error_text("".into());
+                ui.set_live_status_text("".into());
+                let (live_warning, _) = self.finish_live(ui, true);
+                ui.set_notice_text(status.message.as_deref().unwrap_or("").to_string().into());
+                self.open_finished_recording(&status, ui);
+                let mut extra: Vec<String> = Vec::new();
+                if let Some(warning) = live_warning {
+                    extra.push(warning);
+                }
+                if !self.auto_stop_note.is_empty() {
+                    extra.push(std::mem::take(&mut self.auto_stop_note));
+                }
+                if record_to_file && self.settings.ui.copy_path_on_finish {
+                    if let Some(path) = &status.path {
+                        legend_platform_macos::clipboard_set(&path.display().to_string());
+                        extra.push("Path copied to the clipboard.".into());
+                    }
+                }
+                if !extra.is_empty() {
+                    let existing = ui.get_notice_text().to_string();
+                    let joined = extra.join(" ");
+                    let notice = if existing.is_empty() {
+                        joined
+                    } else {
+                        format!("{existing} {joined}")
+                    };
+                    ui.set_notice_text(notice.into());
+                }
             }
         }
 
-        // Auto-stop: finish cleanly once the chosen duration is reached.
+        // Auto-stop: finish cleanly once the chosen duration is reached. This
+        // applies to a recording, a stream, or both.
         let auto_stop_minutes = self.settings.output.auto_stop_minutes.min(1440);
         if status.state == SessionState::Recording
             && auto_stop_minutes > 0
@@ -956,8 +1093,11 @@ impl Controller {
         {
             match self.stop() {
                 Ok(()) => {
-                    self.auto_stop_note =
-                        format!("Auto-stop ended the recording after {auto_stop_minutes} min.");
+                    self.auto_stop_note = if stream_only {
+                        format!("Auto-stop ended the stream after {auto_stop_minutes} min.")
+                    } else {
+                        format!("Auto-stop ended the recording after {auto_stop_minutes} min.")
+                    };
                 }
                 Err(error) => ui.set_error_text(error.into()),
             }
@@ -966,8 +1106,8 @@ impl Controller {
         if status.state == SessionState::Error && self.seen_state != SessionState::Error {
             self.frame_guard = None;
             if self.live.is_some() {
-                hud.set_live_text("".into());
-                self.finish_live(ui, false);
+                let _ = self.finish_live(ui, record_to_file);
+                ui.set_live_status_text("".into());
             }
             if let Some(message) = &status.message {
                 ui.set_error_text(message.clone().into());
@@ -977,37 +1117,57 @@ impl Controller {
         self.seen_state = status.state;
     }
 
-    /// Place the floating HUD above the setup window the first time it opens,
-    /// or below it when there is no room above, so it does not cover the
-    /// recording dashboard. A position the user has dragged is kept.
-    fn place_hud(&mut self, ui: &MainWindow, hud: &HudWindow) {
-        let current = hud.window().position();
-        if let Some((x, y)) = self.hud_placed {
-            if current.x != x || current.y != y {
-                return;
-            }
-        }
-        let main = ui.window().position();
-        let main_size = ui.window().size();
-        let scale = ui.window().scale_factor();
-        let hud_size = hud.window().size();
-        let gap = (8.0 * scale).round() as i32;
-        let title_bar = (28.0 * scale).round() as i32;
-        let x = main.x + (main_size.width as i32 - hud_size.width as i32) / 2;
-        let above = main.y - hud_size.height as i32 - gap;
-        let y = if above >= gap {
-            above
-        } else {
-            main.y + main_size.height as i32 + title_bar + gap
+    fn tick_countdown(&mut self, ui: &MainWindow) {
+        let Some(deadline) = self.countdown_deadline else {
+            return;
         };
-        hud.window().set_position(PhysicalPosition::new(x, y));
-        self.hud_placed = Some((x, y));
+        let now = Instant::now();
+        if now >= deadline {
+            self.countdown_deadline = None;
+            self.countdown_text.clear();
+            ui.set_counting_down(false);
+            ui.set_countdown_text("".into());
+            if let Err(error) = self.start_now(ui) {
+                ui.set_recording(false);
+                ui.set_error_text(error.into());
+            }
+            return;
+        }
+        let remaining = (deadline - now).as_secs_f64().ceil() as u64;
+        let text = format!("Starts in {remaining} s. Press Cancel to stop.");
+        if text != self.countdown_text {
+            self.countdown_text = text.clone();
+            ui.set_countdown_text(text.into());
+        }
+    }
+
+    fn cancel_countdown(&mut self, ui: &MainWindow) {
+        self.countdown_deadline = None;
+        self.countdown_text.clear();
+        ui.set_counting_down(false);
+        ui.set_countdown_text("".into());
+        ui.set_notice_text("Start cancelled.".into());
+    }
+
+    fn clear_countdown(&mut self, ui: &MainWindow) {
+        if self.countdown_deadline.is_some() {
+            self.countdown_deadline = None;
+            self.countdown_text.clear();
+            ui.set_counting_down(false);
+            ui.set_countdown_text("".into());
+        }
     }
 
     /// Persist the privacy and post-recording preferences immediately.
     pub fn on_settings_changed(&mut self, ui: &MainWindow) {
-        self.settings.capture.hide_hud_from_capture = ui.get_hide_hud();
-        self.settings.ui.show_hud = ui.get_show_hud();
+        self.settings.capture.exclude_legend_windows = ui.get_exclude_legend_windows();
+        self.settings.capture.countdown_secs =
+            ui.get_countdown_secs().clamp(0, MAX_COUNTDOWN_SECS as i32) as u32;
+        self.settings.video.keyframe_interval_secs = ui.get_keyframe_seconds().clamp(
+            MIN_KEYFRAME_INTERVAL_SECS as i32,
+            MAX_KEYFRAME_INTERVAL_SECS as i32,
+        ) as u32;
+        self.settings.ui.copy_path_on_finish = ui.get_copy_path_on_finish();
         self.settings.ui.open_video_on_finish = ui.get_open_video_on_finish();
         self.settings.ui.reveal_in_finder_on_finish = ui.get_reveal_in_finder_on_finish();
         self.settings.ui.check_updates_on_launch = ui.get_check_updates();
@@ -1024,13 +1184,43 @@ impl Controller {
             ui.set_notice_text(format!("Settings could not be saved: {error}").into());
         }
         self.refresh_recent_files(ui);
+        ui.set_storage_text(self.storage_text(ui).into());
+        self.refresh_preflight(ui);
+    }
+
+    /// Choose what the main button starts: Record, Stream, or Both. Choosing
+    /// Stream or Both turns live streaming on so its fields are visible.
+    pub fn on_session_mode_changed(&mut self, ui: &MainWindow, index: i32) {
+        self.clear_countdown(ui);
+        let mode = Self::session_mode_from_index(index);
+        if mode.goes_live() && !self.settings.live.enabled {
+            self.settings.live.enabled = true;
+            ui.set_live_enabled(true);
+        }
+        self.settings.session.mode = mode;
+        ui.set_session_mode(Self::session_mode_index(mode));
+        ui.set_mode_detail(mode.detail().into());
+        *self.profile_store.active_mut() = self.settings.clone();
+        if let Err(error) = self.profile_store.save(&self.profile_path) {
+            ui.set_notice_text(format!("Settings could not be saved: {error}").into());
+        }
+        self.refresh_preflight(ui);
     }
 
     /// Save live destination preferences as they are edited. The stream key is
     /// deliberately absent from this path.
     pub fn on_live_settings_changed(&mut self, ui: &MainWindow) {
         self.settings.live.enabled = ui.get_live_enabled();
+        if !self.settings.live.enabled && self.settings.session.mode.goes_live() {
+            // Live is off, so Stream and Both are not possible. Fall back to
+            // Record and keep the stored choice consistent.
+            self.settings.session.mode = SessionMode::Record;
+            ui.set_session_mode(0);
+            ui.set_mode_detail(SessionMode::Record.detail().into());
+            self.clear_countdown(ui);
+        }
         self.settings.live.server_url = ui.get_live_server_url().trim().to_string();
+        ui.set_live_service(Self::live_service_index(&self.settings.live.server_url));
         self.settings.live.preset = Self::live_preset_from_index(ui.get_live_preset_index());
         self.settings.live.resolution =
             Self::live_resolution_from_index(ui.get_live_resolution_index());
@@ -1086,6 +1276,7 @@ impl Controller {
     }
 
     pub fn on_source_mode_changed(&mut self, ui: &MainWindow, mode: i32) {
+        self.clear_countdown(ui);
         let mode = Self::mode_from_index(mode);
         self.settings.capture.mode = mode;
         ui.set_source_mode(Self::mode_index(mode));
@@ -1177,8 +1368,10 @@ impl Controller {
         self.refresh_preflight(ui);
     }
 
-    /// Recompute the pre-start summary from the current UI choices.
+    /// Recompute the pre-start summary and the start-button gate from the
+    /// current UI choices.
     pub fn refresh_preflight(&mut self, ui: &MainWindow) {
+        let mode = Self::session_mode_from_index(ui.get_session_mode());
         let size = self.selected_capture_size(ui);
         let preset = self.selected_resolution(ui);
         let dimensions = size
@@ -1202,6 +1395,11 @@ impl Controller {
         let codec_label = self.codec_summary_label(codec);
         ui.set_codec_uses_bitrate(!codec.is_prores());
         ui.set_codec_detail(self.codec_detail(codec).into());
+        ui.set_mode_detail(mode.detail().into());
+
+        let live_ready = self.settings.live.enabled
+            && validate_live(&self.settings, Some("legend-preview-key")).is_ok();
+        ui.set_live_ready(live_ready);
 
         let performance = match (ui.get_low_impact(), ui.get_guard_enabled()) {
             (true, true) => "low impact + guard",
@@ -1212,18 +1410,65 @@ impl Controller {
 
         // Keep the footer summary short: show the output size only when the
         // source summary does not already name it (native display or area
-        // capture), so it fits in two lines in the compact window.
+        // capture), so it fits in the compact window.
         let source = self.source_summary(ui);
         let duplicate_size = source.contains(&dimensions);
-        let mut parts: Vec<String> = Vec::with_capacity(7);
-        parts.push(source);
-        if !duplicate_size {
-            parts.push(dimensions);
+        let mut parts: Vec<String> = Vec::with_capacity(8);
+        match mode {
+            SessionMode::Record => {
+                parts.push(source);
+                if !duplicate_size {
+                    parts.push(dimensions);
+                }
+                parts.push(format!("{fps} FPS"));
+                parts.push(codec_label);
+                parts.push(audio.to_string());
+                parts.push(performance.to_string());
+            }
+            SessionMode::Stream => {
+                if let Ok(Some(live)) = validate_live(&self.settings, Some("legend-preview-key")) {
+                    let source_fps = ui.get_fps_value().clamp(1, MAX_FPS as i32) as u32;
+                    let (width, height) = size.unwrap_or((1920, 1080));
+                    let target = live.resolve_target(width, height, source_fps);
+                    parts.push(source);
+                    parts.push(if duplicate_size {
+                        format!(
+                            "live at {} FPS, {:.1} Mbps, no file",
+                            target.fps,
+                            target.bitrate_bps as f64 / 1_000_000.0
+                        )
+                    } else {
+                        format!(
+                            "live {}×{} at {} FPS, {:.1} Mbps, no file",
+                            target.width,
+                            target.height,
+                            target.fps,
+                            target.bitrate_bps as f64 / 1_000_000.0
+                        )
+                    });
+                    parts.push(audio.to_string());
+                    parts.push(performance.to_string());
+                } else {
+                    parts.push("Stream mode".into());
+                    parts.push("check the live settings in the Stream tab".into());
+                }
+            }
+            SessionMode::Both => {
+                parts.push(source);
+                if !duplicate_size {
+                    parts.push(dimensions);
+                }
+                parts.push(format!("{fps} FPS"));
+                parts.push(codec_label);
+                parts.push(audio.to_string());
+                parts.push(performance.to_string());
+                parts.push(if live_ready {
+                    "live on".into()
+                } else {
+                    "live settings need attention".into()
+                });
+            }
         }
-        parts.push(format!("{fps} FPS"));
-        parts.push(codec_label);
-        parts.push(audio.to_string());
-        parts.push(performance.to_string());
         ui.set_preflight_summary(parts.join(", ").into());
         ui.set_live_preset_detail(
             Self::live_preset_from_index(ui.get_live_preset_index())
@@ -1275,8 +1520,15 @@ impl Controller {
                 } else {
                     "no live audio".into()
                 };
+                let tail = if Self::session_mode_from_index(ui.get_session_mode())
+                    == SessionMode::Stream
+                {
+                    "The stream runs at this size and rate. No file is saved. The stream key stays in the macOS Keychain."
+                } else {
+                    "The recording keeps its own settings. The stream key stays in the macOS Keychain."
+                };
                 format!(
-                    "Live: {} ({}; {}; {}). Keyframe every {}s, reconnect {}. The MP4 keeps your recording settings. The stream key stays in the macOS Keychain.",
+                    "Live: {} ({}; {}; {}). Keyframe every {}s, reconnect {}. {}",
                     plan.destination.redacted(),
                     video,
                     audio,
@@ -1286,7 +1538,8 @@ impl Controller {
                         "adaptive bitrate off"
                     },
                     plan.keyframe_interval_secs,
-                    if plan.reconnect { "on" } else { "off" }
+                    if plan.reconnect { "on" } else { "off" },
+                    tail
                 )
             }
             Ok(None) => String::new(),
@@ -1513,12 +1766,14 @@ impl Controller {
         }
     }
 
-    /// True while pause or resume is a valid action.
+    /// True while pause or resume is a valid action. A stream-only session
+    /// cannot pause because viewers would see a frozen picture.
     pub fn can_toggle_pause(&self) -> bool {
-        matches!(
-            self.session.state(),
-            SessionState::Recording | SessionState::Paused
-        )
+        self.active_mode != SessionMode::Stream
+            && matches!(
+                self.session.state(),
+                SessionState::Recording | SessionState::Paused
+            )
     }
 
     /// Check that the configured server answers without sending the stream key
@@ -1579,9 +1834,13 @@ impl Controller {
         }
     }
 
-    /// Stop the live stream while local recording keeps running. The native
-    /// live encoders are invalidated so no extra encode work continues.
+    /// Stop the live stream while a local recording keeps running. The native
+    /// live encoders are invalidated so no extra encode work continues. In a
+    /// stream-only session there is nothing to keep, so the session stops.
     pub fn stop_live(&mut self, ui: &MainWindow) -> Result<(), String> {
+        if self.active_mode == SessionMode::Stream {
+            return self.stop();
+        }
         ui.set_live_active(false);
         let Some(mut session) = self.live.take() else {
             return Ok(());
@@ -1671,46 +1930,51 @@ impl Controller {
         self.session.stop().map_err(|error| error.to_string())
     }
 
-    /// Stop the live session (if any) and report its outcome. A live failure
-    /// never rolls back the local recording.
-    fn finish_live(&mut self, ui: &MainWindow, recording_saved: bool) -> Option<String> {
+    /// Stop the live session (if any) and report its outcome. Returns the
+    /// warning (if any) and the summary line. A live failure never rolls back
+    /// a local recording.
+    fn finish_live(
+        &mut self,
+        ui: &MainWindow,
+        record_to_file: bool,
+    ) -> (Option<String>, Option<String>) {
         ui.set_live_active(false);
-        let mut session = self.live.take()?;
+        let Some(mut session) = self.live.take() else {
+            return (None, None);
+        };
         session.stop();
         let status = session.status();
-        if !recording_saved {
-            ui.set_live_status_text("".into());
-            return None;
-        }
-        ui.set_live_status_text(
-            format!(
-                "Live stream {}: {} video frames, {} audio frames, {:.2} MB sent, {} reconnects",
-                status.state.label(),
-                status.frames_sent,
-                status.audio_frames_sent,
-                status.bytes_sent as f64 / 1_000_000.0,
-                status.reconnects
-            )
-            .into(),
+        let summary = format!(
+            "Live stream {}: {} video frames, {} audio frames, {:.2} MB sent, {} reconnects",
+            status.state.label(),
+            status.frames_sent,
+            status.audio_frames_sent,
+            status.bytes_sent as f64 / 1_000_000.0,
+            status.reconnects
         );
+        ui.set_live_status_text(summary.clone().into());
+        let saved = if record_to_file {
+            "Recording saved, but the live stream"
+        } else {
+            "The live stream"
+        };
         if status.state == LiveState::Failed {
             let error = status
                 .message
                 .clone()
                 .or_else(|| status.last_error.clone())
                 .unwrap_or_else(|| "unknown live stream error".into());
-            return Some(format!(
-                "Recording saved, but the live stream failed: {error}"
-            ));
+            return (Some(format!("{saved} failed: {error}")), Some(summary));
         }
         if status.connections == 0 {
             if let Some(error) = status.last_error.clone() {
-                return Some(format!(
-                    "Recording saved, but the live stream never connected: {error}"
-                ));
+                return (
+                    Some(format!("{saved} never connected: {error}")),
+                    Some(summary),
+                );
             }
         }
-        None
+        (None, Some(summary))
     }
 
     pub fn toggle_pause(&mut self) -> Result<(), String> {
@@ -1923,6 +2187,212 @@ impl Controller {
             .spawn()
             .map_err(|error| format!("Could not open the output folder: {error}"))?;
         Ok(())
+    }
+
+    /// Which live service button matches a server address: 0 YouTube,
+    /// 1 Twitch, 2 Facebook, 3 Custom.
+    fn live_service_index(url: &str) -> i32 {
+        let lower = url.to_ascii_lowercase();
+        if lower.is_empty() {
+            3
+        } else if lower.contains("youtube.com") {
+            0
+        } else if lower.contains("twitch.tv") || lower.contains("live-video.net") {
+            1
+        } else if lower.contains("facebook.com") {
+            2
+        } else {
+            3
+        }
+    }
+
+    fn session_mode_index(mode: SessionMode) -> i32 {
+        match mode {
+            SessionMode::Record => 0,
+            SessionMode::Stream => 1,
+            SessionMode::Both => 2,
+        }
+    }
+
+    fn session_mode_from_index(index: i32) -> SessionMode {
+        match index {
+            1 => SessionMode::Stream,
+            2 => SessionMode::Both,
+            _ => SessionMode::Record,
+        }
+    }
+
+    fn storage_text(&self, ui: &MainWindow) -> String {
+        let typed_value = ui.get_output_directory();
+        let typed = typed_value.trim();
+        let directory = if typed.is_empty() {
+            expand_path(&self.settings.output.directory)
+        } else {
+            expand_path(typed)
+        };
+        match free_space_bytes(&directory) {
+            Some(bytes) => format!("{} free at the output folder.", format_bytes(bytes)),
+            None => "Free space could not be read for the output folder.".into(),
+        }
+    }
+
+    /// Save a PNG of the selected source to the output folder.
+    pub fn take_screenshot(&mut self, ui: &MainWindow) -> Result<(), String> {
+        let capture_mode = Self::mode_from_index(ui.get_source_mode());
+        let display = self
+            .capabilities
+            .displays
+            .get(ui.get_selected_display().max(0) as usize)
+            .or_else(|| self.capabilities.default_display())
+            .cloned()
+            .ok_or_else(|| "No display is detected.".to_string())?;
+        let (source_kind, window_id, region_x, region_y, region_w, region_h, source_name) =
+            match capture_mode {
+                CaptureMode::Display => (0u32, 0u64, 0u32, 0u32, 0u32, 0u32, display.name.clone()),
+                CaptureMode::Window => {
+                    let index = ui.get_selected_window().max(0) as usize;
+                    let window = self.capabilities.windows.get(index).ok_or_else(|| {
+                        "Choose a window first. Press Refresh if it was just opened.".to_string()
+                    })?;
+                    (1u32, window.id, 0, 0, 0, 0, window.label())
+                }
+                CaptureMode::Region => (
+                    2u32,
+                    0u64,
+                    ui.get_area_x().max(0) as u32,
+                    ui.get_area_y().max(0) as u32,
+                    ui.get_area_width().max(16) as u32,
+                    ui.get_area_height().max(16) as u32,
+                    format!("{} area", display.name),
+                ),
+            };
+        let typed_value = ui.get_output_directory();
+        let typed = typed_value.trim();
+        let directory = if typed.is_empty() {
+            expand_path(&self.settings.output.directory)
+        } else {
+            expand_path(typed)
+        };
+        std::fs::create_dir_all(&directory)
+            .map_err(|error| format!("The output folder could not be created: {error}"))?;
+        let stamp = Local::now().format("%Y-%m-%d %H-%M-%S");
+        let stem = format!("{} {stamp}", sanitize_file_component(&source_name));
+        let path = unique_png_path(&directory, &stem);
+        legend_platform_macos::take_screenshot(
+            &path,
+            display.id,
+            source_kind,
+            window_id,
+            region_x,
+            region_y,
+            region_w,
+            region_h,
+            ui.get_include_cursor(),
+        )
+        .map_err(|error| format!("The screenshot could not be saved: {error}"))?;
+        self.last_screenshot = Some(path.clone());
+        let name = path
+            .file_name()
+            .and_then(|value| value.to_str())
+            .unwrap_or("Screenshot.png");
+        ui.set_screenshot_note(format!("Saved {name}.").into());
+        ui.set_has_screenshot(true);
+        ui.set_error_text("".into());
+        ui.set_notice_text("Screenshot saved.".into());
+        ui.set_storage_text(self.storage_text(ui).into());
+        Ok(())
+    }
+
+    /// Show the most recent screenshot in Finder.
+    pub fn reveal_screenshot(&self, ui: &MainWindow) {
+        let Some(path) = self.last_screenshot.as_ref() else {
+            ui.set_error_text("No screenshot has been saved yet.".into());
+            return;
+        };
+        if !path.exists() {
+            ui.set_error_text(
+                format!("The screenshot no longer exists at {}.", path.display()).into(),
+            );
+            return;
+        }
+        if let Err(error) = Command::new("open").arg("-R").arg(path).spawn() {
+            ui.set_error_text(format!("Finder could not show the screenshot: {error}").into());
+        }
+    }
+
+    /// Put a plain-text system and app report on the clipboard. Never includes
+    /// stream keys or recording contents.
+    pub fn copy_diagnostics(&mut self, ui: &MainWindow) {
+        let os = Command::new("sw_vers")
+            .arg("-productVersion")
+            .output()
+            .ok()
+            .filter(|output| output.status.success())
+            .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string())
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| "unknown".into());
+        let model = Command::new("sysctl")
+            .args(["-n", "machdep.cpu.brand_string"])
+            .output()
+            .ok()
+            .filter(|output| output.status.success())
+            .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string())
+            .filter(|value| !value.is_empty())
+            .or_else(|| {
+                Command::new("sysctl")
+                    .args(["-n", "hw.model"])
+                    .output()
+                    .ok()
+                    .filter(|output| output.status.success())
+                    .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string())
+                    .filter(|value| !value.is_empty())
+            })
+            .unwrap_or_else(|| "unknown".into());
+        let cores = std::thread::available_parallelism()
+            .map(|value| value.get())
+            .unwrap_or(0);
+        let displays: Vec<String> = self
+            .capabilities
+            .displays
+            .iter()
+            .map(|display| format!("{} {}×{}", display.name, display.width, display.height))
+            .collect();
+        let codecs: Vec<String> = self
+            .codecs
+            .iter()
+            .map(|codec| codec.label().to_string())
+            .collect();
+        let mode = Self::session_mode_from_index(ui.get_session_mode());
+        let typed_value = ui.get_output_directory();
+        let typed = typed_value.trim();
+        let output_directory = if typed.is_empty() {
+            expand_path(&self.settings.output.directory)
+        } else {
+            expand_path(typed)
+        };
+        let report = format!(
+            "Legend {}\nmacOS {}\nMac: {}\nCPU cores: {}\nProfile: {}\nSession mode: {}\nSource: {}\nDisplays: {}\nCodecs: {}\nLive streaming: {}\nOutput folder: {}\nProfile file: {}",
+            env!("CARGO_PKG_VERSION"),
+            os,
+            model,
+            cores,
+            self.profile_store.active_profile,
+            mode.label(),
+            self.source_summary(ui),
+            if displays.is_empty() {
+                "none".to_string()
+            } else {
+                displays.join("; ")
+            },
+            codecs.join(", "),
+            if self.settings.live.enabled { "on" } else { "off" },
+            output_directory.display(),
+            self.profile_path.display(),
+        );
+        legend_platform_macos::clipboard_set(&report);
+        ui.set_notice_text(
+            "Diagnostics copied to the clipboard. No stream key is included.".into(),
+        );
     }
 
     fn live_preset_index(preset: LivePreset) -> i32 {
@@ -2498,13 +2968,40 @@ fn format_live_status(status: &LiveStatus) -> String {
     }
 }
 
-fn live_hud_label(state: LiveState) -> &'static str {
-    match state {
-        LiveState::Connecting => "LIVE connecting",
-        LiveState::Publishing => "LIVE",
-        LiveState::Reconnecting => "LIVE reconnecting",
-        _ => "",
+/// Make a source label safe for a file name: drop path separators, control
+/// characters, and surrounding dots, and cap the length.
+fn sanitize_file_component(input: &str) -> String {
+    let cleaned: String = input
+        .chars()
+        .map(|ch| {
+            if ch.is_control() || matches!(ch, '/' | ':' | '\\') {
+                ' '
+            } else {
+                ch
+            }
+        })
+        .collect();
+    let trimmed = cleaned.trim().trim_matches('.').trim();
+    if trimmed.is_empty() {
+        "Screenshot".into()
+    } else {
+        trimmed.chars().take(80).collect()
     }
+}
+
+/// Pick a PNG path that does not overwrite an existing screenshot.
+fn unique_png_path(directory: &Path, stem: &str) -> PathBuf {
+    let candidate = directory.join(format!("{stem}.png"));
+    if !candidate.exists() {
+        return candidate;
+    }
+    for suffix in 2..=999 {
+        let candidate = directory.join(format!("{stem} ({suffix}).png"));
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+    directory.join(format!("{stem} {}.png", Local::now().timestamp_millis()))
 }
 
 fn format_duration(duration_ms: u64) -> String {

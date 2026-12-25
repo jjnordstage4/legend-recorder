@@ -73,6 +73,7 @@ extern "C" {
         include_cursor: c_int,
         exclude_legend_windows: c_int,
         low_impact: c_int,
+        keyframe_interval_secs: u32,
     ) -> c_int;
     fn legend_recorder_set_paused(recorder: *mut c_void, paused: c_int);
     fn legend_recorder_stop(recorder: *mut c_void);
@@ -99,6 +100,18 @@ extern "C" {
 
     fn legend_hotkeys_register(handler: extern "C" fn(u32)) -> c_int;
     fn legend_hotkeys_unregister();
+
+    fn legend_take_screenshot(
+        path: *const c_char,
+        display_id: u32,
+        source_kind: u32,
+        window_id: u64,
+        region_x: u32,
+        region_y: u32,
+        region_width: u32,
+        region_height: u32,
+        include_cursor: c_int,
+    ) -> c_int;
 
     fn legend_keychain_set(
         service: *const c_char,
@@ -288,6 +301,54 @@ pub fn register_hotkeys(handler: extern "C" fn(u32)) -> bool {
 /// Release the global hotkeys registered by [`register_hotkeys`].
 pub fn unregister_hotkeys() {
     unsafe { legend_hotkeys_unregister() }
+}
+
+/// Save one PNG screenshot of the selected source with the system
+/// `screencapture` tool. `source_kind`: 0 = entire display, 1 = window,
+/// 2 = region in physical display pixels relative to the display. Blocks until
+/// the image is written. A screen shot includes whatever is on screen,
+/// including Legend's own window when it overlaps the source.
+#[allow(clippy::too_many_arguments)]
+pub fn take_screenshot(
+    path: &std::path::Path,
+    display_id: u32,
+    source_kind: u32,
+    window_id: u64,
+    region_x: u32,
+    region_y: u32,
+    region_width: u32,
+    region_height: u32,
+    include_cursor: bool,
+) -> Result<(), PlatformError> {
+    let path = CString::new(path.to_string_lossy().as_bytes())?;
+    let code = unsafe {
+        legend_take_screenshot(
+            path.as_ptr(),
+            display_id,
+            source_kind,
+            window_id,
+            region_x,
+            region_y,
+            region_width,
+            region_height,
+            include_cursor as c_int,
+        )
+    };
+    match code {
+        0 => Ok(()),
+        -1 => Err(PlatformError::Backend(
+            "the screenshot request is not valid".into(),
+        )),
+        -2 => Err(PlatformError::Backend(
+            "the display is not available".into(),
+        )),
+        -4 => Err(PlatformError::Backend(
+            "the PNG file could not be written".into(),
+        )),
+        other => Err(PlatformError::Backend(format!(
+            "the screenshot could not be captured (code {other})"
+        ))),
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -516,7 +577,15 @@ impl MacRecorder {
     }
 
     pub fn start(&mut self, plan: &RecordingPlan) -> Result<(), PlatformError> {
-        let path = CString::new(plan.output_path.to_string_lossy().as_bytes())?;
+        // A stream-only session (record_to_file = false) passes an empty path;
+        // the native recorder then captures and feeds the live encoder without
+        // an AVAssetWriter or a file on disk.
+        let path_bytes = if plan.record_to_file {
+            plan.output_path.to_string_lossy().as_bytes().to_vec()
+        } else {
+            Vec::new()
+        };
+        let path = CString::new(path_bytes)?;
         let codec = CString::new(plan.codec.shim_id())?;
         let microphone = plan
             .microphone_uid
@@ -568,6 +637,7 @@ impl MacRecorder {
                 plan.include_cursor as c_int,
                 plan.exclude_legend_windows as c_int,
                 plan.low_impact as c_int,
+                plan.keyframe_interval_secs,
             )
         };
 

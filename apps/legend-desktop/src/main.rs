@@ -29,8 +29,6 @@ extern "C" fn on_hotkey(action: u32) {
 
 fn main() -> anyhow::Result<()> {
     let ui = MainWindow::new()?;
-    let hud = HudWindow::new()?;
-    hud.hide()?;
     let controller = Rc::new(RefCell::new(
         controller::Controller::new().map_err(anyhow::Error::msg)?,
     ));
@@ -383,11 +381,21 @@ fn main() -> anyhow::Result<()> {
     {
         let controller = controller.clone();
         let weak = ui.as_weak();
-        hud.on_stop_requested(move || {
+        ui.on_session_mode_changed(move |index| {
+            if let Some(ui) = weak.upgrade() {
+                controller.borrow_mut().on_session_mode_changed(&ui, index);
+            }
+        });
+    }
+
+    {
+        let controller = controller.clone();
+        let weak = ui.as_weak();
+        ui.on_take_screenshot_requested(move || {
             let Some(ui) = weak.upgrade() else {
                 return;
             };
-            if let Err(error) = controller.borrow_mut().stop() {
+            if let Err(error) = controller.borrow_mut().take_screenshot(&ui) {
                 ui.set_error_text(error.into());
             }
         });
@@ -396,12 +404,19 @@ fn main() -> anyhow::Result<()> {
     {
         let controller = controller.clone();
         let weak = ui.as_weak();
-        hud.on_pause_requested(move || {
-            let Some(ui) = weak.upgrade() else {
-                return;
-            };
-            if let Err(error) = controller.borrow_mut().toggle_pause() {
-                ui.set_error_text(error.into());
+        ui.on_reveal_screenshot_requested(move || {
+            if let Some(ui) = weak.upgrade() {
+                controller.borrow().reveal_screenshot(&ui);
+            }
+        });
+    }
+
+    {
+        let controller = controller.clone();
+        let weak = ui.as_weak();
+        ui.on_copy_diagnostics_requested(move || {
+            if let Some(ui) = weak.upgrade() {
+                controller.borrow_mut().copy_diagnostics(&ui);
             }
         });
     }
@@ -433,42 +448,20 @@ fn main() -> anyhow::Result<()> {
         });
     }
 
-    {
-        let controller = controller.clone();
-        // Closing the HUD must never hide an active recording without a way to
-        // stop it. Treat the close button as Stop and keep the HUD visible
-        // until finalization finishes.
-        hud.window().on_close_requested(move || {
-            let mut controller = controller.borrow_mut();
-            if controller.is_recording() {
-                let _ = controller.stop();
-                return CloseRequestResponse::KeepWindowShown;
-            }
-            if controller.is_finalizing() {
-                return CloseRequestResponse::KeepWindowShown;
-            }
-            CloseRequestResponse::HideWindow
-        });
-    }
-
     let timer = Timer::default();
     {
         let controller = controller.clone();
         let weak = ui.as_weak();
-        let hud_weak = hud.as_weak();
         let mut tick_count: u32 = 0;
         timer.start(TimerMode::Repeated, Duration::from_millis(500), move || {
             let Some(ui) = weak.upgrade() else {
-                return;
-            };
-            let Some(hud) = hud_weak.upgrade() else {
                 return;
             };
             tick_count = tick_count.wrapping_add(1);
             if tick_count.is_multiple_of(4) && !ui.get_permission_granted() {
                 controller.borrow_mut().poll_screen_permission(&ui);
             }
-            controller.borrow_mut().tick(&ui, &hud);
+            controller.borrow_mut().tick(&ui);
 
             // Global hotkeys (Option-Command-R and Option-Command-P) are
             // drained here so they use the same validated start/stop paths as

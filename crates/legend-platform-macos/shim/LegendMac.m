@@ -11,10 +11,16 @@
 #import <VideoToolbox/VideoToolbox.h>
 #import <Carbon/Carbon.h>
 
+#import <errno.h>
+#import <fcntl.h>
 #import <math.h>
+#import <spawn.h>
 #import <stdlib.h>
 #import <string.h>
+#import <sys/wait.h>
 #import <unistd.h>
+
+extern char **environ;
 
 #pragma mark - Helpers
 
@@ -596,7 +602,7 @@ static NSDictionary *LegendCapabilities(void) {
 
     NSMutableArray<NSString *> *limitations = [NSMutableArray arrayWithArray:@[
         @"H.264 and HEVC write MP4; ProRes 422 LT, 422, 422 HQ, and 4444 write QuickTime MOV with constant quality.",
-        @"Legend can hide its own windows from display capture, including the recording HUD; this is on by default.",
+        @"Legend can hide its own window from display capture; this is on by default.",
         @"Pause removes paused time from the timeline; a short frame gap is possible.",
         @"H.264 uses the GPU hardware encoder when one is present; HEVC uses the CPU software encoder; ProRes uses VideoToolbox's ProRes encoder.",
         @"The macOS 12.0–12.2 compatibility capture path is not implemented; this backend uses ScreenCaptureKit (12.3+).",
@@ -1986,6 +1992,8 @@ API_AVAILABLE(macos(12.3))
 @property (nonatomic, assign) uint32_t outWidth;
 @property (nonatomic, assign) uint32_t outHeight;
 @property (nonatomic, assign) uint32_t fps;
+/// Seconds between recording keyframes (1-10) for the H.264/HEVC writer.
+@property (nonatomic, assign) uint32_t keyframeIntervalSecs;
 @property (nonatomic, assign) uint32_t bitrate;
 @property (nonatomic, assign) uint32_t audioBitrate;
 @property (nonatomic, assign) uint64_t framesAppended;
@@ -2048,10 +2056,23 @@ API_AVAILABLE(macos(12.3))
           audioBitrate:(uint32_t)audioBitrate
           includeCursor:(BOOL)includeCursor
        excludeOwnWindows:(BOOL)excludeOwnWindows
-             lowImpact:(BOOL)lowImpact {
-    if (path.length == 0 || codec.length == 0) {
+             lowImpact:(BOOL)lowImpact
+   keyframeIntervalSecs:(uint32_t)keyframeIntervalSecs {
+    if (codec.length == 0) {
         [self failWithMessage:@"Invalid recording parameters."];
         return -4;
+    }
+    if (path.length == 0) {
+        // Stream-only: the session needs a configured live encoder because
+        // there is no output file to write.
+        BOOL hasStream = NO;
+        @synchronized(self) {
+            hasStream = (self.streamEncoder != nil);
+        }
+        if (!hasStream) {
+            [self failWithMessage:@"No output file or live stream was configured for this session."];
+            return -4;
+        }
     }
     if (width < 16 || height < 16 || width > 8192 || height > 8192) {
         [self failWithMessage:@"Output size must be between 16×16 and 8192×8192."];
@@ -2081,7 +2102,7 @@ API_AVAILABLE(macos(12.3))
             return -2;
         }
 
-        self.path = path;
+        self.path = path ?: @"";
         self.displayID = displayID;
         self.sourceKind = sourceKind;
         self.windowID = windowID;
@@ -2092,6 +2113,8 @@ API_AVAILABLE(macos(12.3))
         self.outWidth = width & ~1u;
         self.outHeight = height & ~1u;
         self.fps = fps;
+        self.keyframeIntervalSecs =
+            (keyframeIntervalSecs >= 1 && keyframeIntervalSecs <= 10) ? keyframeIntervalSecs : 2;
         self.captureFps = 0;
         self.streamConfiguration = nil;
         self.codec = codec;
@@ -2286,15 +2309,22 @@ API_AVAILABLE(macos(12.3))
             }
         }
 
-        NSURL *url = [NSURL fileURLWithPath:self.path];
+        // An empty path is a stream-only session: no AVAssetWriter is created,
+        // so no file is written. The live encoder still gets every frame.
+        BOOL streamOnly = (self.path.length == 0);
         BOOL prores = LegendCodecIsProRes(self.codec);
-        // ProRes needs a QuickTime movie; MP4 is the container for H.264/HEVC.
-        self.writer = [AVAssetWriter assetWriterWithURL:url
-                                               fileType:prores ? AVFileTypeQuickTimeMovie : AVFileTypeMPEG4
-                                                  error:&error];
-        if (!self.writer) {
-            [self failWithMessage:error.localizedDescription ?: @"The output file could not be created."];
-            return;
+        if (streamOnly) {
+            self.writer = nil;
+        } else {
+            NSURL *url = [NSURL fileURLWithPath:self.path];
+            // ProRes needs a QuickTime movie; MP4 is the container for H.264/HEVC.
+            self.writer = [AVAssetWriter assetWriterWithURL:url
+                                                   fileType:prores ? AVFileTypeQuickTimeMovie : AVFileTypeMPEG4
+                                                      error:&error];
+            if (!self.writer) {
+                [self failWithMessage:error.localizedDescription ?: @"The output file could not be created."];
+                return;
+            }
         }
 
         BOOL hevc = [self.codec isEqualToString:@"hevc"];
@@ -2332,7 +2362,7 @@ API_AVAILABLE(macos(12.3))
             NSMutableDictionary *compression = [@{
                 AVVideoAverageBitRateKey: @(self.bitrate),
                 AVVideoExpectedSourceFrameRateKey: @(self.fps),
-                AVVideoMaxKeyFrameIntervalKey: @(self.fps * 2),
+                AVVideoMaxKeyFrameIntervalKey: @(MAX(self.fps, 1u) * self.keyframeIntervalSecs),
                 AVVideoAllowFrameReorderingKey: @NO,
             } mutableCopy];
             if (!hevc) {
@@ -2350,17 +2380,19 @@ API_AVAILABLE(macos(12.3))
                                                            outputSettings:videoSettings];
         self.videoInput.expectsMediaDataInRealTime = YES;
 
-        if (![self.writer canAddInput:self.videoInput]) {
+        if (self.writer && ![self.writer canAddInput:self.videoInput]) {
             [self failWithMessage:@"The selected video encoder is not supported for this configuration."];
             return;
         }
         [self.writer addInput:self.videoInput];
 
-        self.adaptor = [AVAssetWriterInputPixelBufferAdaptor
-            assetWriterInputPixelBufferAdaptorWithAssetWriterInput:self.videoInput
-                                       sourcePixelBufferAttributes:@{
-            (__bridge NSString *)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_32BGRA),
-        }];
+        if (!streamOnly) {
+            self.adaptor = [AVAssetWriterInputPixelBufferAdaptor
+                assetWriterInputPixelBufferAdaptorWithAssetWriterInput:self.videoInput
+                                           sourcePixelBufferAttributes:@{
+                (__bridge NSString *)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_32BGRA),
+            }];
+        }
 
         NSDictionary *audioSettings = @{
             AVFormatIDKey: @(kAudioFormatMPEG4AAC),
@@ -2373,7 +2405,7 @@ API_AVAILABLE(macos(12.3))
             self.systemAudioInput = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeAudio
                                                                       outputSettings:audioSettings];
             self.systemAudioInput.expectsMediaDataInRealTime = YES;
-            if (![self.writer canAddInput:self.systemAudioInput]) {
+            if (self.writer && ![self.writer canAddInput:self.systemAudioInput]) {
                 [self failWithMessage:@"System audio could not be added to this recording."];
                 return;
             }
@@ -2384,19 +2416,21 @@ API_AVAILABLE(macos(12.3))
             self.micInput = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeAudio
                                                               outputSettings:audioSettings];
             self.micInput.expectsMediaDataInRealTime = YES;
-            if (![self.writer canAddInput:self.micInput]) {
+            if (self.writer && ![self.writer canAddInput:self.micInput]) {
                 [self failWithMessage:@"The microphone track could not be added to this recording."];
                 return;
             }
             [self.writer addInput:self.micInput];
         }
 
-        if (![self.writer startWriting]) {
+        if (self.writer && ![self.writer startWriting]) {
             [self failWithMessage:self.writer.error.localizedDescription ?: @"The encoder could not start."];
             return;
         }
 
-        if (LegendCodecIsProRes(self.codec)) {
+        if (streamOnly) {
+            self.encoderLabel = @"Stream only";
+        } else if (LegendCodecIsProRes(self.codec)) {
             self.encoderLabel = codecLabel;
         } else {
             NSString *hardwareLabel = self.hardwareMode == 3
@@ -2544,14 +2578,16 @@ API_AVAILABLE(macos(12.3))
     if (self.sessionStarted) {
         return YES;
     }
-    if (!self.writer || self.writer.status != AVAssetWriterStatusWriting) {
-        return NO;
-    }
-    [self.writer startSessionAtSourceTime:pts];
-    if (self.writer.status == AVAssetWriterStatusFailed) {
-        NSString *message = self.writer.error.localizedDescription ?: @"The recording session could not start.";
-        [self failWithMessage:message];
-        return NO;
+    if (self.writer) {
+        if (self.writer.status != AVAssetWriterStatusWriting) {
+            return NO;
+        }
+        [self.writer startSessionAtSourceTime:pts];
+        if (self.writer.status == AVAssetWriterStatusFailed) {
+            NSString *message = self.writer.error.localizedDescription ?: @"The recording session could not start.";
+            [self failWithMessage:message];
+            return NO;
+        }
     }
     self.sessionStarted = YES;
     self.sessionStart = pts;
@@ -2626,7 +2662,7 @@ API_AVAILABLE(macos(12.3))
         if (!self.lastPixelBuffer || !CMTIME_IS_VALID(self.lastVideoPts)) {
             return;
         }
-        if (!self.videoInput.readyForMoreMediaData) {
+        if (self.writer && !self.videoInput.readyForMoreMediaData) {
             return;
         }
 
@@ -2642,7 +2678,12 @@ API_AVAILABLE(macos(12.3))
             return;
         }
 
-        if ([self.adaptor appendPixelBuffer:self.lastPixelBuffer withPresentationTime:next]) {
+        if (!self.writer) {
+            // Stream-only: count the frame and hand it to the live encoder.
+            self.framesAppended += 1;
+            self.lastVideoPts = next;
+            [self.streamEncoder encodePixelBuffer:self.lastPixelBuffer atPTS:next];
+        } else if ([self.adaptor appendPixelBuffer:self.lastPixelBuffer withPresentationTime:next]) {
             self.framesAppended += 1;
             self.lastVideoPts = next;
             [self.streamEncoder encodePixelBuffer:self.lastPixelBuffer atPTS:next];
@@ -2739,6 +2780,15 @@ API_AVAILABLE(macos(12.3))
             }
         }
 
+        if (!self.writer) {
+            // Stream-only: no AVAssetWriter; count the frame and hand it to the
+            // live encoder, which scales and rate-limits it.
+            self.framesAppended += 1;
+            self.lastVideoPts = adjusted;
+            [self.streamEncoder encodePixelBuffer:samplePixelBuffer atPTS:adjusted];
+            return;
+        }
+
         if (!self.videoInput.readyForMoreMediaData) {
             self.framesDropped += 1;
             if (getenv("LEGEND_DEBUG")) {
@@ -2791,7 +2841,9 @@ API_AVAILABLE(macos(12.3))
         if (streamAudio) {
             [streamAudio ingestSampleBuffer:adjusted sourceIndex:0];
         }
-        if (self.systemAudioInput.readyForMoreMediaData) {
+        if (!self.writer) {
+            self.audioFrames += (uint64_t)CMSampleBufferGetNumSamples(sampleBuffer);
+        } else if (self.systemAudioInput.readyForMoreMediaData) {
             BOOL appended = [self.systemAudioInput appendSampleBuffer:adjusted];
             if (appended) {
                 self.audioFrames += (uint64_t)CMSampleBufferGetNumSamples(sampleBuffer);
@@ -2824,7 +2876,9 @@ API_AVAILABLE(macos(12.3))
         if (streamAudio) {
             [streamAudio ingestSampleBuffer:adjusted sourceIndex:1];
         }
-        if (self.micInput.readyForMoreMediaData) {
+        if (!self.writer) {
+            self.audioFrames += (uint64_t)CMSampleBufferGetNumSamples(sampleBuffer);
+        } else if (self.micInput.readyForMoreMediaData) {
             BOOL appended = [self.micInput appendSampleBuffer:adjusted];
             if (appended) {
                 self.audioFrames += (uint64_t)CMSampleBufferGetNumSamples(sampleBuffer);
@@ -2960,6 +3014,25 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
             return;
         }
         self.finishing = YES;
+        if (self.path.length == 0) {
+            // Stream-only: nothing to finalize on disk. The live encoders were
+            // invalidated above, so completion only depends on captured frames.
+            if (self.framesAppended == 0) {
+                self.state = LRStateError;
+                if (!self.errorMessage) {
+                    self.errorMessage = @"No frames were captured.";
+                }
+            } else {
+                self.state = LRStateCompleted;
+            }
+            self.stream = nil;
+            AVCaptureSession *micSession = self.micSession;
+            self.micSession = nil;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [micSession stopRunning];
+            });
+            return;
+        }
         if (!self.writer || self.framesAppended == 0) {
             if (self.writer && self.writer.status == AVAssetWriterStatusWriting) {
                 [self.writer cancelWriting];
@@ -3344,7 +3417,8 @@ int legend_recorder_start(void *handle,
                           uint32_t audio_bitrate_bps,
                           int include_cursor,
                           int exclude_legend_windows,
-                          int low_impact) {
+                          int low_impact,
+                          uint32_t keyframe_interval_secs) {
     if (!handle) {
         return -1;
     }
@@ -3371,7 +3445,8 @@ int legend_recorder_start(void *handle,
                     audioBitrate:audio_bitrate_bps
                       includeCursor:include_cursor != 0
                    excludeOwnWindows:exclude_legend_windows != 0
-                         lowImpact:low_impact != 0];
+                         lowImpact:low_impact != 0
+             keyframeIntervalSecs:keyframe_interval_secs];
 }
 
 void legend_recorder_set_paused(void *handle, int paused) {
@@ -3485,6 +3560,126 @@ int legend_recorder_set_capture_fps(void *handle, uint32_t fps) {
     }
     LegendRecorder *recorder = (__bridge LegendRecorder *)handle;
     return [recorder applyCaptureFps:fps];
+}
+
+#pragma mark - Screenshot
+
+int legend_take_screenshot(const char *pathC,
+                           uint32_t displayID,
+                           uint32_t sourceKind,
+                           uint64_t windowID,
+                           uint32_t regionX,
+                           uint32_t regionY,
+                           uint32_t regionWidth,
+                           uint32_t regionHeight,
+                           int includeCursor) {
+    if (!pathC || pathC[0] == '\0' || sourceKind > 2) {
+        return -1;
+    }
+    NSString *path = [NSString stringWithUTF8String:pathC];
+    if (!path) {
+        return -1;
+    }
+    NSMutableArray<NSString *> *arguments = [NSMutableArray arrayWithObjects:@"-x", @"-t", @"png", nil];
+    if (includeCursor) {
+        [arguments addObject:@"-C"];
+    }
+    if (sourceKind == 1) {
+        if (windowID == 0) {
+            return -1;
+        }
+        [arguments addObjectsFromArray:@[@"-o", @"-l", [NSString stringWithFormat:@"%llu", windowID]]];
+    } else {
+        // ScreenCaptureKit's SCScreenshotManager is not in the 13.3 SDK used
+        // for builds, so stills go through the system screencapture tool. The
+        // child process inherits Legend's Screen Recording permission.
+        CGRect bounds = CGDisplayBounds((CGDirectDisplayID)displayID);
+        if (CGRectIsNull(bounds) || CGRectIsEmpty(bounds)) {
+            return -2;
+        }
+        if (sourceKind == 2) {
+            if (regionWidth < 16 || regionHeight < 16) {
+                return -1;
+            }
+            CGFloat scale = LegendScaleForDisplay((CGDirectDisplayID)displayID);
+            if (scale <= 0.0) {
+                scale = 1.0;
+            }
+            bounds = CGRectMake(bounds.origin.x + regionX / scale,
+                                bounds.origin.y + regionY / scale,
+                                regionWidth / scale,
+                                regionHeight / scale);
+        }
+        [arguments addObjectsFromArray:@[
+            @"-R",
+            [NSString stringWithFormat:@"%.0f,%.0f,%.0f,%.0f",
+                                       bounds.origin.x,
+                                       bounds.origin.y,
+                                       bounds.size.width,
+                                       bounds.size.height]
+        ]];
+    }
+    [arguments addObject:path];
+    NSUInteger count = arguments.count;
+    char **argv = calloc(count + 2, sizeof(char *));
+    if (!argv) {
+        return -3;
+    }
+    argv[0] = strdup("/usr/sbin/screencapture");
+    for (NSUInteger index = 0; index < count; index++) {
+        argv[index + 1] = strdup([arguments[index] UTF8String]);
+    }
+    argv[count + 1] = NULL;
+    BOOL argvValid = YES;
+    for (NSUInteger index = 0; index <= count; index++) {
+        if (!argv[index]) {
+            argvValid = NO;
+            break;
+        }
+    }
+    if (!argvValid) {
+        for (NSUInteger index = 0; index <= count; index++) {
+            free(argv[index]);
+        }
+        free(argv);
+        return -3;
+    }
+    // Run the capture tool as a child and wait with waitpid(). NSTask's
+    // waitUntilExit pumps the main run loop, which would let Slint's timer fire
+    // while the caller still holds its controller borrow.
+    int devnull = open("/dev/null", O_WRONLY);
+    posix_spawn_file_actions_t actions;
+    posix_spawn_file_actions_init(&actions);
+    if (devnull >= 0) {
+        posix_spawn_file_actions_adddup2(&actions, devnull, STDOUT_FILENO);
+        posix_spawn_file_actions_adddup2(&actions, devnull, STDERR_FILENO);
+    }
+    pid_t pid = 0;
+    int spawnResult = posix_spawn(&pid, "/usr/sbin/screencapture", &actions, NULL, argv, environ);
+    posix_spawn_file_actions_destroy(&actions);
+    if (devnull >= 0) {
+        close(devnull);
+    }
+    for (NSUInteger index = 0; index <= count; index++) {
+        free(argv[index]);
+    }
+    free(argv);
+    if (spawnResult != 0) {
+        return -3;
+    }
+    int status = 0;
+    while (waitpid(pid, &status, 0) < 0) {
+        if (errno != EINTR) {
+            return -3;
+        }
+    }
+    if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+        return -3;
+    }
+    if (![[NSFileManager defaultManager] fileExistsAtPath:path]) {
+        return -4;
+    }
+    return 0;
 }
 
 #pragma mark - Global hotkeys

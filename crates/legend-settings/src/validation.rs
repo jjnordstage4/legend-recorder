@@ -11,7 +11,8 @@ use thiserror::Error;
 
 use crate::settings::{
     expand_path, CaptureMode, LivePreset, LiveResolution, RecordingSettings, ResolutionPreset,
-    MAX_AUDIO_BITRATE_KBPS, MAX_FPS, MAX_RESOLUTION_DIMENSION, MIN_AUDIO_BITRATE_KBPS,
+    SessionMode, MAX_AUDIO_BITRATE_KBPS, MAX_COUNTDOWN_SECS, MAX_FPS, MAX_KEYFRAME_INTERVAL_SECS,
+    MAX_RESOLUTION_DIMENSION, MIN_AUDIO_BITRATE_KBPS, MIN_KEYFRAME_INTERVAL_SECS,
     MIN_RESOLUTION_DIMENSION,
 };
 
@@ -360,13 +361,29 @@ impl ValidationReport {
     }
 }
 
-/// Validate the complete configuration against this exact machine, then
-/// produce a backend-ready plan. Nothing is silently downgraded.
+/// Validate the complete recording configuration against this exact machine,
+/// then produce a backend-ready plan. Nothing is silently downgraded.
 pub fn validate(
     settings: &RecordingSettings,
     caps: &CapabilitySnapshot,
     now: DateTime<Local>,
 ) -> ValidationReport {
+    validate_for(settings, caps, now, SessionMode::Record)
+}
+
+/// Validate the configuration for one session mode. `SessionMode::Stream`
+/// validates a stream-only session: no file is written, the capture runs at
+/// the live target size and frame rate, H.264 feeds the live encoder, and
+/// file-only checks (output folder, free space, recording codec and filename)
+/// are skipped. The live destination is checked with a placeholder key; the
+/// caller checks the real key at start time.
+pub fn validate_for(
+    settings: &RecordingSettings,
+    caps: &CapabilitySnapshot,
+    now: DateTime<Local>,
+    mode: SessionMode,
+) -> ValidationReport {
+    let stream_only = mode == SessionMode::Stream;
     let mut issues = Vec::new();
 
     if !caps.screen_capture_permission.is_granted() {
@@ -521,80 +538,156 @@ pub fn validate(
         }
     }
 
-    if let ResolutionPreset::Custom { width, height } = settings.video.resolution {
-        if width < MIN_RESOLUTION_DIMENSION || height < MIN_RESOLUTION_DIMENSION {
+    // A stream-only session captures at the live target size and rate. The
+    // destination shape is checked with a placeholder key here; the real key
+    // is checked when the session starts.
+    let mut stream_target: Option<LiveVideoTarget> = None;
+    if stream_only {
+        if !settings.live.enabled {
             issues.push(issue(
-                "resolution",
+                "live",
                 Severity::Error,
-                format!(
-                    "Custom resolution must be at least {}×{} pixels.",
-                    MIN_RESOLUTION_DIMENSION, MIN_RESOLUTION_DIMENSION
-                ),
+                "Live streaming is off. Turn on Live streaming in the Stream tab, or choose Record mode.",
             ));
-        } else if width > MAX_RESOLUTION_DIMENSION || height > MAX_RESOLUTION_DIMENSION {
-            issues.push(issue(
-                "resolution",
-                Severity::Error,
-                format!(
-                    "Custom resolution cannot exceed {}×{}; 8K UHD is 7680×4320.",
-                    MAX_RESOLUTION_DIMENSION, MAX_RESOLUTION_DIMENSION
-                ),
-            ));
+        } else {
+            match validate_live(settings, Some("legend-plan-probe-key")) {
+                Ok(Some(plan)) => {
+                    if let Some((width, height)) = capture_size {
+                        stream_target =
+                            Some(plan.resolve_target(width, height, settings.video.fps));
+                    }
+                }
+                Ok(None) => {}
+                Err(error) => issues.push(issue("live", Severity::Error, error.to_string())),
+            }
         }
     }
 
-    let dimensions = capture_size
-        .map(|(width, height)| resolve_dimensions_for(width, height, settings.video.resolution));
-    if let (Some((capture_width, capture_height)), Some((width, height))) =
-        (capture_size, dimensions)
-    {
-        if width > MAX_RESOLUTION_DIMENSION || height > MAX_RESOLUTION_DIMENSION {
-            issues.push(issue(
-                "resolution",
-                Severity::Error,
-                format!(
-                    "{} exceeds the {} pixel output limit.",
-                    format_dimensions(width, height),
-                    MAX_RESOLUTION_DIMENSION
-                ),
-            ));
-        } else if width > capture_width || height > capture_height {
-            issues.push(issue(
-                "resolution",
-                Severity::Warning,
-                format!(
-                    "{} is larger than the {}×{} source; the capture will be upscaled.",
-                    format_dimensions(width, height),
-                    capture_width,
-                    capture_height
-                ),
-            ));
-        }
-    }
-
-    let fps = settings.video.fps;
-    if fps == 0 || fps > MAX_FPS {
-        issues.push(issue(
-            "fps",
-            Severity::Error,
-            format!("Frame rate must be between 1 and {MAX_FPS} FPS."),
-        ));
-    } else if settings.capture.mode == CaptureMode::Display {
-        if let Some(display) = display.as_ref() {
-            if display.refresh_hz > 0.0 && fps as f32 > display.refresh_hz * 1.05 {
+    let mut dimensions: Option<(u32, u32)> = None;
+    if stream_only {
+        if let Some(target) = stream_target {
+            if target.width < MIN_RESOLUTION_DIMENSION || target.height < MIN_RESOLUTION_DIMENSION {
                 issues.push(issue(
-                "fps",
-                Severity::Warning,
+                    "resolution",
+                    Severity::Error,
+                    "The live picture is too small to capture.",
+                ));
+            } else if target.width > MAX_RESOLUTION_DIMENSION
+                || target.height > MAX_RESOLUTION_DIMENSION
+            {
+                issues.push(issue(
+                    "resolution",
+                    Severity::Error,
                     format!(
-                        "{} FPS exceeds the display's {:.0} Hz refresh rate; repeated frames will be encoded.",
-                        fps, display.refresh_hz
+                        "{} exceeds the {} pixel output limit.",
+                        format_dimensions(target.width, target.height),
+                        MAX_RESOLUTION_DIMENSION
+                    ),
+                ));
+            } else {
+                dimensions = Some((target.width, target.height));
+            }
+        }
+    } else {
+        if let ResolutionPreset::Custom { width, height } = settings.video.resolution {
+            if width < MIN_RESOLUTION_DIMENSION || height < MIN_RESOLUTION_DIMENSION {
+                issues.push(issue(
+                    "resolution",
+                    Severity::Error,
+                    format!(
+                        "Custom resolution must be at least {}×{} pixels.",
+                        MIN_RESOLUTION_DIMENSION, MIN_RESOLUTION_DIMENSION
+                    ),
+                ));
+            } else if width > MAX_RESOLUTION_DIMENSION || height > MAX_RESOLUTION_DIMENSION {
+                issues.push(issue(
+                    "resolution",
+                    Severity::Error,
+                    format!(
+                        "Custom resolution cannot exceed {}×{}; 8K UHD is 7680×4320.",
+                        MAX_RESOLUTION_DIMENSION, MAX_RESOLUTION_DIMENSION
+                    ),
+                ));
+            }
+        }
+
+        dimensions = capture_size.map(|(width, height)| {
+            resolve_dimensions_for(width, height, settings.video.resolution)
+        });
+        if let (Some((capture_width, capture_height)), Some((width, height))) =
+            (capture_size, dimensions)
+        {
+            if width > MAX_RESOLUTION_DIMENSION || height > MAX_RESOLUTION_DIMENSION {
+                issues.push(issue(
+                    "resolution",
+                    Severity::Error,
+                    format!(
+                        "{} exceeds the {} pixel output limit.",
+                        format_dimensions(width, height),
+                        MAX_RESOLUTION_DIMENSION
+                    ),
+                ));
+            } else if width > capture_width || height > capture_height {
+                issues.push(issue(
+                    "resolution",
+                    Severity::Warning,
+                    format!(
+                        "{} is larger than the {}×{} source; the capture will be upscaled.",
+                        format_dimensions(width, height),
+                        capture_width,
+                        capture_height
                     ),
                 ));
             }
         }
     }
 
-    let codec = settings.video.codec;
+    let fps = if stream_only {
+        stream_target
+            .map(|target| target.fps)
+            .unwrap_or(settings.video.fps)
+    } else {
+        settings.video.fps
+    };
+    if !stream_only {
+        if fps == 0 || fps > MAX_FPS {
+            issues.push(issue(
+                "fps",
+                Severity::Error,
+                format!("Frame rate must be between 1 and {MAX_FPS} FPS."),
+            ));
+        } else if settings.capture.mode == CaptureMode::Display {
+            if let Some(display) = display.as_ref() {
+                if display.refresh_hz > 0.0 && fps as f32 > display.refresh_hz * 1.05 {
+                    issues.push(issue(
+                        "fps",
+                        Severity::Warning,
+                        format!(
+                            "{} FPS exceeds the display's {:.0} Hz refresh rate; repeated frames will be encoded.",
+                            fps, display.refresh_hz
+                        ),
+                    ));
+                }
+            }
+        }
+    }
+
+    // Stream-only captures H.264 and feeds the live encoder; the chosen
+    // recording codec and hardware preference apply only to file sessions.
+    let codec = if stream_only {
+        VideoCodec::H264
+    } else {
+        settings.video.codec
+    };
+    let hardware = if stream_only {
+        if caps.hardware_encoder_for(VideoCodec::H264).is_some() {
+            HardwarePreference::HardwareOnly
+        } else {
+            HardwarePreference::PreferHardware
+        }
+    } else {
+        settings.encoder.hardware
+    };
     let encoder = caps.encoder_for(codec);
     let hardware_encoder = caps.hardware_encoder_for(codec);
 
@@ -602,14 +695,18 @@ pub fn validate(
         issues.push(issue(
             "codec",
             Severity::Error,
-            format!(
-                "No {} encoder is available on this machine in this build.",
-                codec.label()
-            ),
+            if stream_only {
+                "No H.264 encoder is available on this machine for live streaming.".to_string()
+            } else {
+                format!(
+                    "No {} encoder is available on this machine in this build.",
+                    codec.label()
+                )
+            },
         ));
     }
 
-    match settings.encoder.hardware {
+    match hardware {
         HardwarePreference::HardwareOnly if hardware_encoder.is_none() => {
             issues.push(issue(
                 "hardware",
@@ -698,12 +795,12 @@ pub fn validate(
     }
 
     let directory_setting = settings.output.directory.trim();
-    if directory_setting.is_empty() {
+    if !stream_only && directory_setting.is_empty() {
         issues.push(issue("output", Severity::Error, "Choose an output folder."));
     }
     let directory = expand_path(directory_setting);
 
-    if !directory_setting.is_empty() {
+    if !stream_only && !directory_setting.is_empty() {
         if let Err(error) = std::fs::create_dir_all(&directory) {
             issues.push(issue(
                 "output",
@@ -745,8 +842,30 @@ pub fn validate(
         ));
     }
 
-    if !(MIN_AUDIO_BITRATE_KBPS..=MAX_AUDIO_BITRATE_KBPS)
-        .contains(&settings.audio.audio_bitrate_kbps)
+    if settings.capture.countdown_secs > MAX_COUNTDOWN_SECS {
+        issues.push(issue(
+            "countdown",
+            Severity::Error,
+            format!("Start delay must be between 0 and {MAX_COUNTDOWN_SECS} seconds."),
+        ));
+    }
+
+    if !stream_only
+        && !(MIN_KEYFRAME_INTERVAL_SECS..=MAX_KEYFRAME_INTERVAL_SECS)
+            .contains(&settings.video.keyframe_interval_secs)
+    {
+        issues.push(issue(
+            "keyframe_interval",
+            Severity::Error,
+            format!(
+                "Recording keyframe interval must be between {MIN_KEYFRAME_INTERVAL_SECS} and {MAX_KEYFRAME_INTERVAL_SECS} seconds."
+            ),
+        ));
+    }
+
+    if !stream_only
+        && !(MIN_AUDIO_BITRATE_KBPS..=MAX_AUDIO_BITRATE_KBPS)
+            .contains(&settings.audio.audio_bitrate_kbps)
     {
         issues.push(issue(
             "audio_bitrate",
@@ -757,22 +876,24 @@ pub fn validate(
         ));
     }
 
-    if let Some(kbps) = settings.encoder.bitrate_kbps {
-        if kbps == 0 {
-            issues.push(issue(
-                "bitrate",
-                Severity::Error,
-                "Bitrate must be greater than zero, or left automatic.",
-            ));
-        } else if codec.is_prores() {
-            issues.push(issue(
-                "bitrate",
-                Severity::Warning,
-                format!(
-                    "{} keeps constant quality; the manual bitrate is ignored.",
-                    codec.label()
-                ),
-            ));
+    if !stream_only {
+        if let Some(kbps) = settings.encoder.bitrate_kbps {
+            if kbps == 0 {
+                issues.push(issue(
+                    "bitrate",
+                    Severity::Error,
+                    "Bitrate must be greater than zero, or left automatic.",
+                ));
+            } else if codec.is_prores() {
+                issues.push(issue(
+                    "bitrate",
+                    Severity::Warning,
+                    format!(
+                        "{} keeps constant quality; the manual bitrate is ignored.",
+                        codec.label()
+                    ),
+                ));
+            }
         }
     }
 
@@ -780,6 +901,33 @@ pub fn validate(
 
     let plan = if has_errors {
         None
+    } else if stream_only {
+        match (display, dimensions, source, stream_target) {
+            (Some(display), Some((width, height)), Some(source), Some(target)) => {
+                Some(RecordingPlan {
+                    output_path: PathBuf::new(),
+                    source,
+                    display_id: display.id,
+                    display_name: display.name,
+                    source_label,
+                    width,
+                    height,
+                    fps,
+                    codec,
+                    hardware,
+                    bitrate_bps: target.bitrate_bps,
+                    capture_system_audio: settings.audio.system_audio,
+                    audio_bitrate_kbps: settings.audio.audio_bitrate_kbps,
+                    microphone_uid,
+                    include_cursor: settings.capture.include_cursor,
+                    exclude_legend_windows: settings.capture.exclude_legend_windows,
+                    low_impact: settings.performance.low_impact,
+                    record_to_file: false,
+                    keyframe_interval_secs: 2,
+                })
+            }
+            _ => None,
+        }
     } else {
         match (display, dimensions, source) {
             (Some(display), Some((width, height)), Some(source)) => {
@@ -797,14 +945,16 @@ pub fn validate(
                     height,
                     fps,
                     codec,
-                    hardware: settings.encoder.hardware,
+                    hardware,
                     bitrate_bps,
                     capture_system_audio: settings.audio.system_audio,
                     audio_bitrate_kbps: settings.audio.audio_bitrate_kbps,
                     microphone_uid,
                     include_cursor: settings.capture.include_cursor,
-                    exclude_legend_windows: settings.capture.hide_hud_from_capture,
+                    exclude_legend_windows: settings.capture.exclude_legend_windows,
                     low_impact: settings.performance.low_impact,
+                    record_to_file: true,
+                    keyframe_interval_secs: settings.video.keyframe_interval_secs,
                 })
             }
             _ => None,
@@ -1258,15 +1408,16 @@ mod tests {
     }
 
     #[test]
-    fn hud_hiding_is_carried_into_the_plan() {
-        let mut settings = settings_in("hud-hidden");
-        settings.capture.hide_hud_from_capture = false;
+    fn own_window_hiding_is_carried_into_the_plan() {
+        let mut settings = settings_in("legend-windows");
+        assert!(settings.capture.exclude_legend_windows);
+        settings.capture.exclude_legend_windows = false;
         let plan = validate(&settings, &capabilities(), Local::now())
             .plan
             .expect("plan");
         assert!(!plan.exclude_legend_windows);
 
-        settings.capture.hide_hud_from_capture = true;
+        settings.capture.exclude_legend_windows = true;
         let plan = validate(&settings, &capabilities(), Local::now())
             .plan
             .expect("plan");
@@ -1744,5 +1895,117 @@ mod tests {
             validate_live(&settings, Some("key")),
             Err(LiveSettingsError::ServerAddress(_))
         ));
+    }
+
+    fn live_settings(name: &str) -> RecordingSettings {
+        let mut settings = settings_in(name);
+        settings.live.enabled = true;
+        settings.live.server_url = "rtmps://ingest.example.com/live".into();
+        settings
+    }
+
+    #[test]
+    fn stream_mode_uses_the_live_target_and_writes_no_file() {
+        let settings = live_settings("stream-only");
+        let report = validate_for(
+            &settings,
+            &capabilities(),
+            Local::now(),
+            SessionMode::Stream,
+        );
+        assert!(!report.has_errors(), "{:?}", report.issues);
+        let plan = report.plan.expect("plan");
+        assert!(!plan.record_to_file);
+        assert!(plan.output_path.as_os_str().is_empty());
+        assert_eq!((plan.width, plan.height), (1280, 720));
+        assert_eq!(plan.fps, 30);
+        assert_eq!(plan.codec, VideoCodec::H264);
+        assert!((1_500_000..=12_000_000).contains(&plan.bitrate_bps));
+
+        // The same settings still produce a file plan for Record and Both.
+        let report = validate_for(&settings, &capabilities(), Local::now(), SessionMode::Both);
+        let plan = report.plan.expect("plan");
+        assert!(plan.record_to_file);
+        assert_eq!((plan.width, plan.height), (1920, 1080));
+        assert_eq!(plan.fps, 60);
+        assert_eq!(plan.keyframe_interval_secs, 2);
+    }
+
+    #[test]
+    fn stream_mode_requires_live_and_skips_file_checks() {
+        let mut settings = settings_in("stream-off");
+        settings.live.enabled = false;
+        let report = validate_for(
+            &settings,
+            &capabilities(),
+            Local::now(),
+            SessionMode::Stream,
+        );
+        assert!(report
+            .issues
+            .iter()
+            .any(|issue| issue.field == "live" && issue.severity == Severity::Error));
+        assert!(report.plan.is_none());
+
+        settings.live.enabled = true;
+        settings.live.server_url = "rtmps://ingest.example.com/live".into();
+        settings.output.directory = String::new();
+        settings.video.codec = VideoCodec::Hevc;
+        settings.encoder.hardware = HardwarePreference::SoftwareOnly;
+        assert!(validate(&settings, &capabilities(), Local::now()).has_errors());
+        let report = validate_for(
+            &settings,
+            &capabilities(),
+            Local::now(),
+            SessionMode::Stream,
+        );
+        assert!(!report.has_errors(), "{:?}", report.issues);
+        assert!(!report.plan.expect("plan").record_to_file);
+
+        settings.live.server_url = "rtmps://ingest.example.com/key/extra".into();
+        let report = validate_for(
+            &settings,
+            &capabilities(),
+            Local::now(),
+            SessionMode::Stream,
+        );
+        assert!(report
+            .issues
+            .iter()
+            .any(|issue| issue.field == "live" && issue.severity == Severity::Error));
+        assert!(report.plan.is_none());
+    }
+
+    #[test]
+    fn recording_keyframe_interval_flows_into_the_plan_and_is_bounded() {
+        let mut settings = settings_in("keyframes");
+        settings.video.keyframe_interval_secs = 5;
+        let report = validate(&settings, &capabilities(), Local::now());
+        assert!(!report.has_errors(), "{:?}", report.issues);
+        let plan = report.plan.expect("plan");
+        assert_eq!(plan.keyframe_interval_secs, 5);
+        assert!(plan.record_to_file);
+
+        for bad in [0, 11] {
+            settings.video.keyframe_interval_secs = bad;
+            let report = validate(&settings, &capabilities(), Local::now());
+            assert!(report
+                .issues
+                .iter()
+                .any(|issue| issue.field == "keyframe_interval"));
+        }
+    }
+
+    #[test]
+    fn start_delay_is_bounded() {
+        let mut settings = settings_in("countdown");
+        assert_eq!(settings.capture.countdown_secs, 0);
+        settings.capture.countdown_secs = 10;
+        let report = validate(&settings, &capabilities(), Local::now());
+        assert!(!report.has_errors(), "{:?}", report.issues);
+
+        settings.capture.countdown_secs = 11;
+        let report = validate(&settings, &capabilities(), Local::now());
+        assert!(report.issues.iter().any(|issue| issue.field == "countdown"));
     }
 }

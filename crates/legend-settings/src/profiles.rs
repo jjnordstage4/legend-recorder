@@ -11,10 +11,12 @@ use crate::settings::{
 
 /// Schema 4 adds live presets with a separate low-load live size, frame-rate
 /// cap, adaptive bitrate, and the low-impact performance mode. Schema 5 adds
-/// the recording AAC bitrate and the ProRes MOV codecs. Older files load with
-/// those defaults; older app builds refuse a newer schema instead of silently
-/// dropping saved settings.
-pub const SCHEMA_VERSION: u32 = 5;
+/// the recording AAC bitrate and the ProRes MOV codecs. Schema 6 adds the
+/// session mode (record, stream, or both), the start delay, the recording
+/// keyframe interval, the own-window hiding choice, and copy-path-on-finish.
+/// Older files load with those defaults; older app builds refuse a newer
+/// schema instead of silently dropping saved settings.
+pub const SCHEMA_VERSION: u32 = 6;
 pub const DEFAULT_PROFILE: &str = "default";
 
 #[derive(Debug, Error)]
@@ -73,9 +75,10 @@ impl ProfileStore {
 
         // Migration hook. v2 added live settings; v3 added live keyframe and
         // reconnect controls plus the low-impact mode; v4 added live presets
-        // and adaptive bitrate; v5 adds the recording AAC bitrate and the
-        // ProRes MOV codecs. Serde defaults keep older profiles valid without
-        // rewriting saved values.
+        // and adaptive bitrate; v5 added the recording AAC bitrate and the
+        // ProRes MOV codecs; v6 adds session modes, the start delay, the
+        // recording keyframe interval, and copy-path-on-finish. Serde defaults
+        // keep older profiles valid without rewriting saved values.
         let from_schema = store.schema_version;
         if store.schema_version < SCHEMA_VERSION {
             store.schema_version = SCHEMA_VERSION;
@@ -286,6 +289,28 @@ mod tests {
         assert_eq!(live.keyframe_interval_secs, 3);
         assert!(!live.reconnect);
         assert!(live.adaptive_bitrate);
+
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn schema_five_profile_gains_session_and_capture_defaults() {
+        let path = temp_path("v5-session");
+        fs::write(
+            &path,
+            "schema_version = 5\nactive_profile = \"default\"\n\n[profiles.default.capture]\nhide_hud_from_capture = false\n\n[profiles.default.ui]\nshow_hud = false\n\n[profiles.default.live]\nenabled = true\nserver_url = \"rtmps://ingest.example.com/live\"\n",
+        )
+        .unwrap();
+
+        let loaded = ProfileStore::load(&path).unwrap();
+        assert_eq!(loaded.schema_version, SCHEMA_VERSION);
+        let settings = loaded.active();
+        assert_eq!(settings.session.mode, crate::SessionMode::Record);
+        assert!(settings.capture.exclude_legend_windows);
+        assert_eq!(settings.capture.countdown_secs, 0);
+        assert_eq!(settings.video.keyframe_interval_secs, 2);
+        assert!(!settings.ui.copy_path_on_finish);
+        assert!(settings.live.enabled);
 
         let _ = fs::remove_file(path);
     }

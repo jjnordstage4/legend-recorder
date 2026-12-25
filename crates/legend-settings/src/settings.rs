@@ -24,6 +24,13 @@ pub const LEGACY_FILENAME_TEMPLATE: &str = "Recording_{date}_{time}";
 pub const DEFAULT_AUDIO_BITRATE_KBPS: u32 = 128;
 pub const MIN_AUDIO_BITRATE_KBPS: u32 = 64;
 pub const MAX_AUDIO_BITRATE_KBPS: u32 = 320;
+/// Longest delay before a recording or stream starts.
+pub const MAX_COUNTDOWN_SECS: u32 = 10;
+/// Seconds between keyframes in a recording file. H.264/HEVC only; ProRes
+/// keeps constant quality and ignores the interval.
+pub const DEFAULT_KEYFRAME_INTERVAL_SECS: u32 = 2;
+pub const MIN_KEYFRAME_INTERVAL_SECS: u32 = 1;
+pub const MAX_KEYFRAME_INTERVAL_SECS: u32 = 10;
 
 /// User preferences for a recording. Every field has a default so older or
 /// partial profile files keep loading as the schema grows.
@@ -38,6 +45,64 @@ pub struct RecordingSettings {
     pub ui: UiSettings,
     pub live: LiveSettings,
     pub performance: PerformanceSettings,
+    pub session: SessionSettings,
+}
+
+/// What a session does when it starts: save a recording, broadcast live, or
+/// both at once.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionMode {
+    /// Save a recording file. Live streaming is ignored.
+    #[default]
+    Record,
+    /// Broadcast live only. No file is written.
+    Stream,
+    /// Save a recording file and broadcast live at the same time.
+    Both,
+}
+
+impl SessionMode {
+    pub const ALL: [SessionMode; 3] = [SessionMode::Record, SessionMode::Stream, SessionMode::Both];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            SessionMode::Record => "Record",
+            SessionMode::Stream => "Stream",
+            SessionMode::Both => "Record + live",
+        }
+    }
+
+    pub fn detail(self) -> &'static str {
+        match self {
+            SessionMode::Record => {
+                "Saves a recording file to the output folder. Live streaming is not used."
+            }
+            SessionMode::Stream => {
+                "Streams live only. No recording file is saved. The stream uses the live size, frame rate, and bitrate from the Stream page."
+            }
+            SessionMode::Both => {
+                "Saves a recording file and streams live at the same time. The stream uses its own size and bitrate."
+            }
+        }
+    }
+
+    /// True when the session writes a recording file.
+    pub fn saves_file(self) -> bool {
+        matches!(self, SessionMode::Record | SessionMode::Both)
+    }
+
+    /// True when the session publishes a live stream.
+    pub fn goes_live(self) -> bool {
+        matches!(self, SessionMode::Stream | SessionMode::Both)
+    }
+}
+
+/// Saved session choice. Older profiles default to recording only.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SessionSettings {
+    pub mode: SessionMode,
 }
 
 /// Ready-made live video targets. A preset only changes the live stream; the
@@ -81,19 +146,19 @@ impl LivePreset {
     pub fn detail(self) -> &'static str {
         match self {
             LivePreset::Recommended => {
-                "720p at up to 30 FPS with an automatic bitrate. A safe start for YouTube, Instagram, TikTok, and more. The MP4 keeps your recording settings."
+                "720p at up to 30 FPS with an automatic bitrate. A safe start for YouTube, Instagram, TikTok, and more. A recording keeps its own settings."
             }
             LivePreset::YouTube1080p => {
-                "1080p at up to 30 FPS with an automatic bitrate. The MP4 keeps your recording settings."
+                "1080p at up to 30 FPS with an automatic bitrate. A recording keeps its own settings."
             }
             LivePreset::Instagram720p => {
-                "720p at up to 30 FPS with a 3.5 Mbps video target and adaptive bitrate. The MP4 keeps your recording settings."
+                "720p at up to 30 FPS with a 3.5 Mbps video target and adaptive bitrate. A recording keeps its own settings."
             }
             LivePreset::TikTok720p => {
-                "720p at up to 30 FPS with a 3.0 Mbps video target and adaptive bitrate. The MP4 keeps your recording settings."
+                "720p at up to 30 FPS with a 3.0 Mbps video target and adaptive bitrate. A recording keeps its own settings."
             }
             LivePreset::Custom => {
-                "Choose the live size, frame-rate cap, and bitrate below. The MP4 keeps your recording settings."
+                "Choose the live size, frame-rate cap, and bitrate below. A recording keeps its own settings."
             }
         }
     }
@@ -246,9 +311,10 @@ pub struct CaptureSettings {
     pub window_id: Option<u64>,
     pub region: Option<RegionSettings>,
     pub include_cursor: bool,
-    /// Keep Legend's own windows out of display/area capture. This is the
-    /// privacy default; the recording HUD remains visible to the user.
-    pub hide_hud_from_capture: bool,
+    /// Keep Legend's own windows out of display/area capture. On by default.
+    pub exclude_legend_windows: bool,
+    /// Seconds to wait before a recording or stream starts. Zero starts at once.
+    pub countdown_secs: u32,
 }
 
 impl Default for CaptureSettings {
@@ -259,7 +325,8 @@ impl Default for CaptureSettings {
             window_id: None,
             region: None,
             include_cursor: true,
-            hide_hud_from_capture: true,
+            exclude_legend_windows: true,
+            countdown_secs: 0,
         }
     }
 }
@@ -296,6 +363,8 @@ pub struct VideoSettings {
     pub resolution: ResolutionPreset,
     pub fps: u32,
     pub codec: VideoCodec,
+    /// Seconds between keyframes in the recording file (1–10).
+    pub keyframe_interval_secs: u32,
 }
 
 impl Default for VideoSettings {
@@ -306,6 +375,7 @@ impl Default for VideoSettings {
             // H.264 is the broadest-compatibility default. Users can select
             // HEVC when the capability probe reports it.
             codec: VideoCodec::H264,
+            keyframe_interval_secs: DEFAULT_KEYFRAME_INTERVAL_SECS,
         }
     }
 }
@@ -380,8 +450,8 @@ pub struct UiSettings {
     pub check_updates_on_launch: bool,
     /// Keep the small Legend window above other windows.
     pub always_on_top: bool,
-    /// Show the floating recording HUD while a recording is active.
-    pub show_hud: bool,
+    /// Put the finished recording path on the clipboard when it is saved.
+    pub copy_path_on_finish: bool,
 }
 
 impl Default for UiSettings {
@@ -391,7 +461,7 @@ impl Default for UiSettings {
             reveal_in_finder_on_finish: true,
             check_updates_on_launch: true,
             always_on_top: false,
-            show_hud: true,
+            copy_path_on_finish: false,
         }
     }
 }
@@ -408,6 +478,22 @@ pub fn default_recordings_dir() -> String {
         .join("Legend")
         .display()
         .to_string()
+}
+
+/// Free bytes at a folder, or its nearest parent when the folder does not
+/// exist yet. Returns `None` when the OS cannot report it.
+pub fn free_space_bytes(path: &Path) -> Option<u64> {
+    let mut probe = path.to_path_buf();
+    for _ in 0..8 {
+        if probe.exists() {
+            return fs2::available_space(&probe).ok();
+        }
+        match probe.parent() {
+            Some(parent) if parent != probe => probe = parent.to_path_buf(),
+            _ => break,
+        }
+    }
+    None
 }
 
 /// Expand a leading `~` without pulling in a directory crate.

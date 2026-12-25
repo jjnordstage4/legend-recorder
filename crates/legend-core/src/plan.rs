@@ -163,4 +163,9 @@ pub struct RecordingPlan {
     /// Low-impact mode: capture only frames when the screen changes, use
     /// lower-priority capture queues, and keep a shorter capture queue.
     pub low_impact: bool,
+    /// True for a recording session. False for a stream-only session: capture
+    /// runs and feeds the live encoder, but no local file is created.
+    pub record_to_file: bool,
+    /// Seconds between keyframes in the recording file (1–10).
+    pub keyframe_interval_secs: u32,
 }

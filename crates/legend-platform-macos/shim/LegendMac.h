@@ -55,7 +55,13 @@ int legend_request_microphone_permission(void);
  *
  * source_kind: 0 = entire display, 1 = window, 2 = region. window_id is a
  * CGWindowID for window capture. Region coordinates and sizes are physical
- * pixels relative to the display, converted to points internally. */
+ * pixels relative to the display, converted to points internally.
+ *
+ * An empty path starts a stream-only session: capture and the configured live
+ * encoder run, but no AVAssetWriter or file is created. That needs a stream
+ * encoder configured with legend_recorder_configure_stream first.
+ * keyframe_interval_secs (1-10) sets the recording keyframe interval for
+ * H.264/HEVC; ProRes ignores it. */
 void *legend_recorder_create(void);
 int legend_recorder_start(void *recorder,
                           const char *path,
@@ -77,7 +83,8 @@ int legend_recorder_start(void *recorder,
                           uint32_t audio_bitrate_bps,
                           int include_cursor,
                           int exclude_legend_windows,
-                          int low_impact);
+                          int low_impact,
+                          uint32_t keyframe_interval_secs);
 void legend_recorder_set_paused(void *recorder, int paused);
 void legend_recorder_stop(void *recorder);
 void legend_recorder_free(void *recorder);
@@ -162,6 +169,23 @@ int legend_recorder_suspend_stream(void *recorder);
 typedef void (*LegendHotkeyHandler)(uint32_t action);
 int legend_hotkeys_register(LegendHotkeyHandler handler);
 void legend_hotkeys_unregister(void);
+
+/* Save one PNG screenshot of the selected source with the system
+ * screencapture tool. source_kind: 0 = entire display, 1 = window, 2 = region
+ * in physical display pixels relative to the display. Blocks until the file is
+ * written and includes whatever is on screen, including Legend's own window
+ * when it overlaps the source. Returns 0 on success, -1 for bad arguments, -2
+ * when the display is unavailable, -3 when the capture fails, and -4 when the
+ * PNG file is not created. */
+int legend_take_screenshot(const char *path,
+                          uint32_t display_id,
+                          uint32_t source_kind,
+                          uint64_t window_id,
+                          uint32_t region_x,
+                          uint32_t region_y,
+                          uint32_t region_width,
+                          uint32_t region_height,
+                          int include_cursor);
 
 #ifdef __cplusplus
 }

@@ -308,6 +308,8 @@ mod tests {
             include_cursor: true,
             exclude_legend_windows: true,
             low_impact: false,
+            record_to_file: true,
+            keyframe_interval_secs: 2,
         }
     }
 
