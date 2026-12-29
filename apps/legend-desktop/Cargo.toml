@@ -12,6 +12,7 @@ legend-core = { path = "../../crates/legend-core" }
 legend-live = { path = "../../crates/legend-live" }
 legend-platform-macos = { path = "../../crates/legend-platform-macos" }
 legend-settings = { path = "../../crates/legend-settings" }
+legend-signin = { path = "../../crates/legend-signin" }
 legend-sysguard = { path = "../../crates/legend-sysguard" }
 legend-update = { path = "../../crates/legend-update" }
 slint.workspace = true

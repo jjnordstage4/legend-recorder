@@ -10,6 +10,7 @@
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #import <VideoToolbox/VideoToolbox.h>
 #import <Carbon/Carbon.h>
+#import <WebKit/WebKit.h>
 
 #import <errno.h>
 #import <fcntl.h>
@@ -916,12 +917,28 @@ static void LegendStreamEncoderOutput(void *outputCallbackRefCon,
     }
 
     @autoreleasepool {
+        // Prepare the sample under the encoder lock, then call the sink after
+        // unlocking it. The sink never blocks, but a VideoToolbox property
+        // setter (setFpsCap, setAverageBitrate) holds the encode lock while it
+        // talks to VideoToolbox; if that call waits for this callback while
+        // the callback waits for the encoder lock, every thread deadlocks.
+        LegendStreamSink sink = NULL;
+        void *context = NULL;
+        NSData *parameterSets = nil;
+        BOOL sendParameterSets = NO;
+        const uint8_t *dataPointer = NULL;
+        uint32_t dataLength = 0;
+        int64_t ptsUs = 0;
+        int64_t dtsUs = 0;
+        int keyframe = 0;
+        NSMutableData *fallback = nil;
+
         @synchronized(encoder) {
             if (encoder.inFlightFrames > 0) {
                 encoder.inFlightFrames -= 1;
             }
-            LegendStreamSink sink = encoder.sink;
-            void *context = encoder.sinkContext;
+            sink = encoder.sink;
+            context = encoder.sinkContext;
             if (status != noErr || !sampleBuffer || !sink || !context) {
                 return;
             }
@@ -940,67 +957,73 @@ static void LegendStreamEncoderOutput(void *outputCallbackRefCon,
                 if (spsStatus == noErr && ppsStatus == noErr && sps && pps &&
                     spsLength > 0 && ppsLength > 0 &&
                     spsLength <= UINT16_MAX && ppsLength <= UINT16_MAX) {
-                    NSMutableData *parameterSets =
+                    NSMutableData *sets =
                         [NSMutableData dataWithCapacity:4 + spsLength + ppsLength];
                     uint8_t header[2];
                     header[0] = (uint8_t)(spsLength >> 8);
                     header[1] = (uint8_t)(spsLength & 0xFF);
-                    [parameterSets appendBytes:header length:2];
-                    [parameterSets appendBytes:sps length:spsLength];
+                    [sets appendBytes:header length:2];
+                    [sets appendBytes:sps length:spsLength];
                     header[0] = (uint8_t)(ppsLength >> 8);
                     header[1] = (uint8_t)(ppsLength & 0xFF);
-                    [parameterSets appendBytes:header length:2];
-                    [parameterSets appendBytes:pps length:ppsLength];
+                    [sets appendBytes:header length:2];
+                    [sets appendBytes:pps length:ppsLength];
                     if (!encoder.lastParameterSets ||
-                        ![encoder.lastParameterSets isEqualToData:parameterSets]) {
-                        encoder.lastParameterSets = [parameterSets copy];
-                        sink(context, 0, parameterSets.bytes, (uint32_t)parameterSets.length, 0, 0, 0);
+                        ![encoder.lastParameterSets isEqualToData:sets]) {
+                        encoder.lastParameterSets = [sets copy];
+                        parameterSets = [sets copy];
+                        sendParameterSets = YES;
                     }
                 }
             }
 
             CMBlockBufferRef block = CMSampleBufferGetDataBuffer(sampleBuffer);
-            if (!block) {
-                return;
-            }
-            size_t length = CMBlockBufferGetDataLength(block);
-            if (length == 0 || length > UINT32_MAX) {
-                return;
-            }
-            // Use VideoToolbox's block buffer directly when it is contiguous;
-            // the sink copies the bytes synchronously before this callback
-            // returns. Only fall back to a copy for a fragmented buffer.
-            size_t contiguous = 0;
-            size_t total = 0;
-            char *dataPointer = NULL;
-            NSMutableData *fallback = nil;
-            if (CMBlockBufferGetDataPointer(block, 0, &contiguous, &total, &dataPointer) != noErr ||
-                !dataPointer || contiguous < length) {
-                fallback = [NSMutableData dataWithLength:length];
-                if (!fallback ||
-                    CMBlockBufferCopyDataBytes(block, 0, length, fallback.mutableBytes) != noErr) {
-                    return;
-                }
-                dataPointer = fallback.mutableBytes;
-            }
+            if (block) {
+                size_t length = CMBlockBufferGetDataLength(block);
+                if (length > 0 && length <= UINT32_MAX) {
+                    // Use VideoToolbox's block buffer directly when it is
+                    // contiguous; the sink copies the bytes synchronously
+                    // before this callback returns. Only fall back to a copy
+                    // for a fragmented buffer.
+                    size_t contiguous = 0;
+                    size_t total = 0;
+                    char *pointer = NULL;
+                    if (CMBlockBufferGetDataPointer(block, 0, &contiguous, &total, &pointer) != noErr ||
+                        !pointer || contiguous < length) {
+                        fallback = [NSMutableData dataWithLength:length];
+                        if (!fallback ||
+                            CMBlockBufferCopyDataBytes(block, 0, length, fallback.mutableBytes) != noErr) {
+                            return;
+                        }
+                        pointer = fallback.mutableBytes;
+                    }
 
-            CMTime pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer);
-            CMTime dts = CMSampleBufferGetDecodeTimeStamp(sampleBuffer);
-            if (!CMTIME_IS_VALID(dts)) {
-                dts = pts;
+                    CMTime pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer);
+                    CMTime dts = CMSampleBufferGetDecodeTimeStamp(sampleBuffer);
+                    if (!CMTIME_IS_VALID(dts)) {
+                        dts = pts;
+                    }
+                    ptsUs = CMTIME_IS_VALID(pts)
+                        ? (int64_t)llround(CMTimeGetSeconds(pts) * 1000000.0)
+                        : 0;
+                    dtsUs = CMTIME_IS_VALID(dts)
+                        ? (int64_t)llround(CMTimeGetSeconds(dts) * 1000000.0)
+                        : ptsUs;
+                    keyframe = !CMGetAttachment(sampleBuffer, kCMSampleAttachmentKey_NotSync, NULL) ? 1 : 0;
+                    dataPointer = (const uint8_t *)pointer;
+                    dataLength = (uint32_t)length;
+                }
             }
-            int64_t ptsUs = CMTIME_IS_VALID(pts)
-                ? (int64_t)llround(CMTimeGetSeconds(pts) * 1000000.0)
-                : 0;
-            int64_t dtsUs = CMTIME_IS_VALID(dts)
-                ? (int64_t)llround(CMTimeGetSeconds(dts) * 1000000.0)
-                : ptsUs;
-            int keyframe = 0;
-            if (!CMGetAttachment(sampleBuffer, kCMSampleAttachmentKey_NotSync, NULL)) {
-                keyframe = 1;
-            }
-            sink(context, 1, (const uint8_t *)dataPointer, (uint32_t)length, ptsUs, dtsUs, keyframe);
         }
+
+        if (sendParameterSets && parameterSets.length > 0) {
+            sink(context, 0, parameterSets.bytes, (uint32_t)parameterSets.length, 0, 0, 0);
+        }
+        if (dataPointer && dataLength > 0) {
+            sink(context, 1, dataPointer, dataLength, ptsUs, dtsUs, keyframe);
+        }
+        // Keep the copy alive until the sink has read it.
+        (void)fallback;
     }
 }
 
@@ -1172,6 +1195,13 @@ static void LegendStreamEncoderOutput(void *outputCallbackRefCon,
         }
     }
     if (session) {
+        // Drain in-flight frames before changing a session property.
+        // Changing properties while VideoToolbox has frames in flight can
+        // lock its encoder pipeline (the callback queue and compression queue
+        // wait on each other, and the app freezes). CompleteFrames waits for
+        // queued callbacks to finish; they only need `@synchronized(self)`,
+        // which is free here.
+        VTCompressionSessionCompleteFrames(session, kCMTimeZero);
         VTSessionSetProperty(session,
                              kVTCompressionPropertyKey_AverageBitRate,
                              (__bridge CFNumberRef)@(bitrate));
@@ -1192,33 +1222,49 @@ static void LegendStreamEncoderOutput(void *outputCallbackRefCon,
     if (fps < 5 || fps > 60) {
         return NO;
     }
+    // VideoToolbox property setters run under the encode lock only. Never
+    // hold `@synchronized(self)` across a VideoToolbox call: the output
+    // callback needs `@synchronized(self)`, and VideoToolbox can wait for the
+    // callback inside a property setter (this froze the app while live).
     [_encodeLock lock];
     VTCompressionSessionRef session = NULL;
+    BOOL changed = NO;
+    BOOL valid = NO;
+    uint32_t keyframeFrames = 0;
     @synchronized(self) {
         session = _session;
-        if (!session || _invalidating) {
-            [_encodeLock unlock];
-            return NO;
-        }
-        if (_fps != fps) {
-            _fps = fps;
-            if (CMTIME_IS_VALID(_lastHandoffPTS)) {
-                _nextHandoffPTS = CMTimeAdd(_lastHandoffPTS, CMTimeMake(1, (int32_t)fps));
-                _hasNextHandoffPTS = YES;
-            } else {
-                _hasNextHandoffPTS = NO;
+        if (session && !_invalidating) {
+            valid = YES;
+            if (_fps != fps) {
+                _fps = fps;
+                if (CMTIME_IS_VALID(_lastHandoffPTS)) {
+                    _nextHandoffPTS = CMTimeAdd(_lastHandoffPTS, CMTimeMake(1, (int32_t)fps));
+                    _hasNextHandoffPTS = YES;
+                } else {
+                    _hasNextHandoffPTS = NO;
+                }
+                // Keep the keyframe interval at the configured wall time instead
+                // of stretching it to the old frame count at the lower rate.
+                keyframeFrames = MAX(fps, 1u) * MAX(_keyframeIntervalSeconds, 1u);
+                changed = YES;
             }
-            // Keep the keyframe interval at the configured wall time instead
-            // of stretching it to the old frame count at the lower rate.
-            uint32_t keyframeFrames = MAX(fps, 1u) * MAX(_keyframeIntervalSeconds, 1u);
-            VTSessionSetProperty(session,
-                                 kVTCompressionPropertyKey_MaxKeyFrameInterval,
-                                 (__bridge CFNumberRef)@(keyframeFrames));
         }
     }
-    VTSessionSetProperty(session,
-                         kVTCompressionPropertyKey_ExpectedFrameRate,
-                         (__bridge CFNumberRef)@(fps));
+    if (!valid) {
+        [_encodeLock unlock];
+        return NO;
+    }
+    if (changed) {
+        // See setAverageBitrate: drain frames before the property change so
+        // VideoToolbox never mixes an in-flight encode with new properties.
+        VTCompressionSessionCompleteFrames(session, kCMTimeZero);
+        VTSessionSetProperty(session,
+                             kVTCompressionPropertyKey_MaxKeyFrameInterval,
+                             (__bridge CFNumberRef)@(keyframeFrames));
+        VTSessionSetProperty(session,
+                             kVTCompressionPropertyKey_ExpectedFrameRate,
+                             (__bridge CFNumberRef)@(fps));
+    }
     [_encodeLock unlock];
     return YES;
 }
@@ -3775,4 +3821,157 @@ void legend_hotkeys_unregister(void) {
         LegendHotkeyHandlerRef = NULL;
     }
     LegendHotkeyCallback = NULL;
+}
+
+#pragma mark - Sign-in web window
+
+typedef void (*LegendWebLoginCallback)(void *context, const char *finalURL);
+
+@interface LegendWebLoginController : NSObject <NSWindowDelegate, WKNavigationDelegate>
+@property (nonatomic, strong) NSWindow *window;
+@property (nonatomic, strong) WKWebView *webView;
+@property (nonatomic, copy) NSString *redirectPrefix;
+@property (nonatomic, assign) void *context;
+@property (nonatomic, assign) LegendWebLoginCallback callback;
+@property (nonatomic, assign) BOOL finished;
+@end
+
+static LegendWebLoginController *LegendActiveWebLogin = nil;
+
+@implementation LegendWebLoginController
+
+- (void)finishWithURL:(NSString *)url {
+    if (self.finished) {
+        return;
+    }
+    self.finished = YES;
+    LegendWebLoginCallback callback = self.callback;
+    void *context = self.context;
+    self.callback = NULL;
+    self.context = NULL;
+    self.webView.navigationDelegate = nil;
+    self.window.delegate = nil;
+    [self.window orderOut:nil];
+    if (LegendActiveWebLogin == self) {
+        LegendActiveWebLogin = nil;
+    }
+    if (callback) {
+        callback(context, url ? url.UTF8String : NULL);
+    }
+}
+
+- (void)windowWillClose:(NSNotification *)notification {
+    (void)notification;
+    [self finishWithURL:nil];
+}
+
+- (void)webView:(WKWebView *)webView
+    decidePolicyForNavigationAction:(WKNavigationAction *)navigationAction
+                    decisionHandler:(void (^)(WKNavigationActionPolicy))decisionHandler {
+    (void)webView;
+    NSURL *url = navigationAction.request.URL;
+    NSString *absolute = url.absoluteString ?: @"";
+    if (self.redirectPrefix.length > 0 && [absolute hasPrefix:self.redirectPrefix]) {
+        decisionHandler(WKNavigationActionPolicyCancel);
+        [self finishWithURL:absolute];
+        return;
+    }
+    decisionHandler(WKNavigationActionPolicyAllow);
+}
+
+- (void)webView:(WKWebView *)webView
+    didFailProvisionalNavigation:(WKNavigation *)navigation
+                       withError:(NSError *)error {
+    (void)webView;
+    (void)navigation;
+    // A cancelled navigation is the intercepted redirect; keep the window
+    // open on other errors so the user can retry or close it.
+    if (error.code == NSURLErrorCancelled) {
+        return;
+    }
+}
+
+@end
+
+static void LegendStartWebLogin(NSString *urlString,
+                                NSString *redirectPrefix,
+                                double timeoutSeconds,
+                                void *context,
+                                LegendWebLoginCallback callback) {
+    if (LegendActiveWebLogin) {
+        [LegendActiveWebLogin finishWithURL:nil];
+    }
+    NSURL *url = [NSURL URLWithString:urlString];
+    if (!url) {
+        callback(context, NULL);
+        return;
+    }
+    LegendWebLoginController *controller = [[LegendWebLoginController alloc] init];
+    controller.redirectPrefix = redirectPrefix;
+    controller.context = context;
+    controller.callback = callback;
+    NSRect frame = NSMakeRect(0, 0, 560, 700);
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:frame
+                                                   styleMask:(NSWindowStyleMaskTitled |
+                                                              NSWindowStyleMaskClosable |
+                                                              NSWindowStyleMaskResizable)
+                                                     backing:NSBackingStoreBuffered
+                                                       defer:NO];
+    window.title = @"Sign in";
+    window.releasedWhenClosed = NO;
+    window.delegate = controller;
+    WKWebViewConfiguration *configuration = [[WKWebViewConfiguration alloc] init];
+    configuration.websiteDataStore = [WKWebsiteDataStore defaultDataStore];
+    WKWebView *webView = [[WKWebView alloc] initWithFrame:NSMakeRect(0, 0, frame.size.width, frame.size.height)
+                                            configuration:configuration];
+    webView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    webView.navigationDelegate = controller;
+    [window.contentView addSubview:webView];
+    controller.window = window;
+    controller.webView = webView;
+    LegendActiveWebLogin = controller;
+    [window center];
+    [window makeKeyAndOrderFront:nil];
+    [NSApp activateIgnoringOtherApps:YES];
+    [webView loadRequest:[NSURLRequest requestWithURL:url]];
+    if (timeoutSeconds > 0.5) {
+        __weak LegendWebLoginController *weakController = controller;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(timeoutSeconds * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            LegendWebLoginController *strong = weakController;
+            if (strong && !strong.finished) {
+                [strong finishWithURL:nil];
+            }
+        });
+    }
+}
+
+void legend_oauth_web_login(const char *url,
+                            const char *redirectPrefix,
+                            double timeoutSeconds,
+                            void *context,
+                            LegendWebLoginCallback callback) {
+    if (!url || !callback) {
+        if (callback) {
+            callback(context, NULL);
+        }
+        return;
+    }
+    NSString *urlString = [NSString stringWithUTF8String:url];
+    NSString *prefix = redirectPrefix ? [NSString stringWithUTF8String:redirectPrefix] : @"";
+    if (!urlString) {
+        callback(context, NULL);
+        return;
+    }
+    dispatch_async(dispatch_get_main_queue(), ^{
+        LegendStartWebLogin(urlString, prefix, timeoutSeconds, context, callback);
+    });
+}
+
+void legend_oauth_web_cancel(void) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (LegendActiveWebLogin) {
+            [LegendActiveWebLogin finishWithURL:nil];
+        }
+    });
 }

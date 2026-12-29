@@ -48,11 +48,23 @@ capture records only the selected window.
 - **Live stream keys (desktop app):** saved in the macOS login Keychain as
   generic-password items with service `so.legend.recorder.live` and account
   `live-stream-key:<profile>`. The Keychain calls are made by the Swift native
-  helper. A key is written only when you enter it on the **Stream** page with
-  **Live streaming** switched on and start a stream or a recording with live;
-  the field is then cleared.
-  **Forget key** deletes the item for the active profile. Keys are never
-  written to `profiles.toml` or logs.
+  helper. A key is written when you enter it on the **Stream** page with
+  **Live streaming** switched on and start a stream or a recording with live,
+  or when you sign in to a streaming account in **Settings → System** and
+  Legend fetches the key; the key field is then cleared. **Forget key** and
+  **Sign out** delete the item for the active profile when that provider
+  supplied the key. Keys are never written to `profiles.toml` or logs.
+- **Streaming accounts (desktop app, optional):** when you sign in to Google /
+  YouTube, Twitch, Facebook / Instagram, or TikTok in **Settings → System**,
+  Legend stores the account record (account name and ID, OAuth tokens, expiry,
+  linked Instagram IDs, and the YouTube stream/broadcast IDs) as a
+  generic-password item in the macOS login Keychain with service
+  `so.legend.recorder.signin` and account `signin:<provider>:<profile>`.
+  **Sign out** deletes it. OAuth client IDs and secrets for your own provider
+  apps are read from `~/Library/Application Support/Legend/signin.toml` or
+  `LEGEND_*` environment variables; Legend does not ship any.
+- **Clipboard (diagnostics):** diagnostics list the names of signed-in
+  providers only, never tokens or keys.
 - **Permissions:** macOS stores Screen Recording and Microphone decisions in
   TCC, outside Legend. The Repair action runs `tccutil reset ScreenCapture` for
   Legend's own bundle id and then asks macOS again.
@@ -109,10 +121,32 @@ desktop app's **Stream** page and in the CLI: `legend-cli record --rtmp URL`.
   does not write it to profiles, logs, status lines, or error messages. Because
   the key is a command-line argument, it can still appear in your shell history
   or in the process list while Legend runs.
-- Legend performs no other live-related network request: no relay, no viewer
-  analytics, no archive service, and no telemetry.
 - If the network fails, Legend keeps recording locally and retries within a
   bounded retry budget.
+
+### Streaming account sign-in (Settings → System)
+
+Sign-in runs only when you press **Sign in** for a provider. Legend then
+contacts only that provider's official servers, through `/usr/bin/curl`:
+
+- **Google / YouTube:** accounts.google.com, oauth2.googleapis.com, and
+  www.googleapis.com (YouTube Data API v3: read your channel, find or create
+  the **Legend** stream and a bound broadcast, read the stream key). A local
+  listener on 127.0.0.1 receives the OAuth redirect.
+- **Twitch:** id.twitch.tv (device code flow and token refresh) and
+  api.twitch.tv (Helix: your user and stream key).
+- **Facebook / Instagram:** www.facebook.com, graph.facebook.com, and the
+  Facebook login pages in an in-app window. Legend reads your name, linked
+  Instagram professional account, and — when you go live — creates and ends
+  the Facebook live video or Instagram live broadcast.
+- **TikTok:** www.tiktok.com, open.tiktokapis.com, and the TikTok login pages
+  in an in-app window. Legend reads your basic profile only; no stream key is
+  requested because TikTok does not give stream keys to third-party apps.
+
+Requests go directly to the provider; nothing passes through a Legend server.
+Each provider's own privacy policy applies to what it receives. Legend sends
+no telemetry about sign-in. The in-app sign-in window uses the default
+WKWebView cookie store, so a provider may keep its own login cookie there.
 
 ## Local system load sampling
 
@@ -152,7 +186,12 @@ Legend does not delete recordings or settings automatically. To remove data:
    `so.legend.recorder.live`), or run
    `security delete-generic-password -s so.legend.recorder.live -a live-stream-key:default`
    for the default profile.
-4. On macOS, remove Screen Recording/Microphone access in System Settings.
+4. Delete saved streaming sign-ins with **Sign out** in **Settings → System**,
+   in Keychain Access (service `so.legend.recorder.signin`), or run
+   `security delete-generic-password -s so.legend.recorder.signin -a signin:twitch:default`
+   (use the provider key and profile name). Delete `signin.toml` to remove your
+   OAuth app credentials.
+5. On macOS, remove Screen Recording/Microphone access in System Settings.
 
 Uninstalling the app does not remove recordings or profiles.
 

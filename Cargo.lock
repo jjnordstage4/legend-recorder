@@ -2422,6 +2422,7 @@ dependencies = [
  "legend-live",
  "legend-platform-macos",
  "legend-settings",
+ "legend-signin",
  "legend-sysguard",
  "legend-update",
  "slint",
@@ -2462,6 +2463,18 @@ dependencies = [
  "legend-core",
  "legend-live",
  "serde",
+ "thiserror 2.0.21",
+ "toml 0.8.23",
+]
+
+[[package]]
+name = "legend-signin"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "ring",
+ "serde",
+ "serde_json",
  "thiserror 2.0.21",
  "toml 0.8.23",
 ]

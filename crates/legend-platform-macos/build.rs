@@ -33,6 +33,7 @@ fn main() {
         "VideoToolbox",
         "ScreenCaptureKit",
         "Carbon",
+        "WebKit",
     ] {
         println!("cargo:rustc-link-lib=framework={framework}");
     }

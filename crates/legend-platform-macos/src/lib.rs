@@ -124,6 +124,15 @@ extern "C" {
         found: *mut c_int,
     ) -> *mut c_char;
     fn legend_keychain_delete(service: *const c_char, account: *const c_char) -> c_int;
+
+    fn legend_oauth_web_login(
+        url: *const c_char,
+        redirect_prefix: *const c_char,
+        timeout_seconds: f64,
+        context: *mut c_void,
+        callback: extern "C" fn(*mut c_void, *const c_char),
+    );
+    fn legend_oauth_web_cancel();
 }
 
 unsafe fn take_string(value: *mut c_char) -> Option<String> {
@@ -246,6 +255,68 @@ pub fn keychain_delete(service: &str, account: &str) -> Result<(), PlatformError
             "macOS returned Keychain error {code}."
         )))
     }
+}
+
+struct WebLoginContext {
+    sender: std::sync::mpsc::SyncSender<Option<String>>,
+}
+
+extern "C" fn web_login_done(context: *mut c_void, final_url: *const c_char) {
+    if context.is_null() {
+        return;
+    }
+    // SAFETY: the context comes from Box::into_raw in oauth_web_login and the
+    // native side calls this callback exactly once.
+    let context = unsafe { Box::from_raw(context as *mut WebLoginContext) };
+    let url = if final_url.is_null() {
+        None
+    } else {
+        Some(
+            unsafe { CStr::from_ptr(final_url) }
+                .to_string_lossy()
+                .into_owned(),
+        )
+    };
+    let _ = context.sender.try_send(url);
+}
+
+/// Opens the native sign-in window (WKWebView) and waits for the first URL
+/// that starts with `redirect_prefix`. Blocks; call it from a worker thread.
+/// Returns an error when the window is closed or the timeout passes.
+pub fn oauth_web_login(
+    url: &str,
+    redirect_prefix: &str,
+    timeout_secs: u64,
+) -> Result<String, String> {
+    let url = CString::new(url).map_err(|_| "The sign-in address is not valid.".to_string())?;
+    let prefix = CString::new(redirect_prefix)
+        .map_err(|_| "The sign-in address is not valid.".to_string())?;
+    let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+    let context = Box::into_raw(Box::new(WebLoginContext { sender }));
+    unsafe {
+        legend_oauth_web_login(
+            url.as_ptr(),
+            prefix.as_ptr(),
+            timeout_secs as f64,
+            context as *mut c_void,
+            web_login_done,
+        )
+    };
+    match receiver.recv_timeout(std::time::Duration::from_secs(
+        timeout_secs.saturating_add(5),
+    )) {
+        Ok(Some(final_url)) => Ok(final_url),
+        Ok(None) => Err("The sign-in window was closed before sign-in finished.".into()),
+        Err(_) => {
+            unsafe { legend_oauth_web_cancel() };
+            Err("Sign-in timed out. Try again.".into())
+        }
+    }
+}
+
+/// Closes the active native sign-in window, if any.
+pub fn oauth_web_cancel() {
+    unsafe { legend_oauth_web_cancel() }
 }
 
 /// Whether Screen Recording access is active for this process right now.

@@ -187,6 +187,23 @@ int legend_take_screenshot(const char *path,
                           uint32_t region_height,
                           int include_cursor);
 
+
+/* Streaming sign-in window (WKWebView) used by the Meta and TikTok OAuth
+ * flows. Opens a window at `url` and calls `callback` once with the first URL
+ * that starts with `redirectPrefix`, or with NULL when the user closes the
+ * window or `timeoutSeconds` passes. `callback` runs on the main thread.
+ * Result strings point to memory valid only during the callback.
+ * legend_oauth_web_login must be called from any thread; only one window is
+ * active at a time (a new call closes the previous window with NULL).
+ * legend_oauth_web_cancel closes the active window with NULL. */
+typedef void (*LegendWebLoginCallback)(void *context, const char *finalURL);
+void legend_oauth_web_login(const char *url,
+                            const char *redirectPrefix,
+                            double timeoutSeconds,
+                            void *context,
+                            LegendWebLoginCallback callback);
+void legend_oauth_web_cancel(void);
+
 #ifdef __cplusplus
 }
 #endif

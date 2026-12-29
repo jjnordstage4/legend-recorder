@@ -596,6 +596,7 @@ crates/
   legend-platform-macos/  Safe Rust wrapper + Objective-C capture shim + Swift Keychain/power helper
   legend-update/          GitHub release check, version compare, verified DMG download
   legend-live/            RTMP/RTMPS client, FLV tags, bounded queue, reconnect session, test ingest server
+  legend-signin/          OAuth sign-in for YouTube, Twitch, Facebook/Instagram, TikTok + key lookup
   legend-sysguard/        C probe (Mach CPU ticks, IOKit GPU use, memory) + Rust LoadSampler and FrameGuard
 packaging/macos/          Info.plist and bundle metadata
 packaging/dmg/            Installer artwork sources and rendered Finder background
@@ -689,6 +690,27 @@ system audio + microphone ──► LegendStreamAudio → StreamTap (bounded)
   In Record and Both modes a live failure is reported after the MP4 is saved
   and never cancels the recording; in Stream mode a permanent live failure
   stops the stream-only session and shows the reason.
+- Streaming accounts: **Settings → System → Streaming accounts** signs in to
+  Google / YouTube (browser + loopback PKCE), Twitch (device code flow),
+  Facebook / Instagram (in-app web window), and TikTok (in-app web window).
+  Signed-in accounts are saved in the macOS Keychain (service
+  `so.legend.recorder.signin`); YouTube and Twitch stream keys are fetched at
+  sign-in and saved in the existing live Keychain item. Meta live keys belong
+  to one broadcast, so Legend creates the Facebook live video or Instagram
+  broadcast at Go live and ends it at Stop. TikTok sign-in saves the account
+  only: TikTok does not give stream keys to third-party apps, so paste the key
+  from LIVE Center once. No OAuth client IDs or secrets are built in; each
+  provider reads its client settings from `signin.toml` or `LEGEND_*`
+  variables. See [`docs/SIGNIN.md`](docs/SIGNIN.md).
+- Live encoder safety: `setFpsCap:` and `setAverageBitrate:` call
+  `VTCompressionSessionCompleteFrames` to drain in-flight frames, then change
+  the VideoToolbox property, under the encode lock only; they never hold the
+  encoder lock that the output callback takes, and the output callback calls
+  the non-blocking tap after releasing the lock. This fixes a freeze while
+  live when the load governor lowered the frame-rate cap during a congested
+  stream. A native stress harness that includes the shim froze the old code
+  within 2–3 s when `setFpsCap:` ran every 0.8–1.5 s during encoding; the
+  fixed shim ran 10–12 s with all frames delivered.
 - See [`docs/LIVE.md`](docs/LIVE.md) for scope, test evidence, and open work.
 
 Window capture uses the independent-window filter, which follows the window

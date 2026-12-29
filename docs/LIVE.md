@@ -27,6 +27,7 @@ is not part of the 0.1.0 DMG yet.
 | Other platforms | Not started. Capture and the live encoder are macOS-only, like the rest of Legend. |
 | Adaptive bitrate | Done, unreleased. AIMD controller in `legend-live` session: on congestion (queue span at least 500 ms, queued video drop, or a send taking at least 120 ms) it lowers the live video bitrate by 25%, at most once every 2 s, never below 25% of the target or 600 kbps; after 10 s healthy it raises 12.5% toward the target. It calls the native `legend_recorder_set_stream_bitrate`; the MP4 is unaffected. Enabled by default in the desktop app and CLI (`--no-adaptive-bitrate` opts out). |
 | Load governor | Done, unreleased. `LoadGovernor` in `legend-live` reads local CPU and GPU busy fractions through `legend-sysguard::LoadSampler` (C probe in `crates/legend-sysguard/native/sysguard.c`: Mach CPU ticks, IOKit GPU `PerformanceStatistics`, memory; on this Mac only, never logged or sent; host port, memory constants, and accelerator services are resolved once, and the sampler reuses a GPU reading for 1 s while CPU and memory stay fresh). The busy fraction is the higher of CPU and GPU. When the Mac is overloaded (busy at least 80% for 1 s) or the live path is congested (dropped live video or a stalled send), it lowers the live encoder frame-rate cap by 20%, at most once every 1.5 s, down to `max(15, cap/2)`. After 8 s of calm (busy at most 60%) it raises the cap by 25% toward the configured live cap. Changes call `legend_recorder_set_stream_fps`, which updates the FPS gate and the encoder keyframe interval. The MP4 encoder and its settings are never touched. Enabled together with adaptive bitrate; `--no-adaptive-bitrate` keeps both fixed. `LiveStatus.system_gpu_percent` exposes the GPU share for the status line. |
+| Streaming account sign-in | Done, unreleased. **Settings → System → Streaming accounts** signs in to Google / YouTube, Twitch, Facebook / Instagram, and TikTok through `crates/legend-signin` and saves the account and stream key in the macOS Keychain. YouTube and Twitch keys are fetched at sign-in; Meta live keys are created at Go live and the live video is ended at Stop; TikTok sign-in saves the account only because TikTok does not give stream keys to third-party apps. No client IDs or secrets are built in: each provider is configured in `signin.toml`. Mock-server tests cover every flow; real provider sign-in was not run. See [`SIGNIN.md`](SIGNIN.md). |
 | SRT, WHIP/WebRTC | Not started, as planned for later releases. |
 | Fuzzing, long-run and hardware-matrix benchmarks | Not started. |
 
@@ -63,13 +64,29 @@ units. Keyframes are derived in Rust from the NAL units (IDR slice, type 5)
 because VideoToolbox's `NotSync` attachment proved unreliable; the native
 boolean flag is not trusted.
 
-`VTCompressionSessionEncodeFrame` runs under a dedicated encode lock that the
-output callback never takes. The callback only takes the encoder's sink lock
-(held for a non-blocking tap send). This keeps VideoToolbox backpressure from
-forming a lock cycle with the capture queue, the status poll, and reconnect
-shutdown. For a contiguous `CMBlockBuffer`, the output callback passes the
-buffer pointer straight to the tap, which copies the payload once into its
-Rust sample; only fragmented buffers take an extra native copy.
+`VTCompressionSessionEncodeFrame` and every `VTSessionSetProperty` call
+(for example `setAverageBitrate` and `setFpsCap` from adaptive bitrate and the
+load governor) run under a dedicated encode lock that the output callback
+never takes. The output callback takes the encoder lock only to read encoder
+state and prepare the sample; it releases the lock before it calls the
+non-blocking tap. The property setters first call
+`VTCompressionSessionCompleteFrames` to drain in-flight frames, then change
+the property, all under the encode lock.
+
+The livestream freeze: changing `MaxKeyFrameInterval` and `ExpectedFrameRate`
+while VideoToolbox had frames in flight could lock VideoToolbox's own encoder
+pipeline (its callback queue and compression queue waited on each other), and
+the old `setFpsCap:` also held the encoder lock across that call. A native
+stress harness that includes the shim reproduced it: with `setFpsCap:` called
+every 0.8–1.5 s during encoding, the old shim stopped delivering frames after
+2–3 s and never recovered; changing only the bitrate did not freeze it. The
+fixed shim ran the same stress for 10–12 s (and a 3 ms property-spam run)
+with all frames delivered. VideoToolbox property setters never hold the
+encoder lock.
+
+For a contiguous `CMBlockBuffer`, the output callback passes the buffer
+pointer straight to the tap, which copies the payload once into its Rust
+sample; only fragmented buffers take an extra native copy.
 
 ### Live load isolation
 

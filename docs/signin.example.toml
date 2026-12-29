@@ -1,0 +1,32 @@
+# Legend streaming account sign-in.
+# Copy this file to ~/Library/Application Support/Legend/signin.toml and fill
+# in the providers you use. Leave a section out to disable that provider.
+# See docs/SIGNIN.md for how to register each app.
+#
+# This file holds YOUR OAuth app credentials in plain text. Keep it readable
+# only by your user (chmod 600). Account tokens and stream keys are stored in
+# the macOS Keychain, not here.
+
+[youtube]
+# Google Cloud OAuth client (Desktop app), with YouTube Data API v3 enabled.
+client_id = ""
+client_secret = ""
+# Privacy of the broadcast Legend creates: public, unlisted, or private.
+privacy = "public"
+
+[twitch]
+# Twitch app with client type Public (no client secret needed).
+client_id = ""
+
+[meta]
+# Facebook app with Facebook Login, Live Video API, and Instagram publishing.
+app_id = ""
+app_secret = ""
+# Optional; this is the default for desktop login.
+redirect_uri = "https://www.facebook.com/connect/login_success.html"
+
+[tiktok]
+# TikTok Login Kit for Desktop app. redirect_uri must match the app settings.
+client_key = ""
+client_secret = ""
+redirect_uri = ""

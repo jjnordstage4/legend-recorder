@@ -391,6 +391,36 @@ fn main() -> anyhow::Result<()> {
     {
         let controller = controller.clone();
         let weak = ui.as_weak();
+        ui.on_signin_requested(move |provider| {
+            if let Some(ui) = weak.upgrade() {
+                controller.borrow_mut().signin_requested(&ui, provider);
+            }
+        });
+    }
+
+    {
+        let controller = controller.clone();
+        let weak = ui.as_weak();
+        ui.on_signout_requested(move |provider| {
+            if let Some(ui) = weak.upgrade() {
+                controller.borrow_mut().signout_requested(&ui, provider);
+            }
+        });
+    }
+
+    {
+        let controller = controller.clone();
+        let weak = ui.as_weak();
+        ui.on_meta_target_changed(move |target| {
+            if let Some(ui) = weak.upgrade() {
+                controller.borrow_mut().meta_target_changed(&ui, target);
+            }
+        });
+    }
+
+    {
+        let controller = controller.clone();
+        let weak = ui.as_weak();
         ui.on_take_screenshot_requested(move || {
             let Some(ui) = weak.upgrade() else {
                 return;

@@ -695,6 +695,57 @@ component ListRow inherits Rectangle {
     }
 }
 
+// One streaming account row in Settings: provider name, saved account or
+// progress text, and a Sign in / Sign out / Cancel button.
+component SignInRow inherits VerticalLayout {
+    in property <string> title;
+    in property <string> detail;
+    in property <bool> connected: false;
+    in property <bool> busy: false;
+    callback action-clicked();
+
+    spacing: 3px;
+
+    HorizontalLayout {
+        spacing: 8px;
+        cross-axis-alignment: center;
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 1px;
+
+            Text {
+                text: root.title;
+                color: Theme.text;
+                font-size: 10.5px;
+                font-weight: 500;
+                overflow: elide;
+            }
+
+            Text {
+                text: root.detail;
+                color: root.busy
+                    ? Theme.accent-ink
+                    : (root.connected ? Theme.ok-ink : Theme.text-muted);
+                font-size: 8.8px;
+                wrap: word-wrap;
+                max-lines: 6;
+                overflow: elide;
+            }
+        }
+
+        ActionButton {
+            text: root.busy ? "Cancel" : (root.connected ? "Sign out" : "Sign in");
+            width: 58px;
+            height: 26px;
+            font-size: 9px;
+            radius: 7px;
+            primary: !root.connected && !root.busy;
+            clicked => { root.action-clicked(); }
+        }
+    }
+}
+
 // ---------------------------------------------------------------- main window
 
 export component MainWindow inherits Window {
@@ -849,6 +900,23 @@ export component MainWindow inherits Window {
     in property <string> update-checksum-url: "";
     in property <string> update-dmg-name: "";
 
+    // Streaming account sign-in (Settings → System tab).
+    in-out property <string> signin-youtube-detail: "Not signed in.";
+    in-out property <bool> signin-youtube-connected: false;
+    in-out property <bool> signin-youtube-busy: false;
+    in-out property <string> signin-twitch-detail: "Not signed in.";
+    in-out property <bool> signin-twitch-connected: false;
+    in-out property <bool> signin-twitch-busy: false;
+    in-out property <string> signin-meta-detail: "Not signed in.";
+    in-out property <bool> signin-meta-connected: false;
+    in-out property <bool> signin-meta-busy: false;
+    in-out property <int> signin-meta-target: 0;
+    in-out property <bool> signin-meta-has-instagram: false;
+    in property <string> signin-meta-instagram-name: "";
+    in-out property <string> signin-tiktok-detail: "Not signed in.";
+    in-out property <bool> signin-tiktok-connected: false;
+    in-out property <bool> signin-tiktok-busy: false;
+
     // 0 Capture, 1 Audio, 2 Video, 3 Stream, 4 Output, 5 Guard, 6 Tools, 7 System
     in-out property <int> tab: 0;
 
@@ -888,6 +956,9 @@ export component MainWindow inherits Window {
     callback download-update();
     callback open-release-notes();
     callback update-auto-changed(bool);
+    callback signin-requested(int);
+    callback signout-requested(int);
+    callback meta-target-changed(int);
 
     VerticalLayout {
         spacing: 0px;
@@ -2686,6 +2757,113 @@ export component MainWindow inherits Window {
                         toggled(value) => {
                             root.reveal-in-finder-on-finish = value;
                             root.settings-changed();
+                        }
+                    }
+
+                    Rule { }
+
+                    SectionLabel { text: "Streaming accounts"; }
+
+                    HintText {
+                        text: "Sign in to save your stream key in the macOS Keychain. Legend never writes keys to settings files.";
+                    }
+
+                    SignInRow {
+                        title: "Google / YouTube";
+                        detail: root.signin-youtube-detail;
+                        connected: root.signin-youtube-connected;
+                        busy: root.signin-youtube-busy;
+                        action-clicked => {
+                            if root.signin-youtube-connected && !root.signin-youtube-busy {
+                                root.signout-requested(0);
+                            } else {
+                                root.signin-requested(0);
+                            }
+                        }
+                    }
+
+                    Rule { }
+
+                    SignInRow {
+                        title: "Twitch";
+                        detail: root.signin-twitch-detail;
+                        connected: root.signin-twitch-connected;
+                        busy: root.signin-twitch-busy;
+                        action-clicked => {
+                            if root.signin-twitch-connected && !root.signin-twitch-busy {
+                                root.signout-requested(1);
+                            } else {
+                                root.signin-requested(1);
+                            }
+                        }
+                    }
+
+                    Rule { }
+
+                    SignInRow {
+                        title: "Facebook / Instagram";
+                        detail: root.signin-meta-detail;
+                        connected: root.signin-meta-connected;
+                        busy: root.signin-meta-busy;
+                        action-clicked => {
+                            if root.signin-meta-connected && !root.signin-meta-busy {
+                                root.signout-requested(2);
+                            } else {
+                                root.signin-requested(2);
+                            }
+                        }
+                    }
+
+                    if root.signin-meta-connected && root.signin-meta-has-instagram : VerticalLayout {
+                        spacing: 4px;
+                        padding-left: 2px;
+
+                        FieldLabel { text: "Go live on"; }
+
+                        Segmented {
+                            Segment {
+                                text: "Facebook";
+                                horizontal-stretch: 1;
+                                selected: root.signin-meta-target == 0;
+                                clicked => {
+                                    if root.signin-meta-target != 0 {
+                                        root.signin-meta-target = 0;
+                                        root.meta-target-changed(0);
+                                    }
+                                }
+                            }
+
+                            Segment {
+                                text: "Instagram " + root.signin-meta-instagram-name;
+                                horizontal-stretch: 1;
+                                selected: root.signin-meta-target == 1;
+                                clicked => {
+                                    if root.signin-meta-target != 1 {
+                                        root.signin-meta-target = 1;
+                                        root.meta-target-changed(1);
+                                    }
+                                }
+                            }
+                        }
+
+                        HintText {
+                            text: "Facebook and Instagram live keys change for each broadcast. Legend makes a new key when you go live.";
+                        }
+                    }
+
+                    Rule { }
+
+                    SignInRow {
+                        title: "TikTok";
+                        detail: root.signin-tiktok-detail;
+                        connected: root.signin-tiktok-connected;
+                        busy: root.signin-tiktok-busy;
+                        action-clicked => {
+                            if root.signin-tiktok-connected && !root.signin-tiktok-busy {
+                                root.signout-requested(3);
+                            } else {
+                                root.signin-requested(3);
+                            }
                         }
                     }
 

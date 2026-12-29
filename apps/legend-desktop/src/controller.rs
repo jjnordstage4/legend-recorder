@@ -25,6 +25,10 @@ use legend_settings::{
     MAX_COUNTDOWN_SECS, MAX_FPS, MAX_KEYFRAME_INTERVAL_SECS, MAX_RESOLUTION_DIMENSION,
     MIN_AUDIO_BITRATE_KBPS, MIN_KEYFRAME_INTERVAL_SECS, MIN_RESOLUTION_DIMENSION,
 };
+use legend_signin::{
+    AccountRecord, AuthUi, CancelFlag, MetaTarget, Provider as SigninProvider, SignInSuccess,
+    SigninContext,
+};
 use legend_sysguard::{FrameGuard, FrameGuardConfig, LoadSampler, ThermalState};
 use slint::{ModelRc, SharedString, VecModel};
 
@@ -36,6 +40,60 @@ const LIVE_KEYCHAIN_SERVICE: &str = "so.legend.recorder.live";
 
 fn live_keychain_account(profile: &str) -> String {
     format!("live-stream-key:{profile}")
+}
+
+/// Keychain service for saved streaming sign-ins (account records with
+/// tokens). The account is per provider and profile. Tokens are never written
+/// to profiles.toml.
+const SIGNIN_KEYCHAIN_SERVICE: &str = "so.legend.recorder.signin";
+
+fn signin_keychain_account(provider: SigninProvider, profile: &str) -> String {
+    format!("signin:{}:{profile}", provider.key())
+}
+
+/// Messages from a running sign-in thread to the UI thread.
+enum SigninMessage {
+    Status(String),
+    Done(Box<Result<SignInSuccess, String>>),
+}
+
+struct PendingSignIn {
+    provider: SigninProvider,
+    receiver: Receiver<SigninMessage>,
+    cancel: CancelFlag,
+}
+
+/// Browser and sign-in window actions for the sign-in flows.
+struct DesktopAuthUi;
+
+impl AuthUi for DesktopAuthUi {
+    fn open_browser(&self, url: &str) -> Result<(), String> {
+        Command::new("/usr/bin/open")
+            .arg(url)
+            .spawn()
+            .map(|_| ())
+            .map_err(|error| format!("The browser could not be opened: {error}"))
+    }
+
+    fn web_login(
+        &self,
+        url: &str,
+        redirect_prefix: &str,
+        timeout_secs: u64,
+    ) -> Result<String, String> {
+        legend_platform_macos::oauth_web_login(url, redirect_prefix, timeout_secs)
+    }
+
+    fn web_cancel(&self) {
+        legend_platform_macos::oauth_web_cancel();
+    }
+}
+
+/// The live video (Facebook) or live media (Instagram) made at Go live.
+#[derive(Clone)]
+struct MetaLiveState {
+    target: MetaTarget,
+    live_media_id: String,
 }
 
 /// Values behind the load meters, kept as whole numbers so the UI strings are
@@ -177,6 +235,13 @@ pub struct Controller {
     live_text: LiveText,
     auto_stop_note: String,
     recent_files: Vec<PathBuf>,
+    signin_context: Result<SigninContext, String>,
+    signin_accounts: [Option<AccountRecord>; 4],
+    signin_pending: Option<PendingSignIn>,
+    signin_messages: [String; 4],
+    signin_status: String,
+    meta_live: Option<MetaLiveState>,
+    instagram_start: Option<(Receiver<Result<(), String>>, CancelFlag)>,
 }
 
 impl Controller {
@@ -213,6 +278,21 @@ impl Controller {
         let session = SessionController::new(
             Recorder::new().map_err(|error| format!("Could not create the recorder: {error}"))?,
         );
+        let signin_context = SigninContext::load().map_err(|error| error.to_string());
+        let profile_name = profile_store.active_profile.clone();
+        let mut signin_accounts: [Option<AccountRecord>; 4] = [None, None, None, None];
+        for provider in SigninProvider::ALL {
+            let account = signin_keychain_account(provider, &profile_name);
+            if let Ok(Some(text)) =
+                legend_platform_macos::keychain_get(SIGNIN_KEYCHAIN_SERVICE, &account)
+            {
+                if let Ok(record) = AccountRecord::from_json(&text) {
+                    if record.provider == provider {
+                        signin_accounts[provider.index() as usize] = Some(record);
+                    }
+                }
+            }
+        }
 
         Ok(Self {
             capabilities,
@@ -258,6 +338,13 @@ impl Controller {
             live_text: LiveText::new(),
             auto_stop_note: String::new(),
             recent_files: Vec::new(),
+            signin_context,
+            signin_accounts,
+            signin_pending: None,
+            signin_messages: std::array::from_fn(|_| String::new()),
+            signin_status: String::new(),
+            meta_live: None,
+            instagram_start: None,
         })
     }
 
@@ -518,6 +605,7 @@ impl Controller {
         ui.set_storage_text(self.storage_text(ui).into());
         self.refresh_system(ui, false, false, true);
         self.refresh_preflight(ui);
+        self.refresh_signin_ui(ui);
 
         if !self.launch_notice.is_empty() {
             ui.set_notice_text(self.launch_notice.clone().into());
@@ -730,9 +818,54 @@ impl Controller {
         // Keychain; it is never written to profiles.toml.
         let account = live_keychain_account(&self.profile_store.active_profile);
         let mut live_start: Option<LiveStart> = None;
+        let mut meta_prepared: Option<MetaLiveState> = None;
         if mode.goes_live() {
             let typed_key = ui.get_live_stream_key().trim().to_string();
-            let (key, typed) = if typed_key.is_empty() {
+            // Meta stream keys belong to one broadcast. When signed in and the
+            // active server is Meta's, make the live video now and save its
+            // key. A typed key still wins, so a manual key works as before.
+            let mut meta_key: Option<String> = None;
+            if typed_key.is_empty()
+                && legend_signin::provider_for_server(&self.settings.live.server_url)
+                    == Some(SigninProvider::Meta)
+            {
+                if let Some(mut record) =
+                    self.signin_accounts[SigninProvider::Meta.index() as usize].clone()
+                {
+                    let context = self.context_for_signin()?;
+                    let prepared = legend_signin::prepare_meta_live(&context, &mut record)
+                        .map_err(|error| error.to_string())?;
+                    record.live_media_id = Some(prepared.live_media_id.clone());
+                    record.live_media_target = Some(prepared.target);
+                    if let Ok(text) = record.to_json() {
+                        let signin_account = signin_keychain_account(
+                            SigninProvider::Meta,
+                            &self.profile_store.active_profile,
+                        );
+                        let _ = legend_platform_macos::keychain_set(
+                            SIGNIN_KEYCHAIN_SERVICE,
+                            &signin_account,
+                            &text,
+                        );
+                    }
+                    self.signin_accounts[SigninProvider::Meta.index() as usize] = Some(record);
+                    self.settings.live.server_url = prepared.server_url.clone();
+                    ui.set_live_server_url(prepared.server_url.clone().into());
+                    ui.set_live_service(Self::live_service_index(&prepared.server_url));
+                    if let Err(error) = self.persist_profile() {
+                        warnings.push(error);
+                    }
+                    meta_key = Some(prepared.stream_key);
+                    meta_prepared = Some(MetaLiveState {
+                        target: prepared.target,
+                        live_media_id: prepared.live_media_id,
+                    });
+                }
+            }
+            let from_meta = meta_key.is_some();
+            let (key, typed) = if let Some(key) = meta_key {
+                (key, false)
+            } else if typed_key.is_empty() {
                 let stored = legend_platform_macos::keychain_get(LIVE_KEYCHAIN_SERVICE, &account)
                     .map_err(|error| {
                     format!(
@@ -746,9 +879,17 @@ impl Controller {
             } else {
                 (typed_key, true)
             };
-            let live_plan = validate_live(&self.settings, Some(&key))
-                .map_err(|error| error.to_string())?
-                .ok_or_else(|| "Live streaming is enabled but not configured.".to_string())?;
+            let live_plan = match validate_live(&self.settings, Some(&key)) {
+                Ok(Some(plan)) => plan,
+                Ok(None) => {
+                    self.abort_meta_live(meta_prepared.take());
+                    return Err("Live streaming is enabled but not configured.".to_string());
+                }
+                Err(error) => {
+                    self.abort_meta_live(meta_prepared.take());
+                    return Err(error.to_string());
+                }
+            };
             if typed {
                 legend_platform_macos::keychain_set(LIVE_KEYCHAIN_SERVICE, &account, &key)
                     .map_err(|error| {
@@ -756,6 +897,14 @@ impl Controller {
                     })?;
                 ui.set_live_stream_key("".into());
                 ui.set_live_key_note("Stream key saved in the macOS Keychain.".into());
+            } else if from_meta {
+                let label = meta_prepared
+                    .as_ref()
+                    .map(|state| state.target.label())
+                    .unwrap_or("Meta");
+                ui.set_live_key_note(
+                    format!("Using the stream key for your {label} live broadcast.").into(),
+                );
             } else {
                 ui.set_live_key_note("Using the stream key saved in the macOS Keychain.".into());
             }
@@ -789,21 +938,21 @@ impl Controller {
                 max_bps: live_target.bitrate_bps,
             });
             let (tap, frames) = StreamTap::channel(120);
-            self.session
-                .backend_mut()
-                .configure_stream(
-                    &StreamEncoderConfig {
-                        width: live_target.width,
-                        height: live_target.height,
-                        fps: live_target.fps,
-                        bitrate_bps: live_target.bitrate_bps,
-                        hardware: live_hardware,
-                        keyframe_interval_secs: live_plan.keyframe_interval_secs,
-                        audio_bitrate_bps,
-                    },
-                    tap.clone(),
-                )
-                .map_err(|error| format!("Live broadcasting could not start: {error}"))?;
+            if let Err(error) = self.session.backend_mut().configure_stream(
+                &StreamEncoderConfig {
+                    width: live_target.width,
+                    height: live_target.height,
+                    fps: live_target.fps,
+                    bitrate_bps: live_target.bitrate_bps,
+                    hardware: live_hardware,
+                    keyframe_interval_secs: live_plan.keyframe_interval_secs,
+                    audio_bitrate_bps,
+                },
+                tap.clone(),
+            ) {
+                self.abort_meta_live(meta_prepared.take());
+                return Err(format!("Live broadcasting could not start: {error}"));
+            }
             live_start = Some(LiveStart {
                 destination: live_plan.destination,
                 tap,
@@ -822,9 +971,10 @@ impl Controller {
             ui.set_live_key_note("".into());
         }
 
-        self.session
-            .start(plan.clone())
-            .map_err(|error| format!("Recording could not start: {error}"))?;
+        if let Err(error) = self.session.start(plan.clone()) {
+            self.abort_meta_live(meta_prepared.take());
+            return Err(format!("Recording could not start: {error}"));
+        }
 
         // Frame Guard starts at the user's frame rate. The first overloaded
         // sample steps the capture rate down; a calm stretch restores it.
@@ -879,6 +1029,32 @@ impl Controller {
             self.live = Some(session);
         }
 
+        if let Some(state) = meta_prepared.take() {
+            self.meta_live = Some(state.clone());
+            if state.target == MetaTarget::Instagram {
+                if let (Some(account), Ok(context)) = (
+                    self.signin_accounts[SigninProvider::Meta.index() as usize].clone(),
+                    self.context_for_signin(),
+                ) {
+                    let cancel = CancelFlag::new();
+                    let thread_cancel = cancel.clone();
+                    let live_id = state.live_media_id.clone();
+                    let (sender, receiver) = std::sync::mpsc::channel();
+                    std::thread::spawn(move || {
+                        let result = legend_signin::start_instagram_live(
+                            &context,
+                            &account,
+                            &live_id,
+                            &thread_cancel,
+                        )
+                        .map_err(|error| error.to_string());
+                        let _ = sender.send(result);
+                    });
+                    self.instagram_start = Some((receiver, cancel));
+                }
+            }
+        }
+
         self.active_mode = mode;
         let stream_only = mode == SessionMode::Stream;
         self.output_path = if plan.record_to_file {
@@ -927,6 +1103,7 @@ impl Controller {
 
     pub fn tick(&mut self, ui: &MainWindow) {
         self.poll_live_test(ui);
+        self.poll_signin(ui);
         self.tick_countdown(ui);
 
         // An idle window whose session state has not changed needs no native
@@ -1846,6 +2023,7 @@ impl Controller {
             return Ok(());
         };
         session.stop();
+        self.end_active_meta_live();
         let status = session.status();
         ui.set_live_status_text(
             format!(
@@ -1943,6 +2121,7 @@ impl Controller {
             return (None, None);
         };
         session.stop();
+        self.end_active_meta_live();
         let status = session.status();
         let summary = format!(
             "Live stream {}: {} video frames, {} audio frames, {:.2} MB sent, {} reconnects",
@@ -2199,7 +2378,7 @@ impl Controller {
             0
         } else if lower.contains("twitch.tv") || lower.contains("live-video.net") {
             1
-        } else if lower.contains("facebook.com") {
+        } else if lower.contains("facebook.com") || lower.contains("instagram.com") {
             2
         } else {
             3
@@ -2370,8 +2549,16 @@ impl Controller {
         } else {
             expand_path(typed)
         };
+        let accounts: Vec<String> = SigninProvider::ALL
+            .iter()
+            .filter_map(|provider| {
+                self.signin_accounts[provider.index() as usize]
+                    .as_ref()
+                    .map(|record| format!("{} ({})", provider.short_name(), record.account_name))
+            })
+            .collect();
         let report = format!(
-            "Legend {}\nmacOS {}\nMac: {}\nCPU cores: {}\nProfile: {}\nSession mode: {}\nSource: {}\nDisplays: {}\nCodecs: {}\nLive streaming: {}\nOutput folder: {}\nProfile file: {}",
+            "Legend {}\nmacOS {}\nMac: {}\nCPU cores: {}\nProfile: {}\nSession mode: {}\nSource: {}\nDisplays: {}\nCodecs: {}\nLive streaming: {}\nAccounts: {}\nOutput folder: {}\nProfile file: {}",
             env!("CARGO_PKG_VERSION"),
             os,
             model,
@@ -2386,6 +2573,7 @@ impl Controller {
             },
             codecs.join(", "),
             if self.settings.live.enabled { "on" } else { "off" },
+            if accounts.is_empty() { "none".to_string() } else { accounts.join(", ") },
             output_directory.display(),
             self.profile_path.display(),
         );
@@ -2393,6 +2581,455 @@ impl Controller {
         ui.set_notice_text(
             "Diagnostics copied to the clipboard. No stream key is included.".into(),
         );
+    }
+
+    // ------------------------------------------------------------------
+    // Streaming account sign-in
+    // ------------------------------------------------------------------
+
+    fn context_for_signin(&self) -> Result<SigninContext, String> {
+        self.signin_context.clone().map_err(|error| error.clone())
+    }
+
+    /// Push the saved sign-in state and any running flow status to Settings.
+    fn refresh_signin_ui(&self, ui: &MainWindow) {
+        let busy_provider = self.signin_pending.as_ref().map(|pending| pending.provider);
+        for provider in SigninProvider::ALL {
+            let index = provider.index() as usize;
+            let connected = self.signin_accounts[index].is_some();
+            let busy = busy_provider == Some(provider);
+            let detail = if busy {
+                if self.signin_status.is_empty() {
+                    format!("Waiting for {} sign-in.", provider.short_name())
+                } else {
+                    self.signin_status.clone()
+                }
+            } else if !self.signin_messages[index].is_empty() {
+                self.signin_messages[index].clone()
+            } else if let Some(record) = &self.signin_accounts[index] {
+                Self::account_detail(provider, record)
+            } else {
+                match self
+                    .signin_context
+                    .as_ref()
+                    .ok()
+                    .and_then(|context| context.config.setup_hint(provider))
+                {
+                    Some(hint) => hint,
+                    None => "Not signed in.".to_string(),
+                }
+            };
+            let detail: SharedString = detail.into();
+            match provider {
+                SigninProvider::YouTube => {
+                    ui.set_signin_youtube_detail(detail);
+                    ui.set_signin_youtube_connected(connected);
+                    ui.set_signin_youtube_busy(busy);
+                }
+                SigninProvider::Twitch => {
+                    ui.set_signin_twitch_detail(detail);
+                    ui.set_signin_twitch_connected(connected);
+                    ui.set_signin_twitch_busy(busy);
+                }
+                SigninProvider::Meta => {
+                    ui.set_signin_meta_detail(detail);
+                    ui.set_signin_meta_connected(connected);
+                    ui.set_signin_meta_busy(busy);
+                }
+                SigninProvider::TikTok => {
+                    ui.set_signin_tiktok_detail(detail);
+                    ui.set_signin_tiktok_connected(connected);
+                    ui.set_signin_tiktok_busy(busy);
+                }
+            }
+        }
+        let meta = self.signin_accounts[SigninProvider::Meta.index() as usize].as_ref();
+        ui.set_signin_meta_target(meta.map(|record| record.meta_target().index()).unwrap_or(0));
+        ui.set_signin_meta_has_instagram(meta.is_some_and(AccountRecord::has_instagram));
+        let instagram_name = meta
+            .and_then(|record| record.instagram_name.as_deref())
+            .map(|name| format!("@{name}"))
+            .unwrap_or_default();
+        ui.set_signin_meta_instagram_name(instagram_name.into());
+    }
+
+    fn account_detail(provider: SigninProvider, record: &AccountRecord) -> String {
+        match provider {
+            SigninProvider::YouTube | SigninProvider::Twitch => format!(
+                "Signed in as {}. Stream key saved in the Keychain.",
+                record.account_name
+            ),
+            SigninProvider::Meta => {
+                if record.has_instagram() {
+                    match record.instagram_name.as_deref() {
+                        Some(name) => format!(
+                            "Signed in as {}. Instagram linked (@{name}).",
+                            record.account_name
+                        ),
+                        None => format!("Signed in as {}. Instagram linked.", record.account_name),
+                    }
+                } else {
+                    format!(
+                        "Signed in as {}. No linked Instagram account.",
+                        record.account_name
+                    )
+                }
+            }
+            SigninProvider::TikTok => format!(
+                "Signed in as {}. TikTok does not give stream keys. Copy your key from TikTok LIVE Center once; the Keychain saves it.",
+                record.account_name
+            ),
+        }
+    }
+
+    fn persist_profile(&mut self) -> Result<(), String> {
+        *self.profile_store.active_mut() = self.settings.clone();
+        self.profile_store
+            .save(&self.profile_path)
+            .map_err(|error| format!("Settings could not be saved: {error}"))
+    }
+
+    /// Settings buttons: sign in, or cancel a running sign-in for the same
+    /// provider.
+    pub fn signin_requested(&mut self, ui: &MainWindow, provider_index: i32) {
+        let Some(provider) = SigninProvider::from_index(provider_index) else {
+            return;
+        };
+        if let Some(pending) = &self.signin_pending {
+            if pending.provider == provider {
+                pending.cancel.cancel();
+                legend_platform_macos::oauth_web_cancel();
+                self.signin_pending = None;
+                self.signin_status.clear();
+                ui.set_notice_text(format!("{} sign-in cancelled.", provider.short_name()).into());
+                self.refresh_signin_ui(ui);
+            } else {
+                ui.set_notice_text(
+                    format!(
+                        "Finish or cancel the {} sign-in first.",
+                        pending.provider.short_name()
+                    )
+                    .into(),
+                );
+            }
+            return;
+        }
+        if self.is_recording() || self.is_finalizing() {
+            ui.set_notice_text("Stop the session before you sign in.".into());
+            return;
+        }
+        let context = match self.context_for_signin() {
+            Ok(context) => context,
+            Err(error) => {
+                ui.set_notice_text(error.into());
+                return;
+            }
+        };
+        let index = provider.index() as usize;
+        self.signin_messages[index].clear();
+        self.signin_status.clear();
+        let (sender, receiver) = std::sync::mpsc::channel::<SigninMessage>();
+        let cancel = CancelFlag::new();
+        let status_sender = sender.clone();
+        let thread_cancel = cancel.clone();
+        std::thread::spawn(move || {
+            let auth_ui = DesktopAuthUi;
+            let mut on_status = |text: String| {
+                let _ = status_sender.send(SigninMessage::Status(text));
+            };
+            let result = legend_signin::sign_in(
+                provider,
+                &context,
+                &auth_ui,
+                &thread_cancel,
+                &mut on_status,
+            );
+            let _ = sender.send(SigninMessage::Done(Box::new(
+                result.map_err(|error| error.to_string()),
+            )));
+        });
+        self.signin_pending = Some(PendingSignIn {
+            provider,
+            receiver,
+            cancel,
+        });
+        self.refresh_signin_ui(ui);
+    }
+
+    /// Settings buttons: remove a saved sign-in and the key it supplied.
+    pub fn signout_requested(&mut self, ui: &MainWindow, provider_index: i32) {
+        let Some(provider) = SigninProvider::from_index(provider_index) else {
+            return;
+        };
+        if self.is_recording() || self.is_finalizing() {
+            ui.set_notice_text("Stop the session before you sign out.".into());
+            return;
+        }
+        let index = provider.index() as usize;
+        if self.signin_accounts[index].is_none() {
+            self.refresh_signin_ui(ui);
+            return;
+        }
+        // Remove the live key only when this provider supplied it. A key the
+        // user pasted for TikTok or Custom stays in the Keychain.
+        if matches!(
+            provider,
+            SigninProvider::YouTube | SigninProvider::Twitch | SigninProvider::Meta
+        ) && legend_signin::provider_for_server(&self.settings.live.server_url) == Some(provider)
+        {
+            let live_account = live_keychain_account(&self.profile_store.active_profile);
+            let _ = legend_platform_macos::keychain_delete(LIVE_KEYCHAIN_SERVICE, &live_account);
+            ui.set_live_key_note("Stream key removed. Sign in or enter a key to go live.".into());
+        }
+        let account = signin_keychain_account(provider, &self.profile_store.active_profile);
+        let notice = match legend_platform_macos::keychain_delete(SIGNIN_KEYCHAIN_SERVICE, &account)
+        {
+            Ok(()) => format!("Signed out of {}.", provider.label()),
+            Err(error) => format!(
+                "The {} sign-in could not be removed: {error}",
+                provider.short_name()
+            ),
+        };
+        self.signin_accounts[index] = None;
+        self.signin_messages[index].clear();
+        if provider == SigninProvider::Meta {
+            if let Some((_, cancel)) = self.instagram_start.take() {
+                cancel.cancel();
+            }
+            self.meta_live = None;
+        }
+        ui.set_notice_text(notice.into());
+        self.refresh_signin_ui(ui);
+        self.refresh_preflight(ui);
+    }
+
+    /// Pick Facebook or a linked Instagram account as the Meta destination.
+    pub fn meta_target_changed(&mut self, ui: &MainWindow, target_index: i32) {
+        let Some(target) = MetaTarget::from_index(target_index) else {
+            return;
+        };
+        if self.is_recording() || self.is_finalizing() {
+            self.refresh_signin_ui(ui);
+            return;
+        }
+        let index = SigninProvider::Meta.index() as usize;
+        let Some(mut record) = self.signin_accounts[index].clone() else {
+            self.refresh_signin_ui(ui);
+            return;
+        };
+        if target == MetaTarget::Instagram && !record.has_instagram() {
+            self.refresh_signin_ui(ui);
+            return;
+        }
+        record.meta_target = Some(target);
+        if let Ok(text) = record.to_json() {
+            let account =
+                signin_keychain_account(SigninProvider::Meta, &self.profile_store.active_profile);
+            if let Err(error) =
+                legend_platform_macos::keychain_set(SIGNIN_KEYCHAIN_SERVICE, &account, &text)
+            {
+                ui.set_notice_text(
+                    format!("The Facebook sign-in could not be saved: {error}").into(),
+                );
+                self.refresh_signin_ui(ui);
+                return;
+            }
+        }
+        self.signin_accounts[index] = Some(record);
+        self.settings.live.server_url = target.server_url().to_string();
+        self.settings.live.enabled = true;
+        ui.set_live_server_url(target.server_url().to_string().into());
+        ui.set_live_service(Self::live_service_index(target.server_url()));
+        ui.set_live_enabled(true);
+        // The other destination's key does not work here. A new key is made
+        // when you go live.
+        let live_account = live_keychain_account(&self.profile_store.active_profile);
+        let _ = legend_platform_macos::keychain_delete(LIVE_KEYCHAIN_SERVICE, &live_account);
+        ui.set_live_key_note("A new stream key is made when you go live.".into());
+        let mut message = format!("Live destination set to {}.", target.label());
+        if let Err(error) = self.persist_profile() {
+            message = format!("{message} {error}");
+        }
+        self.signin_messages[index] = message.clone();
+        ui.set_notice_text(message.into());
+        self.refresh_signin_ui(ui);
+        self.refresh_preflight(ui);
+    }
+
+    fn poll_signin(&mut self, ui: &MainWindow) {
+        self.poll_instagram_start(ui);
+        let Some(pending) = self.signin_pending.take() else {
+            return;
+        };
+        let mut keep = true;
+        let mut done: Option<Result<SignInSuccess, String>> = None;
+        let mut status_changed = false;
+        loop {
+            match pending.receiver.try_recv() {
+                Ok(SigninMessage::Status(text)) => {
+                    if self.signin_status != text {
+                        self.signin_status = text;
+                        status_changed = true;
+                    }
+                }
+                Ok(SigninMessage::Done(result)) => {
+                    done = Some(*result);
+                    keep = false;
+                    break;
+                }
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => {
+                    done = Some(Err("Sign-in stopped without a result.".into()));
+                    keep = false;
+                    break;
+                }
+            }
+        }
+        if keep {
+            self.signin_pending = Some(pending);
+            if status_changed {
+                self.refresh_signin_ui(ui);
+            }
+            return;
+        }
+        self.signin_status.clear();
+        let provider = pending.provider;
+        match done {
+            Some(Ok(success)) => self.apply_sign_in(ui, provider, success),
+            Some(Err(message)) => {
+                let index = provider.index() as usize;
+                self.signin_messages[index] = message.clone();
+                ui.set_notice_text(message.into());
+                self.refresh_signin_ui(ui);
+            }
+            None => {}
+        }
+    }
+
+    fn apply_sign_in(&mut self, ui: &MainWindow, provider: SigninProvider, success: SignInSuccess) {
+        let index = provider.index() as usize;
+        let account_name = signin_keychain_account(provider, &self.profile_store.active_profile);
+        let mut record = success.record;
+        let record_text = match record.to_json() {
+            Ok(text) => text,
+            Err(error) => {
+                let message = error.to_string();
+                self.signin_messages[index] = message.clone();
+                ui.set_notice_text(message.into());
+                self.refresh_signin_ui(ui);
+                return;
+            }
+        };
+        let mut message = success.detail.clone();
+        if let Err(error) = legend_platform_macos::keychain_set(
+            SIGNIN_KEYCHAIN_SERVICE,
+            &account_name,
+            &record_text,
+        ) {
+            message = format!("The sign-in could not be saved to the macOS Keychain: {error}");
+            self.signin_messages[index] = message.clone();
+            ui.set_notice_text(message.into());
+            self.refresh_signin_ui(ui);
+            return;
+        }
+        if let Some(key) = success.stream_key.as_deref() {
+            let live_account = live_keychain_account(&self.profile_store.active_profile);
+            match legend_platform_macos::keychain_set(LIVE_KEYCHAIN_SERVICE, &live_account, key) {
+                Ok(()) => {
+                    ui.set_live_key_note("Stream key saved in the macOS Keychain.".into());
+                }
+                Err(error) => {
+                    message = format!(
+                        "Signed in, but the stream key could not be saved to the macOS Keychain: {error}"
+                    );
+                }
+            }
+        }
+        if let Some(server) = &success.server_url {
+            self.settings.live.server_url = server.clone();
+            self.settings.live.enabled = true;
+            ui.set_live_server_url(server.clone().into());
+            ui.set_live_service(Self::live_service_index(server));
+            ui.set_live_enabled(true);
+            if let Err(error) = self.persist_profile() {
+                message = format!("{message} {error}");
+            }
+        }
+        // A stored Meta live id belongs to the previous broadcast.
+        if provider == SigninProvider::Meta {
+            record.live_media_id = None;
+            record.live_media_target = None;
+        }
+        self.signin_accounts[index] = Some(record);
+        self.signin_messages[index] = message.clone();
+        ui.set_notice_text(message.into());
+        self.refresh_signin_ui(ui);
+        self.refresh_preflight(ui);
+    }
+
+    fn poll_instagram_start(&mut self, ui: &MainWindow) {
+        let Some((receiver, cancel)) = self.instagram_start.take() else {
+            return;
+        };
+        match receiver.try_recv() {
+            Ok(Ok(())) => {
+                ui.set_notice_text("Instagram live broadcast started.".into());
+            }
+            Ok(Err(message)) => {
+                ui.set_notice_text(message.into());
+            }
+            Err(TryRecvError::Empty) => {
+                self.instagram_start = Some((receiver, cancel));
+            }
+            Err(TryRecvError::Disconnected) => {}
+        }
+    }
+
+    /// End the Meta live video or Instagram broadcast when a stream stops.
+    fn end_active_meta_live(&mut self) {
+        if let Some((_, cancel)) = self.instagram_start.take() {
+            cancel.cancel();
+        }
+        if let Some(live) = self.meta_live.take() {
+            self.end_meta_live_async(live.target, live.live_media_id);
+        }
+        let index = SigninProvider::Meta.index() as usize;
+        if let Some(record) = self.signin_accounts[index].as_mut() {
+            if record.live_media_id.is_some() || record.live_media_target.is_some() {
+                record.live_media_id = None;
+                record.live_media_target = None;
+                if let Ok(text) = record.to_json() {
+                    let account = signin_keychain_account(
+                        SigninProvider::Meta,
+                        &self.profile_store.active_profile,
+                    );
+                    let _ = legend_platform_macos::keychain_set(
+                        SIGNIN_KEYCHAIN_SERVICE,
+                        &account,
+                        &text,
+                    );
+                }
+            }
+        }
+    }
+
+    fn abort_meta_live(&mut self, state: Option<MetaLiveState>) {
+        if let Some(state) = state {
+            self.end_meta_live_async(state.target, state.live_media_id);
+        }
+    }
+
+    fn end_meta_live_async(&self, target: MetaTarget, live_media_id: String) {
+        let Some(account) = self.signin_accounts[SigninProvider::Meta.index() as usize].clone()
+        else {
+            return;
+        };
+        let Ok(context) = self.context_for_signin() else {
+            return;
+        };
+        std::thread::spawn(move || {
+            let _ = legend_signin::end_meta_live(&context, &account, target, &live_media_id);
+        });
     }
 
     fn live_preset_index(preset: LivePreset) -> i32 {
