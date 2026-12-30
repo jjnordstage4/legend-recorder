@@ -97,6 +97,8 @@ pub(crate) fn request(
         .args([
             "--silent",
             "--show-error",
+            "--connect-timeout",
+            "10",
             "--max-time",
             &timeout_secs.max(1).to_string(),
             "--proto",
@@ -124,15 +126,9 @@ pub(crate) fn request(
         .wait_with_output()
         .map_err(|error| SigninError::message(format!("The sign-in request failed: {error}")))?;
     if !output.status.success() {
-        let detail = String::from_utf8_lossy(&output.stderr);
-        let detail = detail.trim();
-        let reason = if detail.is_empty() {
-            "the network request failed".to_string()
-        } else {
-            detail.chars().take(200).collect()
-        };
-        return Err(SigninError::message(format!(
-            "Could not reach the sign-in service: {reason}."
+        let exit_code = output.status.code().unwrap_or(-1);
+        return Err(SigninError::message(crate::friendly::network_failure(
+            exit_code,
         )));
     }
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -180,6 +176,32 @@ pub(crate) fn post_json(
         Some(&body.to_string()),
         timeout_secs,
     )
+}
+
+/// Lowercase error codes and messages from a provider error body, used to
+/// pick a plain-English explanation.
+pub(crate) fn error_code(resp: &HttpResponse) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    if let Some(value) = resp.json() {
+        for pointer in [
+            "/error",
+            "/error/type",
+            "/error/code",
+            "/error/message",
+            "/error_reason",
+            "/error_description",
+            "/message",
+        ] {
+            match value.pointer(pointer) {
+                Some(serde_json::Value::String(text)) if !text.is_empty() => {
+                    parts.push(text.clone());
+                }
+                Some(serde_json::Value::Number(number)) => parts.push(number.to_string()),
+                _ => {}
+            }
+        }
+    }
+    parts.join(" ").to_ascii_lowercase()
 }
 
 /// Human-readable error from a provider response body.
@@ -242,6 +264,31 @@ mod tests {
             5
         )
         .is_err());
+    }
+
+    #[test]
+    fn error_code_collects_error_fields() {
+        let resp = HttpResponse {
+            status: 401,
+            body: r#"{"error":{"message":"Invalid client","type":"OAuthException","code":101}}"#
+                .into(),
+        };
+        let code = error_code(&resp);
+        assert!(code.contains("invalid client"), "{code}");
+        assert!(code.contains("oauthexception"), "{code}");
+        assert!(code.contains("101"), "{code}");
+        let resp = HttpResponse {
+            status: 400,
+            body: r#"{"error":"invalid_grant","error_description":"Bad code"}"#.into(),
+        };
+        assert!(error_code(&resp).contains("invalid_grant"));
+        assert_eq!(
+            error_code(&HttpResponse {
+                status: 500,
+                body: "<html>x</html>".into()
+            }),
+            ""
+        );
     }
 
     #[test]

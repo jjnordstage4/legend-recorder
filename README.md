@@ -104,7 +104,7 @@ the 0.1.0 release, available in the desktop app on the **Stream** page and in
 After the 0.1.0 release, `main` also has a smaller, faster desktop shell, a
 system-load guard, and a new interface round:
 
-- **264×352 setup window** (264×380 with the title bar). The current interface
+- **288×384 setup window** (288×412 with the title bar). The current interface
   ("Legend Deck") follows the macOS light/dark appearance and uses a cool blue
   accent, light pages, and a **dark bottom icon dock** in both themes. Eight
   tabs: **Capture, Audio, Video, Stream, Output, Guard, Tools, System**. A slim
@@ -249,7 +249,7 @@ system-load guard, and a new interface round:
 | Automatic (up to 600 Mbps) or manual bitrate | Working |
 | System audio + microphone tracks | Working on macOS 13+ |
 | Pause / resume with timestamp correction | Implemented; verified by a manual probe, not headless CI |
-| 264×352 Slint setup window | Working; current "Legend Deck" design with a dark bottom icon dock, eight tabs (Capture, Audio, Video, Stream, Output, Guard, Tools, System), light/dark system theme, blue accent, quick preset tiles, custom steppers, session modes (Record / Stream / Both), start delay, recording keyframe interval, Hide Legend windows, Copy path when saved, live Service buttons, and a Tools page (screenshot, storage, diagnostics); checked on the debug build in screenshots and pointer clicks (see the verification table) |
+| 288×384 Slint setup window | Working; current "Legend Deck" design with a dark bottom icon dock, eight tabs (Capture, Audio, Video, Stream, Output, Guard, Tools, System), light/dark system theme, blue accent, quick preset tiles, custom steppers, session modes (Record / Stream / Both), start delay, recording keyframe interval, Hide Legend windows, Copy path when saved, live Service buttons, and a Tools page (screenshot, storage, diagnostics); checked on the debug build in screenshots and pointer clicks (see the verification table) |
 | Video codecs | H.264 (GPU hardware encoder when present), HEVC (CPU software), and ProRes 422 LT / 422 / 422 HQ / 4444 (constant quality, QuickTime .mov); AV1 stays in the enum but is not offered unless the probe reports an encoder |
 | Floating HUD window | Removed: there is no separate recording HUD window. The main window shows the state, timer, live status, and Pause/Stop (or Stop stream). Verified in debug runs that only one Legend window exists while recording, including while live |
 | Frame Guard (C + Rust sysguard) | Implemented: C CPU/GPU/memory probe, thermal and Low Power inputs, step-down/restore policy with unit tests; in a debug-build recording under 4-core CPU stress the capture cap stepped 60 → 20 FPS at 87% CPU and recovered 20 → 27 FPS after calm; GPU readings still depend on IOKit utilization keys |
@@ -305,7 +305,7 @@ the macOS 12.0–12.2 compatibility path remain release work.
 - Independent system-audio and microphone AAC tracks, with an AAC bitrate
   choice (96 / 128 / 192 / 256 kbps on the Audio page; bounds 64–320; CLI
   `--audio-bitrate KBPS`).
-- A compact 264×352 layout (264×380 with the title bar): a header with icon,
+- A compact 288×384 layout (288×412 with the title bar): a header with icon,
   name, Ready/Setup needed status, and Refresh (state and timer while
   recording); light pages that follow the macOS light/dark appearance; a cool
   blue accent; and a dark bottom icon dock with eight tabs (Capture, Audio,
@@ -701,7 +701,13 @@ system audio + microphone ──► LegendStreamAudio → StreamTap (bounded)
   only: TikTok does not give stream keys to third-party apps, so paste the key
   from LIVE Center once. No OAuth client IDs or secrets are built in; each
   provider reads its client settings from `signin.toml` or `LEGEND_*`
-  variables. See [`docs/SIGNIN.md`](docs/SIGNIN.md).
+  variables. **Set up** on a row opens an in-app form with the provider steps,
+  a button for the provider's developer page, and the fields to paste.
+  **Save** validates the values, writes `signin.toml` with user-only
+  permissions (`0600`), and reloads the config at once; **Edit** opens the same
+  form prefilled. Sign-in errors are plain sentences (cancelled consent, wrong
+  client ID or secret, redirect URI mismatch, expired code, missing scope,
+  rate limit, network failure by cause). See [`docs/SIGNIN.md`](docs/SIGNIN.md).
 - Live encoder safety: `setFpsCap:` and `setAverageBitrate:` call
   `VTCompressionSessionCompleteFrames` to drain in-flight frames, then change
   the VideoToolbox property, under the encode lock only; they never hold the
@@ -771,6 +777,7 @@ verification):
 | Rebuilt release bundle (2026-12-24, real capture, hotkeys, auto-stop, Frame Guard, and Keychain round) | `scripts/build-app.sh release` finished in 4m26s (optimized, thin LTO, stripped); `codesign --verify --deep --strict` passed ("valid on disk", "satisfies its Designated Requirement"); binary 16,515,440 bytes (15.8 MiB), x86_64; bundle 17.4 MB on disk; `python3 scripts/doctor.py` reported a valid signature and the updated AAC bitrate checklist line. The launched release bundle showed a 264×380 window (264×352 content) with the Legend Deck Capture page, seven-tab dock, **Setup needed**, the permission banner (Settings, Repair, Relaunch), preflight summary, and a disabled Record button, because ad-hoc re-signing reset Screen Recording after the rebuild. A real recording on this binary was not run; use Repair and relaunch, or enable Legend in System Settings → Screen Recording, before capturing |
 | Session modes, Tools, and settings round, debug build (2026-12-24) | 264×352 window (264×380 with title bar), dark theme. Screenshots inspected: all eight tabs (Capture with Session Record/Stream/Both, Hide Legend windows, and Start delay; Video with the recording keyframe interval stepper; Stream with the live Service segmented control; Output with Copy path when saved; Tools with Take screenshot, storage free space, and diagnostics; System without HUD switches), the Stream-mode and Both-mode Capture pages, and dashboards for Stream-only, Both, Record, Paused, and countdown. With pointer clicks: all dock tabs; Session modes (footer and button changed to Go live / Record + live; the Stream summary read “live at 60 FPS, 9.3 Mbps, no file”); Service buttons filled the YouTube, Twitch, Facebook, and Custom addresses (the Twitch match uses `live-video.net`) and cleared the address for Custom; 3 s start delay saved (Cancel stopped a countdown with “Start cancelled.” and no file; a second run started after 3 s); Hide Legend windows and Copy path when saved saved (Copy path put the exact saved MP4 path on the clipboard, clipboard restored); recording keyframe stepper saved 3 and was restored to 2; live off reset Both to Record; Tools → Take screenshot saved a 1440×900 PNG (fixed after a RefCell panic: NSTask `waitUntilExit` had pumped the run loop while the controller was borrowed; now `posix_spawn` + `waitpid`), Show screenshot in Finder opened the Legend folder with the file, and Copy diagnostics copied app/macOS/Mac/cores/profile/mode/source/displays/codecs/live/output path/profile path with no stream key. Live against local `rtmp_ingest` on 127.0.0.1:19350: Stream-only published 709 video tags (6 keyframes) and 758 audio tags, saved no file, and had no Pause (Stop stream button); Both published 282 video tags / 288 audio tags and saved a 474,579-byte MP4 (later run: 68 video tags / 76 audio tags and 303,845 bytes); Record-only with Pause/Resume/Stop saved a 523,476-byte MP4; connect failure with reconnect off in Stream mode stopped the session and showed “The live stream failed: …”; the window list showed only the 264×380 main window during every recording (no HUD). QuickTime/Finder windows opened by the test profile were closed; test recordings/screenshots and the Keychain item were removed and the profile restored |
 | Workspace tests and lint (2026-12-24, session modes round) | `cargo test --workspace`: 139 passed, 1 ignored (manual pause probe); new tests cover schema-5 → 6 defaults, Stream mode validation with no file checks, plan `record_to_file` and keyframe interval, and start delay bounds; `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --all` clean |
+| Sign-in setup and window resize round, debug build (2026-12-30) | 288×384 window (288×412 with title bar) inspected in screenshots on Capture and System (streaming accounts rows and the Google / YouTube Set up form). With pointer clicks and typing: Set up / Edit opened prefilled forms, the Facebook form masked its secret and Show secrets revealed it, empty Save showed "Enter the Client ID." with no file written, and saving a fake Twitch client ID wrote `signin.toml` with mode `0600` and switched the row to Sign in. Sign in against the real Twitch API showed "Twitch did not accept the Twitch client ID. Check the values in Set up." without opening a browser; a broken `signin.toml` showed the problem on the rows and in the Set up form. Workspace tests and clippy passed; real provider sign-in and the signed-in UI were not viewed |
 | Rebuilt release bundle (2026-12-24, session modes round) | `scripts/build-app.sh release` finished (exit 0, optimized, thin LTO, stripped; 8m30s on the loaded machine); `codesign --verify --deep --strict` passed; `python3 scripts/doctor.py` reported a valid ad-hoc signature, binary 16.0 MB (x86_64), bundle 17.6 MB on disk, 3166 Slint lines, and the updated Legend Deck checklist line (8 tabs, session modes, Tools). The launched release binary (window 264×380 with title bar, 264×352 content) showed the Capture tab with Session Record/Stream/Both, **Setup needed**, the permission banner, a disabled Record button, and the eight-tab dock including Tools, with no HUD window in the window list. Ad-hoc re-signing reset Screen Recording, so no recording was run on this binary. Test tooling, test recordings/screenshots, and the Keychain item were removed and the profile restored before the build |
 
 RTMPS was verified against a local test certificate authority, not a public
@@ -901,7 +908,7 @@ The pause probe is checked in as an ignored manual test:
   verified that 1.5 s of paused time was excluded (4.64 s wall clock produced a
   2.53 s MP4). It records the real display, so it is an ignored test rather than
   headless CI coverage.
-- The 264×352 **Legend Deck** window (264×380 with the title bar), its seven
+- The 288×384 **Legend Deck** window (288×412 with the title bar), its seven
   tabs (Capture, Audio, Video, Stream, Output, Guard, System), and the 264×44
   HUD were inspected in debug builds and in the release bundle (screenshots,
   plus pointer clicks on dock tabs, video preset tiles, the FPS segment, the

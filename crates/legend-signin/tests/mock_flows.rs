@@ -911,6 +911,11 @@ fn tiktok_sign_in_saves_the_account_and_says_keys_are_unavailable() {
     assert_eq!(token.form_get("code_verifier").unwrap().len(), 64);
     let info = &server.matching("GET", "/tiktok/v2/user/info/")[0];
     assert_eq!(info.header("authorization"), Some("Bearer tt-access"));
+    // Only fields granted by user.info.basic are requested.
+    assert_eq!(
+        info.query_get("fields"),
+        Some("open_id,display_name,avatar_url")
+    );
 }
 
 #[test]
@@ -929,4 +934,97 @@ fn missing_client_settings_return_a_setup_hint() {
         assert!(error.to_string().contains("signin.toml"), "{error}");
     }
     assert!(ui.opened().is_empty());
+}
+
+#[test]
+fn twitch_invalid_client_gives_a_plain_message() {
+    let server = MockServer::start(Arc::new(|_| {
+        bad_json(
+            400,
+            r#"{"status":400,"message":"invalid client","error":"invalid client"}"#,
+        )
+    }));
+    let context = SigninContext {
+        config: SigninConfig {
+            twitch: Some(TwitchClient {
+                client_id: "bad-client".into(),
+            }),
+            ..SigninConfig::default()
+        },
+        endpoints: server.endpoints(),
+    };
+    let ui = FakeUi::browser(|_| {});
+    let error = sign_in(
+        Provider::Twitch,
+        &context,
+        &ui,
+        &CancelFlag::new(),
+        &mut |_| {},
+    )
+    .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "Twitch did not accept the Twitch client ID. Check the values in Set up."
+    );
+    assert!(ui.opened().is_empty());
+    assert_eq!(server.count("GET", "/twitch/helix/users"), 0);
+}
+
+#[test]
+fn meta_cancelled_sign_in_gives_a_plain_message() {
+    let server = MockServer::start(Arc::new(|_| bad_json(500, "{}")));
+    let context = meta_context(&server);
+    let ui = FakeUi::web(|url| {
+        let state = raw_param(url, "state").unwrap();
+        Ok(format!(
+            "https://www.facebook.com/connect/login_success.html?error=access_denied&error_reason=user_denied&error_description=Permissions+error&state={state}"
+        ))
+    });
+    let error = sign_in(
+        Provider::Meta,
+        &context,
+        &ui,
+        &CancelFlag::new(),
+        &mut |_| {},
+    )
+    .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "Facebook sign-in was cancelled or denied. Try again."
+    );
+    assert_eq!(server.count("GET", "/meta/graph/me"), 0);
+}
+
+#[test]
+fn meta_token_rejection_gives_a_plain_message() {
+    let server = MockServer::start(Arc::new(|request| {
+        match (request.method.as_str(), request.path.as_str()) {
+            ("GET", "/meta/graph/oauth/access_token") => bad_json(
+                400,
+                r#"{"error":{"message":"Error validating client secret.","type":"OAuthException","code":1}}"#,
+            ),
+            _ => bad_json(404, r#"{"error":{"message":"not found"}}"#),
+        }
+    }));
+    let context = meta_context(&server);
+    let ui = FakeUi::web(|url| {
+        let state = raw_param(url, "state").unwrap();
+        Ok(format!(
+            "https://www.facebook.com/connect/login_success.html?code=short-code&state={state}"
+        ))
+    });
+    let error = sign_in(
+        Provider::Meta,
+        &context,
+        &ui,
+        &CancelFlag::new(),
+        &mut |_| {},
+    )
+    .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .starts_with("Facebook did not accept the Facebook app ID or app secret."),
+        "{error}"
+    );
 }

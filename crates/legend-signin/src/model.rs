@@ -71,6 +71,124 @@ impl Provider {
     pub fn parse_key(text: &str) -> Option<Provider> {
         Self::ALL.into_iter().find(|p| p.key() == text)
     }
+
+    /// Developer page where the user registers the OAuth app.
+    pub fn setup_url(self) -> &'static str {
+        match self {
+            Provider::YouTube => "https://console.cloud.google.com/apis/credentials",
+            Provider::Twitch => "https://dev.twitch.tv/console/apps",
+            Provider::Meta => "https://developers.facebook.com/apps/",
+            Provider::TikTok => "https://developers.tiktok.com/",
+        }
+    }
+
+    /// Short steps shown at the top of the in-app setup form.
+    pub fn setup_steps(self) -> &'static str {
+        match self {
+            Provider::YouTube => {
+                "Create an OAuth client of type Desktop app in Google Cloud. Enable YouTube Data API v3 and add your Google account as a test user. Then paste the client ID and secret here."
+            }
+            Provider::Twitch => {
+                "Create an app of type Public at dev.twitch.tv. Paste its client ID here. No client secret is needed."
+            }
+            Provider::Meta => {
+                "Create a Facebook app with Facebook Login and add https://www.facebook.com/connect/login_success.html to its valid OAuth redirect URIs. Add the Live Video and Instagram permissions. Then paste the app ID and secret here."
+            }
+            Provider::TikTok => {
+                "Create a Login Kit for Desktop app at developers.tiktok.com. Add the redirect URI you will use here, then paste the client key, client secret, and the same redirect URI."
+            }
+        }
+    }
+
+    /// Fields for the in-app setup form, in form order.
+    pub fn setup_fields(self) -> &'static [SetupField] {
+        match self {
+            Provider::YouTube => &[
+                SetupField {
+                    key: "client_id",
+                    label: "Client ID",
+                    placeholder: "…apps.googleusercontent.com",
+                    secret: false,
+                    required: true,
+                },
+                SetupField {
+                    key: "client_secret",
+                    label: "Client secret",
+                    placeholder: "GOCSPX-…",
+                    secret: true,
+                    required: true,
+                },
+            ],
+            Provider::Twitch => &[SetupField {
+                key: "client_id",
+                label: "Client ID",
+                placeholder: "30 letters and numbers",
+                secret: false,
+                required: true,
+            }],
+            Provider::Meta => &[
+                SetupField {
+                    key: "app_id",
+                    label: "App ID",
+                    placeholder: "Numbers from Meta app settings",
+                    secret: false,
+                    required: true,
+                },
+                SetupField {
+                    key: "app_secret",
+                    label: "App secret",
+                    placeholder: "From Meta app settings > Basic",
+                    secret: true,
+                    required: true,
+                },
+                SetupField {
+                    key: "redirect_uri",
+                    label: "Redirect URI",
+                    placeholder: "https://www.facebook.com/connect/login_success.html",
+                    secret: false,
+                    required: false,
+                },
+            ],
+            Provider::TikTok => &[
+                SetupField {
+                    key: "client_key",
+                    label: "Client key",
+                    placeholder: "From your TikTok app",
+                    secret: false,
+                    required: true,
+                },
+                SetupField {
+                    key: "client_secret",
+                    label: "Client secret",
+                    placeholder: "From your TikTok app",
+                    secret: true,
+                    required: true,
+                },
+                SetupField {
+                    key: "redirect_uri",
+                    label: "Redirect URI",
+                    placeholder: "https://… (must match the app)",
+                    secret: false,
+                    required: true,
+                },
+            ],
+        }
+    }
+}
+
+/// One field in the in-app sign-in setup form.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SetupField {
+    /// Key written to `signin.toml` (`client_id`, `app_secret`, ...).
+    pub key: &'static str,
+    /// Label shown above the field in Settings.
+    pub label: &'static str,
+    /// Hint shown inside an empty field.
+    pub placeholder: &'static str,
+    /// Hidden behind a password field unless the user reveals it.
+    pub secret: bool,
+    /// Required for the provider to work.
+    pub required: bool,
 }
 
 /// Destination for the Meta integration. Facebook is the default; Instagram

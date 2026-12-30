@@ -14,13 +14,14 @@ mod crypto;
 mod endpoints;
 mod error;
 mod flows;
+mod friendly;
 mod http;
 mod loopback;
 mod model;
 
 pub use config::{
-    config_path, GoogleClient, MetaClient, SigninConfig, TikTokClient, TwitchClient,
-    DEFAULT_META_REDIRECT,
+    check_setup, config_path, save_setup, setup_warnings, GoogleClient, MetaClient, SigninConfig,
+    TikTokClient, TwitchClient, DEFAULT_META_REDIRECT,
 };
 pub use endpoints::Endpoints;
 pub use error::SigninError;
@@ -28,4 +29,6 @@ pub use flows::{
     end_meta_live, prepare_meta_live, provider_for_server, sign_in, start_instagram_live, MetaLive,
     SigninContext, TWITCH_SERVER_URL,
 };
-pub use model::{AccountRecord, AuthUi, CancelFlag, MetaTarget, Provider, SignInSuccess};
+pub use model::{
+    AccountRecord, AuthUi, CancelFlag, MetaTarget, Provider, SetupField, SignInSuccess,
+};

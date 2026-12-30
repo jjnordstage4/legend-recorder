@@ -27,7 +27,7 @@ use legend_settings::{
 };
 use legend_signin::{
     AccountRecord, AuthUi, CancelFlag, MetaTarget, Provider as SigninProvider, SignInSuccess,
-    SigninContext,
+    SigninConfig, SigninContext,
 };
 use legend_sysguard::{FrameGuard, FrameGuardConfig, LoadSampler, ThermalState};
 use slint::{ModelRc, SharedString, VecModel};
@@ -236,6 +236,7 @@ pub struct Controller {
     auto_stop_note: String,
     recent_files: Vec<PathBuf>,
     signin_context: Result<SigninContext, String>,
+    signin_setup: Option<SigninProvider>,
     signin_accounts: [Option<AccountRecord>; 4],
     signin_pending: Option<PendingSignIn>,
     signin_messages: [String; 4],
@@ -339,6 +340,7 @@ impl Controller {
             auto_stop_note: String::new(),
             recent_files: Vec::new(),
             signin_context,
+            signin_setup: None,
             signin_accounts,
             signin_pending: None,
             signin_messages: std::array::from_fn(|_| String::new()),
@@ -2298,9 +2300,14 @@ impl Controller {
             Ok(capabilities) => {
                 self.capabilities = capabilities;
                 self.codecs = Self::codecs_for(&self.capabilities);
+                self.reload_signin_config();
                 self.populate_ui(ui);
                 ui.set_error_text("".into());
-                ui.set_notice_text("Capabilities refreshed.".into());
+                let notice = match &self.signin_context {
+                    Ok(_) => "Capabilities refreshed.".to_string(),
+                    Err(error) => format!("Capabilities refreshed. {error}"),
+                };
+                ui.set_notice_text(notice.into());
             }
             Err(error) => {
                 ui.set_error_text(format!("Could not refresh capabilities: {error}").into());
@@ -2587,17 +2594,81 @@ impl Controller {
     // Streaming account sign-in
     // ------------------------------------------------------------------
 
+    /// Reads `signin.toml` again so a saved setup form or an edit made in a
+    /// text editor applies without a restart.
+    fn reload_signin_config(&mut self) {
+        self.signin_context = SigninContext::load().map_err(|error| error.to_string());
+    }
+
     fn context_for_signin(&self) -> Result<SigninContext, String> {
         self.signin_context.clone().map_err(|error| error.clone())
+    }
+
+    /// Values that prefill the Set up form for one provider.
+    fn setup_values(provider: SigninProvider, config: Option<&SigninConfig>) -> Vec<String> {
+        let (one, two, three) = match (provider, config) {
+            (SigninProvider::YouTube, Some(config)) => config
+                .youtube
+                .as_ref()
+                .map(|youtube| {
+                    (
+                        youtube.client_id.clone(),
+                        youtube.client_secret.clone().unwrap_or_default(),
+                        String::new(),
+                    )
+                })
+                .unwrap_or_default(),
+            (SigninProvider::Twitch, Some(config)) => config
+                .twitch
+                .as_ref()
+                .map(|twitch| (twitch.client_id.clone(), String::new(), String::new()))
+                .unwrap_or_default(),
+            (SigninProvider::Meta, Some(config)) => config
+                .meta
+                .as_ref()
+                .map(|meta| {
+                    (
+                        meta.app_id.clone(),
+                        meta.app_secret.clone(),
+                        meta.redirect_uri.clone(),
+                    )
+                })
+                .unwrap_or_else(|| {
+                    (
+                        String::new(),
+                        String::new(),
+                        legend_signin::DEFAULT_META_REDIRECT.to_string(),
+                    )
+                }),
+            (SigninProvider::TikTok, Some(config)) => config
+                .tiktok
+                .as_ref()
+                .map(|tiktok| {
+                    (
+                        tiktok.client_key.clone(),
+                        tiktok.client_secret.clone(),
+                        tiktok.redirect_uri.clone(),
+                    )
+                })
+                .unwrap_or_default(),
+            _ => (String::new(), String::new(), String::new()),
+        };
+        vec![one, two, three]
     }
 
     /// Push the saved sign-in state and any running flow status to Settings.
     fn refresh_signin_ui(&self, ui: &MainWindow) {
         let busy_provider = self.signin_pending.as_ref().map(|pending| pending.provider);
+        let config = self
+            .signin_context
+            .as_ref()
+            .ok()
+            .map(|context| &context.config);
         for provider in SigninProvider::ALL {
             let index = provider.index() as usize;
             let connected = self.signin_accounts[index].is_some();
             let busy = busy_provider == Some(provider);
+            let configured = config.is_some_and(|config| config.configured(provider));
             let detail = if busy {
                 if self.signin_status.is_empty() {
                     format!("Waiting for {} sign-in.", provider.short_name())
@@ -2608,13 +2679,10 @@ impl Controller {
                 self.signin_messages[index].clone()
             } else if let Some(record) = &self.signin_accounts[index] {
                 Self::account_detail(provider, record)
+            } else if self.signin_context.is_err() {
+                "Sign-in settings need a fix. Click Set up to see the problem.".to_string()
             } else {
-                match self
-                    .signin_context
-                    .as_ref()
-                    .ok()
-                    .and_then(|context| context.config.setup_hint(provider))
-                {
+                match config.and_then(|config| config.setup_hint(provider)) {
                     Some(hint) => hint,
                     None => "Not signed in.".to_string(),
                 }
@@ -2625,21 +2693,25 @@ impl Controller {
                     ui.set_signin_youtube_detail(detail);
                     ui.set_signin_youtube_connected(connected);
                     ui.set_signin_youtube_busy(busy);
+                    ui.set_signin_youtube_configured(configured);
                 }
                 SigninProvider::Twitch => {
                     ui.set_signin_twitch_detail(detail);
                     ui.set_signin_twitch_connected(connected);
                     ui.set_signin_twitch_busy(busy);
+                    ui.set_signin_twitch_configured(configured);
                 }
                 SigninProvider::Meta => {
                     ui.set_signin_meta_detail(detail);
                     ui.set_signin_meta_connected(connected);
                     ui.set_signin_meta_busy(busy);
+                    ui.set_signin_meta_configured(configured);
                 }
                 SigninProvider::TikTok => {
                     ui.set_signin_tiktok_detail(detail);
                     ui.set_signin_tiktok_connected(connected);
                     ui.set_signin_tiktok_busy(busy);
+                    ui.set_signin_tiktok_configured(configured);
                 }
             }
         }
@@ -2718,6 +2790,16 @@ impl Controller {
             ui.set_notice_text("Stop the session before you sign in.".into());
             return;
         }
+        // Pick up edits to signin.toml, and open Set up when the provider has
+        // no usable client settings yet.
+        self.reload_signin_config();
+        if !matches!(
+            &self.signin_context,
+            Ok(context) if context.config.configured(provider)
+        ) {
+            self.signin_setup_requested(ui, provider_index);
+            return;
+        }
         let context = match self.context_for_signin() {
             Ok(context) => context,
             Err(error) => {
@@ -2754,6 +2836,130 @@ impl Controller {
             cancel,
         });
         self.refresh_signin_ui(ui);
+    }
+
+    /// Opens the in-app Set up form for one provider, prefilled from
+    /// signin.toml when the provider is already configured.
+    pub fn signin_setup_requested(&mut self, ui: &MainWindow, provider_index: i32) {
+        let Some(provider) = SigninProvider::from_index(provider_index) else {
+            return;
+        };
+        if self.is_recording() || self.is_finalizing() {
+            ui.set_notice_text("Stop the session before you change sign-in settings.".into());
+            return;
+        }
+        if let Some(pending) = &self.signin_pending {
+            ui.set_notice_text(
+                format!(
+                    "Finish or cancel the {} sign-in first.",
+                    pending.provider.short_name()
+                )
+                .into(),
+            );
+            return;
+        }
+        self.reload_signin_config();
+        let config = self
+            .signin_context
+            .as_ref()
+            .ok()
+            .map(|context| &context.config);
+        let values = Self::setup_values(provider, config);
+        let fields = provider.setup_fields();
+        ui.set_signin_setup_provider(provider.index());
+        ui.set_signin_setup_title(format!("Set up {}", provider.label()).into());
+        ui.set_signin_setup_steps(provider.setup_steps().into());
+        let message: SharedString = match &self.signin_context {
+            Ok(_) => SharedString::new(),
+            Err(error) => error.clone().into(),
+        };
+        ui.set_signin_setup_message(message);
+        ui.set_signin_setup_field_count(fields.len() as i32);
+        ui.set_signin_setup_labels(Self::string_model(
+            fields.iter().map(|field| field.label.to_string()).collect(),
+        ));
+        ui.set_signin_setup_placeholders(Self::string_model(
+            fields
+                .iter()
+                .map(|field| field.placeholder.to_string())
+                .collect(),
+        ));
+        ui.set_signin_setup_secret(Self::bool_model(
+            fields.iter().map(|field| field.secret).collect(),
+        ));
+        ui.set_signin_setup_has_secret(fields.iter().any(|field| field.secret));
+        ui.set_signin_setup_show_secrets(false);
+        ui.set_signin_setup_value_1(values.first().cloned().unwrap_or_default().into());
+        ui.set_signin_setup_value_2(values.get(1).cloned().unwrap_or_default().into());
+        ui.set_signin_setup_value_3(values.get(2).cloned().unwrap_or_default().into());
+        self.signin_setup = Some(provider);
+    }
+
+    /// Closes the Set up form without saving.
+    pub fn signin_setup_cancelled(&mut self, ui: &MainWindow) {
+        self.signin_setup = None;
+        ui.set_signin_setup_provider(-1);
+        ui.set_signin_setup_message(SharedString::new());
+        self.refresh_signin_ui(ui);
+    }
+
+    /// Validates the Set up form, writes signin.toml, and reloads the config.
+    pub fn signin_setup_saved(&mut self, ui: &MainWindow) {
+        let Some(provider) = self.signin_setup else {
+            return;
+        };
+        let values = [
+            ui.get_signin_setup_value_1().trim().to_string(),
+            ui.get_signin_setup_value_2().trim().to_string(),
+            ui.get_signin_setup_value_3().trim().to_string(),
+        ];
+        let count = provider.setup_fields().len().min(values.len());
+        let cleaned = match legend_signin::save_setup(provider, &values[..count]) {
+            Ok(cleaned) => cleaned,
+            Err(message) => {
+                ui.set_signin_setup_message(message.into());
+                return;
+            }
+        };
+        let warnings = legend_signin::setup_warnings(provider, &cleaned);
+        self.signin_setup = None;
+        ui.set_signin_setup_provider(-1);
+        ui.set_signin_setup_message(SharedString::new());
+        self.reload_signin_config();
+        let index = provider.index() as usize;
+        let mut message = match &self.signin_context {
+            Ok(_) => format!("{} sign-in is ready. Click Sign in.", provider.short_name()),
+            Err(error) => format!("Saved, but the sign-in settings still have a problem. {error}"),
+        };
+        for warning in warnings {
+            message.push(' ');
+            message.push_str(&warning);
+        }
+        ui.set_notice_text(message.clone().into());
+        self.signin_messages[index] = message;
+        self.refresh_signin_ui(ui);
+    }
+
+    /// Opens the provider's developer page in the default browser.
+    pub fn signin_setup_open_url(&mut self, ui: &MainWindow, provider_index: i32) {
+        let Some(provider) = SigninProvider::from_index(provider_index) else {
+            return;
+        };
+        match Command::new("/usr/bin/open")
+            .arg(provider.setup_url())
+            .spawn()
+        {
+            Ok(_) => ui.set_notice_text(
+                format!(
+                    "Opened the {} developer page in your browser.",
+                    provider.short_name()
+                )
+                .into(),
+            ),
+            Err(error) => ui.set_signin_setup_message(
+                format!("The browser could not be opened: {error}").into(),
+            ),
+        }
     }
 
     /// Settings buttons: remove a saved sign-in and the key it supplied.
@@ -3496,6 +3702,10 @@ impl Controller {
 
     fn string_model(values: Vec<String>) -> ModelRc<SharedString> {
         let values: Vec<SharedString> = values.into_iter().map(SharedString::from).collect();
+        ModelRc::new(VecModel::from(values))
+    }
+
+    fn bool_model(values: Vec<bool>) -> ModelRc<bool> {
         ModelRc::new(VecModel::from(values))
     }
 }

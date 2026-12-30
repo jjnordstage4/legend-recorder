@@ -6,15 +6,24 @@ fetches the stream address and stream key (when the provider gives one) and
 saves them in the macOS Keychain. You do not need to paste the key again.
 
 Sign-in works with your own OAuth apps. Legend does not ship client IDs or
-client secrets. A provider without credentials shows a setup hint in place of
+client secrets. A provider without credentials shows **Set up** in place of
 "Sign in".
 
 ## Setup
 
-1. Register an app with each provider you want (links and values below).
-2. Copy `docs/signin.example.toml` to
-   `~/Library/Application Support/Legend/signin.toml` and fill in the values.
-3. Restart Legend. The System tab shows **Sign in** for configured providers.
+**In the app (recommended):** open **Settings → System → Streaming accounts**
+and click **Set up** on a provider row. The form shows the short steps for that
+provider, a **Developer page** button that opens the provider's console, and the
+fields to paste (client ID, secret, and redirect URI where needed). **Save**
+checks the values, writes them to
+`~/Library/Application Support/Legend/signin.toml` with user-only permissions
+(`0600`), and reloads the config at once, so no restart is needed. Soft warnings
+show when a value looks unusual. **Edit** on a configured row opens the same
+form prefilled from the saved file.
+
+**By hand:** copy `docs/signin.example.toml` to
+`~/Library/Application Support/Legend/signin.toml` and fill in the values, then
+click **Refresh** in Legend (or restart the app).
 
 Environment variables override the file (useful for tests):
 `LEGEND_SIGNIN_CONFIG` (path to a different file),
@@ -118,11 +127,27 @@ While a sign-in runs, its button shows **Cancel**. Cancel stops polling,
 closes the in-app sign-in window (Meta, TikTok), and returns the row to its
 previous state. Only one sign-in runs at a time.
 
+## Error messages
+
+Sign-in errors are plain sentences that say what to fix. Common provider
+answers get a specific message: a denied or cancelled consent page, a wrong
+client ID or secret (`invalid client`, `Error validating client secret`), a
+redirect URI that is not listed in the provider app, an expired or reused
+code, a missing scope, rate limits, an expired sign-in, and a rejected API
+version. Network failures are grouped by cause (host not found, connection
+refused, timeout, secure connection failed) instead of showing raw curl output.
+Unknown provider errors keep the provider's own message. The raw text is never
+shown for a known problem, and tokens or keys are never included.
+
 ## Test status
 
 The flows are covered by unit tests and mock-server tests in
 `crates/legend-signin` (Twitch device flow and token refresh, YouTube stream
 and broadcast reuse/creation, Facebook and Instagram sign-in, live creation,
 start polling, end, TikTok sign-in, missing setup hints, state-mismatch
-rejection). Real provider sign-in was not run in this build because no OAuth
-client credentials or accounts were available.
+rejection, plain messages for an invalid Twitch client, a cancelled Facebook
+sign-in, and a rejected Facebook app secret). Setup validation and the
+`signin.toml` writer (table replacement, kept comments, `0600` mode, refusal to
+write a file with a broken other table) have unit tests. Real provider sign-in
+was not run in this build because no OAuth client credentials or accounts were
+available.

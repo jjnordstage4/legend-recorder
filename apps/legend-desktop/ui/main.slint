@@ -696,18 +696,20 @@ component ListRow inherits Rectangle {
 }
 
 // One streaming account row in Settings: provider name, saved account or
-// progress text, and a Sign in / Sign out / Cancel button.
+// progress text, and a Set up / Sign in / Edit / Sign out / Cancel button.
 component SignInRow inherits VerticalLayout {
     in property <string> title;
     in property <string> detail;
     in property <bool> connected: false;
     in property <bool> busy: false;
+    in property <bool> configured: false;
     callback action-clicked();
+    callback edit-clicked();
 
     spacing: 3px;
 
     HorizontalLayout {
-        spacing: 8px;
+        spacing: 6px;
         cross-axis-alignment: center;
 
         VerticalLayout {
@@ -734,9 +736,20 @@ component SignInRow inherits VerticalLayout {
             }
         }
 
+        if root.configured && !root.connected && !root.busy : ActionButton {
+            text: "Edit";
+            width: 30px;
+            height: 26px;
+            font-size: 9px;
+            radius: 7px;
+            clicked => { root.edit-clicked(); }
+        }
+
         ActionButton {
-            text: root.busy ? "Cancel" : (root.connected ? "Sign out" : "Sign in");
-            width: 58px;
+            text: root.busy
+                ? "Cancel"
+                : (root.connected ? "Sign out" : (root.configured ? "Sign in" : "Set up"));
+            width: root.configured && !root.connected && !root.busy ? 50px : 58px;
             height: 26px;
             font-size: 9px;
             radius: 7px;
@@ -746,12 +759,155 @@ component SignInRow inherits VerticalLayout {
     }
 }
 
+// In-app sign-in setup form: provider steps, up to three fields, Save/Cancel.
+component SignInSetupPanel inherits VerticalLayout {
+    in property <string> title;
+    in property <string> steps;
+    in property <int> provider;
+    in property <int> field-count;
+    in property <[string]> labels;
+    in property <[string]> placeholders;
+    in property <[bool]> secret;
+    in property <bool> has-secret: false;
+    in-out property <bool> show-secrets: false;
+    in-out property <string> message: "";
+    in-out property <string> value-1: "";
+    in-out property <string> value-2: "";
+    in-out property <string> value-3: "";
+    callback cancel();
+    callback save();
+    callback open-url(int);
+
+    spacing: 6px;
+
+    HorizontalLayout {
+        spacing: 6px;
+        cross-axis-alignment: center;
+
+        Text {
+            text: root.title;
+            color: Theme.text;
+            font-size: 12px;
+            font-weight: 700;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+
+        ActionButton {
+            text: "Developer page";
+            width: 86px;
+            height: 24px;
+            font-size: 8.5px;
+            radius: 6px;
+            clicked => { root.open-url(root.provider); }
+        }
+    }
+
+    HintText {
+        text: root.steps;
+    }
+
+    if root.field-count >= 1 : VerticalLayout {
+        spacing: 3px;
+
+        FieldLabel { text: root.labels[0]; }
+
+        LineEdit {
+            text <=> root.value-1;
+            placeholder-text: root.placeholders[0];
+            input-type: root.secret[0] && !root.show-secrets ? InputType.password : InputType.text;
+            height: 28px;
+            min-width: 0px;
+        }
+    }
+
+    if root.field-count >= 2 : VerticalLayout {
+        spacing: 3px;
+
+        FieldLabel { text: root.labels[1]; }
+
+        LineEdit {
+            text <=> root.value-2;
+            placeholder-text: root.placeholders[1];
+            input-type: root.secret[1] && !root.show-secrets ? InputType.password : InputType.text;
+            height: 28px;
+            min-width: 0px;
+        }
+    }
+
+    if root.field-count >= 3 : VerticalLayout {
+        spacing: 3px;
+
+        FieldLabel { text: root.labels[2]; }
+
+        LineEdit {
+            text <=> root.value-3;
+            placeholder-text: root.placeholders[2];
+            input-type: root.secret[2] && !root.show-secrets ? InputType.password : InputType.text;
+            height: 28px;
+            min-width: 0px;
+        }
+    }
+
+    if root.has-secret : HorizontalLayout {
+        spacing: 6px;
+        cross-axis-alignment: center;
+
+        Rectangle { horizontal-stretch: 1; }
+
+        ActionButton {
+            text: root.show-secrets ? "Hide secrets" : "Show secrets";
+            width: 78px;
+            height: 24px;
+            font-size: 8.5px;
+            radius: 6px;
+            clicked => { root.show-secrets = !root.show-secrets; }
+        }
+    }
+
+    if root.message != "" : Text {
+        text: root.message;
+        color: Theme.danger-ink;
+        font-size: 9px;
+        wrap: word-wrap;
+        max-lines: 6;
+        overflow: elide;
+    }
+
+    HorizontalLayout {
+        spacing: 6px;
+
+        ActionButton {
+            text: "Cancel";
+            horizontal-stretch: 1;
+            height: 28px;
+            font-size: 9.5px;
+            radius: 7px;
+            clicked => { root.cancel(); }
+        }
+
+        ActionButton {
+            text: "Save";
+            horizontal-stretch: 1;
+            height: 28px;
+            font-size: 9.5px;
+            radius: 7px;
+            primary: true;
+            clicked => { root.save(); }
+        }
+    }
+
+    HintText {
+        text: "Saved to signin.toml in Application Support/Legend, readable only by you. Tokens and stream keys stay in the macOS Keychain.";
+    }
+}
+
 // ---------------------------------------------------------------- main window
 
 export component MainWindow inherits Window {
     title: "Legend";
-    width: 264px;
-    height: 352px;
+    width: 288px;
+    height: 384px;
     background: Theme.window;
     default-font-size: 11px;
     always-on-top: root.pinned;
@@ -904,18 +1060,37 @@ export component MainWindow inherits Window {
     in-out property <string> signin-youtube-detail: "Not signed in.";
     in-out property <bool> signin-youtube-connected: false;
     in-out property <bool> signin-youtube-busy: false;
+    in-out property <bool> signin-youtube-configured: false;
     in-out property <string> signin-twitch-detail: "Not signed in.";
     in-out property <bool> signin-twitch-connected: false;
     in-out property <bool> signin-twitch-busy: false;
+    in-out property <bool> signin-twitch-configured: false;
     in-out property <string> signin-meta-detail: "Not signed in.";
     in-out property <bool> signin-meta-connected: false;
     in-out property <bool> signin-meta-busy: false;
+    in-out property <bool> signin-meta-configured: false;
     in-out property <int> signin-meta-target: 0;
     in-out property <bool> signin-meta-has-instagram: false;
     in property <string> signin-meta-instagram-name: "";
     in-out property <string> signin-tiktok-detail: "Not signed in.";
     in-out property <bool> signin-tiktok-connected: false;
     in-out property <bool> signin-tiktok-busy: false;
+    in-out property <bool> signin-tiktok-configured: false;
+
+    // In-app sign-in setup form (Set up / Edit). -1 hides it.
+    in-out property <int> signin-setup-provider: -1;
+    in property <string> signin-setup-title: "";
+    in property <string> signin-setup-steps: "";
+    in-out property <string> signin-setup-message: "";
+    in property <int> signin-setup-field-count: 0;
+    in property <[string]> signin-setup-labels: [];
+    in property <[string]> signin-setup-placeholders: [];
+    in property <[bool]> signin-setup-secret: [];
+    in property <bool> signin-setup-has-secret: false;
+    in-out property <bool> signin-setup-show-secrets: false;
+    in-out property <string> signin-setup-value-1: "";
+    in-out property <string> signin-setup-value-2: "";
+    in-out property <string> signin-setup-value-3: "";
 
     // 0 Capture, 1 Audio, 2 Video, 3 Stream, 4 Output, 5 Guard, 6 Tools, 7 System
     in-out property <int> tab: 0;
@@ -959,6 +1134,10 @@ export component MainWindow inherits Window {
     callback signin-requested(int);
     callback signout-requested(int);
     callback meta-target-changed(int);
+    callback signin-setup-requested(int);
+    callback signin-setup-cancel();
+    callback signin-setup-save();
+    callback signin-setup-open-url(int);
 
     VerticalLayout {
         spacing: 0px;
@@ -2764,107 +2943,139 @@ export component MainWindow inherits Window {
 
                     SectionLabel { text: "Streaming accounts"; }
 
-                    HintText {
-                        text: "Sign in to save your stream key in the macOS Keychain. Legend never writes keys to settings files.";
-                    }
-
-                    SignInRow {
-                        title: "Google / YouTube";
-                        detail: root.signin-youtube-detail;
-                        connected: root.signin-youtube-connected;
-                        busy: root.signin-youtube-busy;
-                        action-clicked => {
-                            if root.signin-youtube-connected && !root.signin-youtube-busy {
-                                root.signout-requested(0);
-                            } else {
-                                root.signin-requested(0);
-                            }
-                        }
-                    }
-
-                    Rule { }
-
-                    SignInRow {
-                        title: "Twitch";
-                        detail: root.signin-twitch-detail;
-                        connected: root.signin-twitch-connected;
-                        busy: root.signin-twitch-busy;
-                        action-clicked => {
-                            if root.signin-twitch-connected && !root.signin-twitch-busy {
-                                root.signout-requested(1);
-                            } else {
-                                root.signin-requested(1);
-                            }
-                        }
-                    }
-
-                    Rule { }
-
-                    SignInRow {
-                        title: "Facebook / Instagram";
-                        detail: root.signin-meta-detail;
-                        connected: root.signin-meta-connected;
-                        busy: root.signin-meta-busy;
-                        action-clicked => {
-                            if root.signin-meta-connected && !root.signin-meta-busy {
-                                root.signout-requested(2);
-                            } else {
-                                root.signin-requested(2);
-                            }
-                        }
-                    }
-
-                    if root.signin-meta-connected && root.signin-meta-has-instagram : VerticalLayout {
-                        spacing: 4px;
-                        padding-left: 2px;
-
-                        FieldLabel { text: "Go live on"; }
-
-                        Segmented {
-                            Segment {
-                                text: "Facebook";
-                                horizontal-stretch: 1;
-                                selected: root.signin-meta-target == 0;
-                                clicked => {
-                                    if root.signin-meta-target != 0 {
-                                        root.signin-meta-target = 0;
-                                        root.meta-target-changed(0);
-                                    }
-                                }
-                            }
-
-                            Segment {
-                                text: "Instagram " + root.signin-meta-instagram-name;
-                                horizontal-stretch: 1;
-                                selected: root.signin-meta-target == 1;
-                                clicked => {
-                                    if root.signin-meta-target != 1 {
-                                        root.signin-meta-target = 1;
-                                        root.meta-target-changed(1);
-                                    }
-                                }
-                            }
-                        }
+                    if root.signin-setup-provider < 0 : VerticalLayout {
+                        spacing: 9px;
+                        alignment: start;
 
                         HintText {
-                            text: "Facebook and Instagram live keys change for each broadcast. Legend makes a new key when you go live.";
+                            text: "Sign in to save your stream key in the macOS Keychain. Legend never writes keys to settings files.";
+                        }
+
+                        SignInRow {
+                            title: "Google / YouTube";
+                            detail: root.signin-youtube-detail;
+                            connected: root.signin-youtube-connected;
+                            busy: root.signin-youtube-busy;
+                            configured: root.signin-youtube-configured;
+                            action-clicked => {
+                                if root.signin-youtube-connected && !root.signin-youtube-busy {
+                                    root.signout-requested(0);
+                                } else {
+                                    root.signin-requested(0);
+                                }
+                            }
+                            edit-clicked => { root.signin-setup-requested(0); }
+                        }
+
+                        Rule { }
+
+                        SignInRow {
+                            title: "Twitch";
+                            detail: root.signin-twitch-detail;
+                            connected: root.signin-twitch-connected;
+                            busy: root.signin-twitch-busy;
+                            configured: root.signin-twitch-configured;
+                            action-clicked => {
+                                if root.signin-twitch-connected && !root.signin-twitch-busy {
+                                    root.signout-requested(1);
+                                } else {
+                                    root.signin-requested(1);
+                                }
+                            }
+                            edit-clicked => { root.signin-setup-requested(1); }
+                        }
+
+                        Rule { }
+
+                        SignInRow {
+                            title: "Facebook / Instagram";
+                            detail: root.signin-meta-detail;
+                            connected: root.signin-meta-connected;
+                            busy: root.signin-meta-busy;
+                            configured: root.signin-meta-configured;
+                            action-clicked => {
+                                if root.signin-meta-connected && !root.signin-meta-busy {
+                                    root.signout-requested(2);
+                                } else {
+                                    root.signin-requested(2);
+                                }
+                            }
+                            edit-clicked => { root.signin-setup-requested(2); }
+                        }
+
+                        if root.signin-meta-connected && root.signin-meta-has-instagram : VerticalLayout {
+                            spacing: 4px;
+                            padding-left: 2px;
+
+                            FieldLabel { text: "Go live on"; }
+
+                            Segmented {
+                                Segment {
+                                    text: "Facebook";
+                                    horizontal-stretch: 1;
+                                    selected: root.signin-meta-target == 0;
+                                    clicked => {
+                                        if root.signin-meta-target != 0 {
+                                            root.signin-meta-target = 0;
+                                            root.meta-target-changed(0);
+                                        }
+                                    }
+                                }
+
+                                Segment {
+                                    text: "Instagram " + root.signin-meta-instagram-name;
+                                    horizontal-stretch: 1;
+                                    selected: root.signin-meta-target == 1;
+                                    clicked => {
+                                        if root.signin-meta-target != 1 {
+                                            root.signin-meta-target = 1;
+                                            root.meta-target-changed(1);
+                                        }
+                                    }
+                                }
+                            }
+
+                            HintText {
+                                text: "Facebook and Instagram live keys change for each broadcast. Legend makes a new key when you go live.";
+                            }
+                        }
+
+                        Rule { }
+
+                        SignInRow {
+                            title: "TikTok";
+                            detail: root.signin-tiktok-detail;
+                            connected: root.signin-tiktok-connected;
+                            busy: root.signin-tiktok-busy;
+                            configured: root.signin-tiktok-configured;
+                            action-clicked => {
+                                if root.signin-tiktok-connected && !root.signin-tiktok-busy {
+                                    root.signout-requested(3);
+                                } else {
+                                    root.signin-requested(3);
+                                }
+                            }
+                            edit-clicked => { root.signin-setup-requested(3); }
                         }
                     }
 
-                    Rule { }
-
-                    SignInRow {
-                        title: "TikTok";
-                        detail: root.signin-tiktok-detail;
-                        connected: root.signin-tiktok-connected;
-                        busy: root.signin-tiktok-busy;
-                        action-clicked => {
-                            if root.signin-tiktok-connected && !root.signin-tiktok-busy {
-                                root.signout-requested(3);
-                            } else {
-                                root.signin-requested(3);
-                            }
-                        }
+                    if root.signin-setup-provider >= 0 : SignInSetupPanel {
+                        title: root.signin-setup-title;
+                        steps: root.signin-setup-steps;
+                        provider: root.signin-setup-provider;
+                        field-count: root.signin-setup-field-count;
+                        labels: root.signin-setup-labels;
+                        placeholders: root.signin-setup-placeholders;
+                        secret: root.signin-setup-secret;
+                        has-secret: root.signin-setup-has-secret;
+                        show-secrets <=> root.signin-setup-show-secrets;
+                        message <=> root.signin-setup-message;
+                        value-1 <=> root.signin-setup-value-1;
+                        value-2 <=> root.signin-setup-value-2;
+                        value-3 <=> root.signin-setup-value-3;
+                        cancel => { root.signin-setup-cancel(); }
+                        save => { root.signin-setup-save(); }
+                        open-url(provider) => { root.signin-setup-open-url(provider); }
                     }
 
                     Rule { }

@@ -23,6 +23,7 @@ use crate::crypto::{
 };
 use crate::endpoints::Endpoints;
 use crate::error::SigninError;
+use crate::friendly;
 use crate::http;
 use crate::loopback::Loopback;
 use crate::model::{AccountRecord, AuthUi, CancelFlag, MetaTarget, Provider, SignInSuccess};
@@ -110,6 +111,28 @@ fn bearer(token: &str) -> String {
     format!("Bearer {token}")
 }
 
+/// Builds a friendly error from a failed provider response.
+fn provider_error(provider: Provider, resp: &http::HttpResponse, fallback: &str) -> SigninError {
+    let raw = http::error_text(resp);
+    let code = http::error_code(resp);
+    let sentence = format!("{fallback}: {raw}");
+    SigninError::provider(friendly::oauth_error(provider, &code, &sentence))
+}
+
+/// Error returned in the redirect URL (`?error=...`) for Google, Meta, TikTok.
+fn redirect_error(provider: Provider, params: &[(String, String)]) -> Option<SigninError> {
+    let error = param(params, "error").or_else(|| param(params, "error_reason"))?;
+    let description = param(params, "error_description")
+        .or_else(|| param(params, "error_message"))
+        .or_else(|| param(params, "error_reason"))
+        .unwrap_or(error);
+    let code = format!("{error} {description}").to_ascii_lowercase();
+    let raw = format!("{} sign-in failed: {description}.", provider.short_name());
+    Some(SigninError::provider(friendly::oauth_error(
+        provider, &code, &raw,
+    )))
+}
+
 /// Runs the sign-in flow for `provider`. `on_status` receives short progress
 /// text for the Settings row (for example the Twitch device code).
 pub fn sign_in(
@@ -149,10 +172,11 @@ fn sign_in_twitch(
         20,
     )?;
     if !device_resp.ok() {
-        return Err(SigninError::provider(format!(
-            "Twitch did not start sign-in: {}",
-            http::error_text(&device_resp)
-        )));
+        return Err(provider_error(
+            Provider::Twitch,
+            &device_resp,
+            "Twitch did not start sign-in",
+        ));
     }
     let device = device_resp
         .json()
@@ -226,10 +250,11 @@ fn sign_in_twitch(
                 "Twitch sign-in was denied. Try again.",
             ));
         }
-        return Err(SigninError::provider(format!(
-            "Twitch sign-in failed: {}",
-            http::error_text(&resp)
-        )));
+        return Err(provider_error(
+            Provider::Twitch,
+            &resp,
+            "Twitch sign-in failed",
+        ));
     };
 
     let access_token = str_field(&token, "access_token")
@@ -360,10 +385,11 @@ fn twitch_api_get(
             continue;
         }
         if !resp.ok() {
-            return Err(SigninError::provider(format!(
-                "Twitch request failed: {}",
-                http::error_text(&resp)
-            )));
+            return Err(provider_error(
+                Provider::Twitch,
+                &resp,
+                "Twitch request failed",
+            ));
         }
         return resp
             .json()
@@ -412,11 +438,8 @@ fn sign_in_youtube(
         Duration::from_secs(LOOPBACK_TIMEOUT_SECS),
         flag,
     )?;
-    if let Some(error) = param(&params, "error") {
-        let description = param(&params, "error_description").unwrap_or(error);
-        return Err(SigninError::provider(format!(
-            "Google sign-in failed: {description}."
-        )));
+    if let Some(error) = redirect_error(Provider::YouTube, &params) {
+        return Err(error);
     }
     if param(&params, "state") != Some(state.as_str()) {
         return Err(SigninError::provider(
@@ -438,10 +461,11 @@ fn sign_in_youtube(
     }
     let token_resp = http::post_form(token_url, &[], &form, 20)?;
     if !token_resp.ok() {
-        return Err(SigninError::provider(format!(
-            "Google token exchange failed: {}",
-            http::error_text(&token_resp)
-        )));
+        return Err(provider_error(
+            Provider::YouTube,
+            &token_resp,
+            "Google token exchange failed",
+        ));
     }
     let token = token_resp
         .json()
@@ -509,10 +533,11 @@ fn google_get(url: &str, access_token: &str) -> Result<Value, SigninError> {
         ));
     }
     if !resp.ok() {
-        return Err(SigninError::provider(format!(
-            "YouTube request failed: {}",
-            http::error_text(&resp)
-        )));
+        return Err(provider_error(
+            Provider::YouTube,
+            &resp,
+            "YouTube request failed",
+        ));
     }
     resp.json()
         .ok_or_else(|| SigninError::provider("YouTube returned an unexpected response."))
@@ -587,10 +612,11 @@ fn ensure_youtube_stream(api: &str, access_token: &str) -> Result<YoutubeStream,
         20,
     )?;
     if !resp.ok() {
-        return Err(SigninError::provider(format!(
-            "YouTube could not create a live stream: {}",
-            http::error_text(&resp)
-        )));
+        return Err(provider_error(
+            Provider::YouTube,
+            &resp,
+            "YouTube could not create a live stream",
+        ));
     }
     let created = resp
         .json()
@@ -663,10 +689,11 @@ fn ensure_youtube_broadcast(
         20,
     )?;
     if !resp.ok() {
-        return Err(SigninError::provider(format!(
-            "YouTube could not create a live broadcast: {}",
-            http::error_text(&resp)
-        )));
+        return Err(provider_error(
+            Provider::YouTube,
+            &resp,
+            "YouTube could not create a live broadcast",
+        ));
     }
     let created = resp
         .json()
@@ -692,10 +719,11 @@ fn ensure_youtube_broadcast(
         20,
     )?;
     if !bind.ok() {
-        return Err(SigninError::provider(format!(
-            "YouTube could not bind the broadcast to the stream: {}",
-            http::error_text(&bind)
-        )));
+        return Err(provider_error(
+            Provider::YouTube,
+            &bind,
+            "YouTube could not bind the broadcast to the stream",
+        ));
     }
     Ok(broadcast_id)
 }
@@ -735,13 +763,8 @@ fn sign_in_meta(
         return Err(SigninError::Cancelled);
     }
     let params = url_params(&final_url);
-    if let Some(error) = param(&params, "error").or_else(|| param(&params, "error_reason")) {
-        let description = param(&params, "error_description")
-            .or_else(|| param(&params, "error_message"))
-            .unwrap_or(error);
-        return Err(SigninError::provider(format!(
-            "Facebook sign-in failed: {description}."
-        )));
+    if let Some(error) = redirect_error(Provider::Meta, &params) {
+        return Err(error);
     }
     if param(&params, "state") != Some(state.as_str()) {
         return Err(SigninError::provider(
@@ -766,10 +789,11 @@ fn sign_in_meta(
         );
         let resp = http::get(&exchange_url, &[], 20)?;
         if !resp.ok() {
-            return Err(SigninError::provider(format!(
-                "Facebook token exchange failed: {}",
-                http::error_text(&resp)
-            )));
+            return Err(provider_error(
+                Provider::Meta,
+                &resp,
+                "Facebook token exchange failed",
+            ));
         }
         let value = resp
             .json()
@@ -819,10 +843,11 @@ fn sign_in_meta(
         20,
     )?;
     if !me_resp.ok() {
-        return Err(SigninError::provider(format!(
-            "Facebook did not return the account: {}",
-            http::error_text(&me_resp)
-        )));
+        return Err(provider_error(
+            Provider::Meta,
+            &me_resp,
+            "Facebook did not return the account",
+        ));
     }
     let me = me_resp
         .json()
@@ -944,10 +969,11 @@ pub fn prepare_meta_live(
                 20,
             )?;
             if !resp.ok() {
-                return Err(SigninError::provider(format!(
-                    "Facebook could not start the live video: {}",
-                    http::error_text(&resp)
-                )));
+                return Err(provider_error(
+                    Provider::Meta,
+                    &resp,
+                    "Facebook could not start the live video",
+                ));
             }
             let value = resp.json().ok_or_else(|| {
                 SigninError::provider("Facebook returned an unexpected live video.")
@@ -986,10 +1012,11 @@ pub fn prepare_meta_live(
                 20,
             )?;
             if !resp.ok() {
-                return Err(SigninError::provider(format!(
-                    "Instagram could not start the live broadcast: {}",
-                    http::error_text(&resp)
-                )));
+                return Err(provider_error(
+                    Provider::Meta,
+                    &resp,
+                    "Instagram could not start the live broadcast",
+                ));
             }
             let value = resp.json().ok_or_else(|| {
                 SigninError::provider("Instagram returned an unexpected live broadcast.")
@@ -1043,10 +1070,11 @@ pub fn start_instagram_live(
         }
         let resp = http::get(&status_url, &[("Authorization", &authorization)], 15)?;
         if !resp.ok() {
-            return Err(SigninError::provider(format!(
-                "Instagram could not read the live broadcast: {}",
-                http::error_text(&resp)
-            )));
+            return Err(provider_error(
+                Provider::Meta,
+                &resp,
+                "Instagram could not read the live broadcast",
+            ));
         }
         if let Some(value) = resp.json() {
             if value
@@ -1073,10 +1101,11 @@ pub fn start_instagram_live(
         15,
     )?;
     if !resp.ok() {
-        return Err(SigninError::provider(format!(
-            "Instagram could not start the live broadcast: {}",
-            http::error_text(&resp)
-        )));
+        return Err(provider_error(
+            Provider::Meta,
+            &resp,
+            "Instagram could not start the live broadcast",
+        ));
     }
     Ok(())
 }
@@ -1112,11 +1141,11 @@ pub fn end_meta_live(
         15,
     )?;
     if !resp.ok() {
-        return Err(SigninError::provider(format!(
-            "{} could not end the live broadcast: {}",
-            target.label(),
-            http::error_text(&resp)
-        )));
+        return Err(provider_error(
+            Provider::Meta,
+            &resp,
+            &format!("{} could not end the live broadcast", target.label()),
+        ));
     }
     Ok(())
 }
@@ -1163,11 +1192,8 @@ fn sign_in_tiktok(
         return Err(SigninError::Cancelled);
     }
     let params = url_params(&final_url);
-    if let Some(error) = param(&params, "error") {
-        let description = param(&params, "error_description").unwrap_or(error);
-        return Err(SigninError::provider(format!(
-            "TikTok sign-in failed: {description}."
-        )));
+    if let Some(error) = redirect_error(Provider::TikTok, &params) {
+        return Err(error);
     }
     if param(&params, "state") != Some(state.as_str()) {
         return Err(SigninError::provider(
@@ -1198,8 +1224,15 @@ fn sign_in_tiktok(
         let description = str_field(&token, "error_description")
             .map(str::to_string)
             .unwrap_or_else(|| http::error_text(&resp));
-        return Err(SigninError::provider(format!(
-            "TikTok sign-in failed: {description}"
+        let code = format!(
+            "{} {description}",
+            token_error.as_deref().unwrap_or_default()
+        );
+        let raw = format!("TikTok sign-in failed: {description}");
+        return Err(SigninError::provider(friendly::oauth_error(
+            Provider::TikTok,
+            &code,
+            &raw,
         )));
     }
     let access_token = str_field(&token, "access_token")
@@ -1219,7 +1252,9 @@ fn sign_in_tiktok(
     );
 
     let authorization = bearer(&access_token);
-    let info_url = format!("{api}/user/info/?fields=open_id,display_name,username");
+    // Only fields that the `user.info.basic` scope grants are valid here;
+    // `username` needs `user.info.profile` and is not requested.
+    let info_url = format!("{api}/user/info/?fields=open_id,display_name,avatar_url");
     if let Ok(info_resp) = http::get(&info_url, &[("Authorization", &authorization)], 20) {
         if info_resp.ok() {
             if let Some(value) = info_resp.json() {
